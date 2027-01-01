@@ -56,7 +56,10 @@ test("enregistrer, arrêter, réécouter puis envoyer un message vocal (#964)", 
   test.skip(await sansEnregistreur(page), "pas de MediaRecorder dans ce navigateur");
   const arreter = await demarrer(page);
   await expect(arreter).toBeFocused();
-  await expect(enregistreur(page)).toContainText(/Enregistrement 0:0[1-9]/);
+  // On attend 0:02, pas 0:01 (#1630) : sous charge, le micro de synthèse part parfois avec
+  // quelques dixièmes de retard, et un arrêt à 0:01 laissait un enregistrement de moins d'une
+  // seconde, lu « 0:00 / 0:00 ». La durée attendue plus bas ne change pas.
+  await expect(enregistreur(page)).toContainText(/Enregistrement 0:0[2-9]/);
   await arreter.click();
 
   const lecteur = enregistreur(page).getByRole("group", { name: "Réécouter le message vocal" });

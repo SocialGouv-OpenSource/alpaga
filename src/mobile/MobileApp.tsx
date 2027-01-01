@@ -17,6 +17,7 @@ import type { SessionState } from "../lib/types";
 import {
   channelById,
   boot,
+  cancelVerification,
   channelTitle,
   closeChannel,
   closeModal,
@@ -130,7 +131,7 @@ function useDepth(): number {
   const teams = useNav((n) => n.teams);
   const channelOpen = useStore((s) => s.channelId !== null);
   const layer = useStore((s) => isLayer(s.rhs));
-  const modal = useStore((s) => s.modal !== null || s.showRecovery);
+  const modal = useStore((s) => s.modal !== null || s.showRecovery || s.verificationReceived);
   return [tab !== "home", channelOpen, layer, modal, sheet !== null, teams].filter(Boolean).length;
 }
 
@@ -139,6 +140,7 @@ function closeTop() {
   const s = getState();
   if (getNav().sheet) closeSheet();
   else if (getNav().teams) closeTeams();
+  else if (s.verificationReceived) cancelVerification();
   else if (s.showRecovery) setState({ showRecovery: false });
   else if (s.modal) closeModal();
   else if (isLayer(s.rhs)) closeRhs();

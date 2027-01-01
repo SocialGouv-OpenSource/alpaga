@@ -47,7 +47,34 @@ pub(crate) fn scoped(subscriber: impl Subscriber + Send + Sync + 'static) -> Dis
 
 /// Ce qu'un journal d'essai a capté.
 #[derive(Clone, Default)]
-struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+pub(crate) struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl Captured {
+    /// Capte, sur ce fil et tant que la garde vit, ce que le journal de l'app garderait.
+    #[cfg(desktop)]
+    pub(crate) fn of_the_app() -> (Self, tracing::dispatcher::DefaultGuard) {
+        Self::keeping(crate::JOURNAL_PAR_DEFAUT)
+    }
+
+    /// Ce que ce filtre garderait.
+    #[cfg(desktop)]
+    pub(crate) fn keeping(filter: &str) -> (Self, tracing::dispatcher::DefaultGuard) {
+        let captured = Self::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let guard = tracing::dispatcher::set_default(&scoped(subscriber));
+        (captured, guard)
+    }
+
+    #[cfg(desktop)]
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
 
 impl std::io::Write for Captured {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

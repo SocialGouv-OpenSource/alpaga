@@ -42,6 +42,12 @@ pub(super) async fn keep(store: &SavedStore<'_>, base_url: &str, key: &str) -> R
     store.write_value(SECRET_KEY, &StoredKey { base_url: base_url.to_owned(), key: key.to_owned() }).await
 }
 
+/// La clé rangée est `key`, saisie pour `base_url`.
+#[cfg(all(desktop, not(sans_tauri)))]
+pub(super) async fn holds(store: &SavedStore<'_>, base_url: &str, key: &str) -> Result<bool> {
+    Ok(read(store).await?.is_some_and(|stored| stored.base_url == base_url && stored.key == key))
+}
+
 /// Efface la clé rangée, sans la relire : illisible, elle s'efface aussi.
 pub(super) async fn forget(store: &SavedStore<'_>) -> Result<()> {
     store.remove_value(SECRET_KEY).await
@@ -66,11 +72,15 @@ pub(super) const SETTINGS_HOLD_KEY: &str =
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) const ADDRESS_HOLDS_KEY: &str = "Adresse du service refusée\u{a0}: elle contient la clé du service.";
 
-/// L'adresse `url` porte la clé `key`, quelle que soit la casse : la
-/// vérification de l'adresse met son hôte en minuscules avant qu'elle ne soit
-/// rangée, et une clé tapée comme sous-domaine y arrive ainsi.
+/// L'adresse `url` porte la clé `key`, telle que l'adresse est rangée : quelle
+/// que soit la casse, la vérification de l'adresse mettant son hôte en
+/// minuscules ; et sans les « / » ni les « : » qui finissent la clé, que
+/// l'adresse rangée perd en fin de chemin (`checked_url`) ou d'hôte (un port
+/// vide). Une clé tapée comme sous-domaine, ou collée en fin d'adresse, y
+/// arrive ainsi.
 #[cfg(all(desktop, not(sans_tauri)))]
 pub(super) fn address_holds_key(url: &str, key: &str) -> bool {
+    let key = key.trim_end_matches(['/', ':']);
     Service::new(String::new(), key.to_lowercase()).names_key(&url.to_lowercase())
 }
 

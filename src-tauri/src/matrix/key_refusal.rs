@@ -17,6 +17,8 @@ use matrix_sdk::{
     ruma::events::GlobalAccountDataEventType,
 };
 
+use super::outage;
+
 /// Le temps laissé à la vérification. Sur une erreur 503, le SDK relance chaque
 /// requête pendant un quart d'heure.
 pub(super) const LIMIT: Duration = Duration::from_secs(30);
@@ -25,7 +27,7 @@ pub(super) const LIMIT: Duration = Duration::from_secs(30);
 pub(super) enum KeyRefusal {
     /// La clé n'ouvre pas le coffre du compte.
     Wrong,
-    /// Pas de réseau, serveur en panne, ou trop lent.
+    /// Pas de réseau, serveur en panne, trop de demandes, ou trop lent.
     Unreachable,
     /// Tout le reste : rien ne dit que la clé soit fausse.
     Other,
@@ -106,9 +108,7 @@ fn sdk(error: &Error) -> KeyRefusal {
 }
 
 fn http(error: &HttpError) -> KeyRefusal {
-    let down = matches!(error, HttpError::Reqwest(_))
-        || error.as_client_api_error().is_some_and(|api| api.status_code.is_server_error());
-    if down { KeyRefusal::Unreachable } else { KeyRefusal::Other }
+    if outage::http_down(error) { KeyRefusal::Unreachable } else { KeyRefusal::Other }
 }
 
 /// Le coffre a de quoi contrôler la clé : le SDK l'a alors reconnue avant de lire les

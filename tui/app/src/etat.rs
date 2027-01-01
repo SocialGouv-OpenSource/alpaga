@@ -2988,7 +2988,10 @@ pub fn executer(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_focus(room_id, event_id).await {
                     tracing::warn!("message trouvé : {e:#}");
-                    prevenir(&retour, &Refus { avis: format!("Message introuvable : {e}"), ..Default::default() });
+                    prevenir(
+                        &retour,
+                        &Refus { avis: format!("Impossible d’aller à ce message : {e}"), ..Default::default() },
+                    );
                 }
             });
         }
@@ -3138,7 +3141,7 @@ mod tests {
             Session::Syncing { user_id: "@agent:serveur".into() }
         );
         assert_eq!(
-            recu(SessionState::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }),
+            recu(SessionState::NeedsRecovery { user_id: "@agent:serveur".into(), error: None, other_server: false }),
             Session::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }
         );
         assert_eq!(

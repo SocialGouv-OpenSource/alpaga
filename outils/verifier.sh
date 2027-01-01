@@ -6,6 +6,9 @@
 #     interface     types, build de Vite et essais de l'interface
 #     navigateurs   build de Vite, puis essais des navigateurs (chromium et webkit)
 #     chromium      ou webkit : les essais d'un seul navigateur
+#   et, seulement si on les nomme, car « npm run verifier » ne les joue pas :
+#     tui           formatage, clippy et essais de la TUI (tui.yml les lance ainsi)
+#     outils        les essais des scripts de ce dossier (outils/*.essai.sh)
 #   Exemple : outils/verifier.sh interface chromium
 # Le workflow « Vérifications » (checks.yml) lance ces parties sous Linux, dans des jobs
 # parallèles, sur chaque PR. S'arrête à la première erreur. Les plus rapides passent d'abord.
@@ -19,13 +22,13 @@ cd "$(git rev-parse --show-toplevel)"
 export PATH="$HOME/.cargo/bin:$PATH"
 MANIFESTE=src-tauri/Cargo.toml
 
-# Sans argument : toutes les parties.
+# Sans argument : toutes les parties, sauf la TUI et les outils.
 PARTIES=" ${*:-moteur interface chromium webkit} "
 for p in $PARTIES; do
   case "$p" in
-    moteur | interface | chromium | webkit) ;;
+    moteur | interface | chromium | webkit | tui | outils) ;;
     navigateurs) PARTIES="$PARTIES chromium webkit " ;;
-    *) echo "Partie inconnue : $p (moteur, interface, navigateurs, chromium ou webkit)." >&2; exit 2 ;;
+    *) echo "Partie inconnue : $p (moteur, interface, navigateurs, chromium, webkit, tui ou outils)." >&2; exit 2 ;;
   esac
 done
 partie() { [[ "$PARTIES" == *" $1 "* ]]; }
@@ -39,15 +42,35 @@ etape() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 etape "ADR : numéros uniques (outils/verifier-adr.sh)"
 outils/verifier-adr.sh
 
-if partie moteur; then
+if partie moteur || partie tui; then
   # Le code compilé est celui des dossiers relus dans le dépôt (#1177).
-  etape "Moteur : copies de ruma (outils/copies-ruma.sh)"
+  etape "Copies de ruma (outils/copies-ruma.sh)"
   outils/copies-ruma.sh
+fi
+
+if partie moteur; then
   etape "Moteur : formatage (cargo fmt --check)"
   if ! cargo fmt --manifest-path "$MANIFESTE" --check; then
     echo "Le moteur n'est pas formaté : lancer « cargo fmt --manifest-path $MANIFESTE », puis recommencer." >&2
     exit 1
   fi
+fi
+
+if partie tui; then
+  etape "TUI : formatage (cargo fmt --check)"
+  if ! cargo fmt --manifest-path tui/Cargo.toml --all --check; then
+    echo "La TUI n'est pas formatée : lancer « cargo fmt --manifest-path tui/Cargo.toml --all », puis recommencer." >&2
+    exit 1
+  fi
+fi
+
+if partie outils; then
+  for essai in outils/*.essai.sh; do
+    etape "Outils : $essai"
+    # Sans la configuration git du poste : une signature obligatoire, par exemple, ferait échouer
+    # les essais qui fabriquent un dépôt.
+    GIT_CONFIG_GLOBAL=/dev/null "$essai"
+  done
 fi
 
 # Les essais des navigateurs portent sur ce build (`dist/`, servi par vite preview).
@@ -56,8 +79,9 @@ if partie interface || [ -n "$NAVIGATEURS" ]; then
   npm run build
 fi
 
-# Tests de l'interface, dès que package.json en déclare (#43).
-if partie interface && [ -n "$(npm pkg get scripts.test | tr -d '{}"\n ')" ]; then
+# Les essais demandés sont obligatoires. Une lecture de package.json en panne
+# ne doit pas les faire sauter en silence (#1545).
+if partie interface; then
   etape "Interface : tests (npm test)"
   # Worktree créée avant l'arrivée de Vitest : ses node_modules ne l'ont pas.
   if [ ! -d node_modules/vitest ]; then
@@ -68,7 +92,7 @@ if partie interface && [ -n "$(npm pkg get scripts.test | tr -d '{}"\n ')" ]; th
 fi
 
 # Accessibilité dans Chromium et WebKit, sur le build qui vient d'être fait (#137).
-if [ -n "$NAVIGATEURS" ] && [ -n "$(npm pkg get scripts.test:navigateurs | tr -d '{}"\n ')" ]; then
+if [ -n "$NAVIGATEURS" ]; then
   etape "Interface : accessibilité dans ${NAVIGATEURS/ / et } (Playwright)"
   if [ ! -d node_modules/@playwright/test ]; then
     echo "Playwright n'est pas installé dans cette copie : lancer « npm install », puis recommencer." >&2
@@ -100,6 +124,15 @@ if partie moteur; then
   # ni un dossier tests/ n'en ont. Sans --lib, cargo compilerait une seconde fois toute la
   # bibliothèque, bibliothèque statique du téléphone comprise, pour des essais vides (#348).
   cargo test --manifest-path "$MANIFESTE" --locked --lib
+fi
+
+if partie tui; then
+  etape "TUI : clippy, avertissements refusés"
+  cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
+
+  # Sur le faux serveur Matrix de matrix-sdk : jamais de compte réel.
+  etape "TUI : essais"
+  cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui
 fi
 
 printf '\n\033[1mTout est bon.\033[0m\n'
