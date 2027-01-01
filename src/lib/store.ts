@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { takeCameraPhotos } from "../mobile/camera";
 import { IS_MOBILE } from "../mobile/platform";
-import { attachmentName, forgetVerdicts } from "./attachments";
+import { attachmentName, forgetVerdicts, knownVerdict, markAccepted } from "./attachments";
 import { copyText } from "./clipboard";
 import { parseCommand, parseDay, SHRUG, unknownCommand } from "./commands";
 import { createDemoBackend } from "./demo";
@@ -459,6 +459,8 @@ export interface State {
   showRecovery: boolean;
   /** Vérification depuis un autre appareil en cours (null : aucune). */
   verification: VerificationUpdate | null;
+  /** Celle en cours vient d’un autre appareil (#1725) : elle a sa propre fenêtre. */
+  verificationReceived: boolean;
   /** Augmente à chaque invitation, arrivée, départ ou rôle changé : « Membres » et les mentions se relisent. */
   membersVersion: number;
   toast: string | null;
@@ -637,9 +639,22 @@ export function previewSrc(eventId: string, index: number): string | undefined {
 }
 /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message. */
 export const mediaScan = (eventId: string) => backend.mediaScan(eventId);
+/**
+ * Hors Tchap (#1724), pas d’antivirus : le moteur ne télécharge une pièce jointe qu’après le clic
+ * de la personne. À n’appeler que depuis ce clic. Sur Tchap, rien à dire : l’antivirus décide.
+ */
+export async function acceptAttachment(eventId: string): Promise<void> {
+  if (!onOtherServer(state) || knownVerdict(eventId) === "accepted") return;
+  await backend.mediaAccept(eventId);
+  markAccepted(eventId);
+}
 /** Image entière d’un message, pour la copier. */
 export const mediaImage = (eventId: string) => backend.mediaImage(eventId);
-export const mediaPlay = (eventId: string) => backend.mediaPlay(eventId);
+/** Son ou vidéo à lire, après « Écouter » ou « Regarder ». */
+export async function mediaPlay(eventId: string): Promise<ArrayBuffer> {
+  await acceptAttachment(eventId);
+  return backend.mediaPlay(eventId);
+}
 /** Téléphone : copie à partager, et feuille de partage d’iOS (#336, `mobile/keep.tsx`). */
 export const mediaExport = (eventId: string) => backend.mediaExport(eventId);
 export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
@@ -647,6 +662,7 @@ export const mediaShare = (eventId: string) => backend.mediaShare(eventId);
 /** Enregistre la pièce jointe d’un message dans Téléchargements ; le toast dit sous quel nom. */
 export async function saveAttachment(eventId: string): Promise<void> {
   try {
+    await acceptAttachment(eventId);
     const name = await backend.mediaSave(eventId);
     setState({ downloaded: { ...state.downloaded, [eventId]: name } });
     notify(`Enregistré dans Téléchargements : ${name}`);
@@ -666,17 +682,25 @@ export async function revealAttachment(eventId: string): Promise<void> {
 
 /** Ouvre en grand l’image d’un message. */
 export function openViewer(message: Message) {
-  if (!message.eventId || !message.attachment) return;
-  setState({ viewing: { message, attachment: message.attachment }, modal: "viewer", modalRoom: null });
+  const { eventId, attachment } = message;
+  if (!eventId || !attachment) return;
+  const show = () => setState({ viewing: { message, attachment }, modal: "viewer", modalRoom: null });
+  // Hors Tchap (#1724), depuis la liste des fichiers : ce clic demande l’image.
+  if (!onOtherServer(state) || knownVerdict(eventId) === "accepted") return show();
+  void acceptAttachment(eventId).then(show, (e) => notify(errorText(e)));
 }
 
 /**
  * Image en grand (#781) : les images du fil ou du canal où est celle-ci, de la plus ancienne
- * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus.
+ * à la plus récente, parmi les messages chargés. Vide si elle n’y est plus. Hors Tchap
+ * (#1724), seulement celles que la personne a demandées : passer à la suivante n’en télécharge pas.
  */
 export function viewerImages(s: State, eventId: string): Message[] {
+  const other = onOtherServer(s);
   for (const timeline of Object.values(s.timelines)) {
-    const images = timeline.items.filter((m) => m.kind === "image" && m.attachment && m.eventId);
+    const images = timeline.items.filter(
+      (m) => m.kind === "image" && m.attachment && m.eventId && (!other || knownVerdict(m.eventId) === "accepted"),
+    );
     if (images.some((m) => m.eventId === eventId)) return images;
   }
   return [];
@@ -805,6 +829,7 @@ let state: State = {
   digestEngine: NO_ENGINE,
   showRecovery: false,
   verification: null,
+  verificationReceived: false,
   membersVersion: 0,
   toast: null,
   syncDown: false,
@@ -1315,13 +1340,23 @@ function resetThreads() {
 
 // ---------------------------------------------------------------- événements
 
+const NO_VERIFICATION = { verification: null, verificationReceived: false };
+
+/** La vérification en cours reste-t-elle affichée quand la session change d’état ? */
+function keepsVerification(s: State, next: SessionState): boolean {
+  if (next.kind === "needsRecovery" || (next.kind === "ready" && !next.verified)) return true;
+  // Demande reçue (#1725) : aussi dans une session déjà vérifiée, ou pas encore ouverte. Sa
+  // fenêtre dit la fin, sauf après l’écran « Vérifiez cette session », qui vient de la dire.
+  if (!s.verificationReceived || (next.kind !== "ready" && next.kind !== "syncing")) return false;
+  return !(s.session.kind === "needsRecovery" && s.verification?.stage === "done");
+}
+
 /** Changement d’état de la session, annoncé par le moteur (exportée pour les tests). */
 export function onSession(session: SessionState) {
   setState((s) => ({
     session,
     showRecovery: session.kind === "ready" && (!session.verified || session.keysMissing) ? s.showRecovery : false,
-    verification:
-      session.kind === "needsRecovery" || (session.kind === "ready" && !session.verified) ? s.verification : null,
+    ...(keepsVerification(s, session) ? {} : NO_VERIFICATION),
   }));
   if (session.kind === "ready" || session.kind === "needsRecovery") loadSaved();
   if (session.kind === "ready") loadMentionLog();
@@ -1422,7 +1457,7 @@ function emptyAccount(): Partial<State> {
     digestSetup: null,
     digestEngine: NO_ENGINE,
     showRecovery: false,
-    verification: null,
+    ...NO_VERIFICATION,
     seenThreads: {},
     participated: [],
     participatedLoading: false,
@@ -1757,8 +1792,7 @@ async function bind() {
       setState((s) => ({ membersVersion: s.membersVersion + 1 }));
     },
     roomMeta: (meta) => setState((s) => ({ external: { ...s.external, [meta.roomId]: meta.external } })),
-    // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
-    verification: (update) => state.verification && setState({ verification: update }),
+    verification: onVerification,
     openRoom: openFromNotification,
     participatedThreads: onParticipated,
     savedMessages: onSavedMessages,
@@ -2965,7 +2999,8 @@ export const loginPassword = (address: string, user: string, password: string): 
   backend.loginPassword(address, user, password).then(() => null, errorText);
 
 /** La session est sur un serveur hors Tchap (#1179). */
-export const onOtherServer = (s: State) => s.session.kind === "ready" && !!s.session.otherServer;
+export const onOtherServer = ({ session }: State) =>
+  (session.kind === "ready" || session.kind === "needsRecovery") && !!session.otherServer;
 
 export const cancelLogin = () => void backend.cancelLogin().catch(() => {});
 
@@ -3000,14 +3035,31 @@ export async function updateNow() {
   if (found()) await installUpdate();
 }
 
+/** Étape d’une vérification, annoncée par le moteur (exportée pour les tests). */
+export function onVerification(update: VerificationUpdate) {
+  // Demande d’un autre appareil (#1725) : elle s’affiche d’elle-même.
+  if (update.stage === "received") return setState({ verification: update, verificationReceived: true });
+  // Abandonnée à l’écran : une étape déjà en route ne la fait pas revenir (#1144).
+  if (!state.verification) return;
+  // Annulée, expirée ou acceptée ailleurs avant toute réponse ici : il n’y a rien à dire.
+  if (state.verification.stage === "received" && update.stage === "cancelled") return setState(NO_VERIFICATION);
+  setState({ verification: update });
+}
+
 /** L’échec d’une commande. Arrivé après l’abandon, il ne fait pas revenir l’écran (#1144). */
 const verificationFailed = (e: unknown) =>
   state.verification && setState({ verification: { stage: "cancelled", reason: errorText(e) } });
 
 /** Demande à un autre appareil (Tchap sur le téléphone…) de vérifier cette session. */
 export function startVerification() {
-  setState({ verification: { stage: "requested" } });
+  setState({ verification: { stage: "requested" }, verificationReceived: false });
   backend.verificationStart().catch(verificationFailed);
+}
+
+/** « Accepter » la demande d’un autre appareil (#1725). « Refuser » : `cancelVerification`. */
+export function acceptVerification() {
+  setState({ verification: { stage: "accepted" } });
+  backend.verificationAccept().catch(verificationFailed);
 }
 
 /** « Ils correspondent ». */
@@ -3023,8 +3075,8 @@ export function rejectVerification() {
 /** Abandon : retour au choix de la méthode. */
 export function cancelVerification() {
   if (!state.verification) return;
-  const running = state.verification.stage !== "cancelled";
-  setState({ verification: null });
+  const running = state.verification.stage !== "cancelled" && state.verification.stage !== "done";
+  setState(NO_VERIFICATION);
   if (running) void backend.verificationCancel().catch(() => {});
 }
 

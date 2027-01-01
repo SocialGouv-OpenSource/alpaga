@@ -1,6 +1,7 @@
 import { MatrixRTCSessionEvent, type MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc/index";
 import { WidgetApiResponseError } from "matrix-widget-api";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { OVER } from "./network";
 import { Presence } from "./presence";
 
 const settings = { widgetId: "w", room: "!salon:exemple.fr", user: "@moi:exemple.fr", device: "ICI" };
@@ -52,6 +53,16 @@ it("un refus du moteur arrête tout : aucune autre entrée n'est écrite", () =>
   stop(new WidgetApiResponseError(message, {}));
   vi.runAllTimers();
   expect(events.refused).toHaveBeenCalledWith(message);
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("un appel terminé n'est pas un refus : il est dit fini, et aucune autre entrée n'est écrite", () => {
+  const { presence, stop, write, events } = fake();
+  presence.enter();
+  stop(new WidgetApiResponseError(OVER, {}));
+  vi.runAllTimers();
+  expect(events.nobody).toHaveBeenCalled();
+  expect(events.refused).not.toHaveBeenCalled();
   expect(write).toHaveBeenCalledTimes(1);
 });
 

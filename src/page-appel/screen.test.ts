@@ -50,7 +50,7 @@ function call() {
   });
   const shown = () => document.querySelectorAll("#participants video, #participants audio").length;
   const playing = () => tracks.flatMap((made) => made.attached).length;
-  return { screen, tracks, publications, shown, playing, gone: () => (members = []) };
+  return { screen, state, tracks, publications, shown, playing, gone: () => (members = []) };
 }
 
 beforeEach(() => {
@@ -84,4 +84,24 @@ it("un élément retiré est détaché de sa piste : aucun clic ne peut le relan
   gone();
   screen.render();
   expect([shown(), playing()]).toEqual([0, 0]);
+});
+
+it("« Rejoindre à nouveau » ne s'affiche que s'il reste quelqu'un dans l'appel", () => {
+  const { screen, state, gone } = call();
+  const join = () => document.getElementById("join")!;
+  const status = () => document.getElementById("status")!.textContent;
+  for (const name of ["left", "lost", "refused"]) {
+    state.phase = { name };
+    screen.render();
+    expect([name, join().hidden, join().textContent]).toEqual([name, false, "Rejoindre à nouveau"]);
+  }
+  gone();
+  for (const name of ["left", "lost", "refused"]) {
+    state.phase = { name };
+    screen.render();
+    expect([name, join().hidden]).toEqual([name, true]);
+  }
+  state.phase = { name: "left" };
+  screen.render();
+  expect(status()).toBe("L’appel est terminé. Vous pouvez fermer l’onglet.");
 });

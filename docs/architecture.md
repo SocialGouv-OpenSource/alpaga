@@ -42,7 +42,7 @@ flowchart LR
 | `matrix/threads.rs` | « Mes fils » : les fils où l’on a participé, salon par salon, gardés en mémoire seulement. |
 | `matrix/receipts.rs` | Accusés de lecture et mentions non lues, rangés comme Synapse range les événements (#505) : une modification ou une réaction suit le message visé, dans la conversation principale ou dans un fil. Le module choisit l’événement de chaque accusé, et compte les mentions non lues avec la même règle. |
 | `matrix/uploads.rs` | Fichiers joints envoyés (#146) : taille comparée à la limite du serveur (`m.upload.size`), envoi par la timeline en événement à part, dans le fil s’il y a lieu, chiffré dans un salon chiffré par le SDK. Envoi direct, hors de la file d’envoi : un fichier refusé ne bloque pas les messages suivants. L’avancée part vers la page (`upload-progress`). |
-| `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. Un fichier sain s’enregistre dans Téléchargements, sans écraser un fichier existant (#144). Au téléphone, le moteur en écrit une copie déchiffrée dans le cache de l’app, une seule à la fois, que le système partage ou enregistre (#336). |
+| `matrix/antivirus.rs` | Pièces jointes reçues : l’antivirus de Tchap (proxy `/_matrix/media_proxy/unstable/`) rend son verdict avant tout téléchargement. Les clés d’un fichier chiffré lui parviennent chiffrées pour lui seul. Seul un fichier déclaré sain est téléchargé et déchiffré par le SDK, qui le garde dans son cache chiffré. Les clés et les verdicts restent en mémoire, oubliés à la déconnexion. Hors de Tchap, sans antivirus, rien ne vient avant le clic de la personne (#1724). Un fichier sain s’enregistre dans Téléchargements, sans écraser un fichier existant (#144). Au téléphone, le moteur en écrit une copie déchiffrée dans le cache de l’app, une seule à la fois, que le système partage ou enregistre (#336). |
 | `matrix/edits.rs` | Modifier et supprimer des messages, selon les droits du salon (niveaux de pouvoir). Le changement s’affiche aussitôt, puis part par la file d’envoi du salon ; le moteur attend la réponse du serveur. S’il refuse, la requête est annulée : le message redevient tel qu’il était, et l’interface affiche l’erreur. |
 | `matrix/saved.rs` | Messages enregistrés : la liste dans les données du compte (`fr.gouv.social.alpaga.saved_messages`, seulement les références), retrouvée sur tous les appareils ; le texte, l’auteur et la date chiffrés dans la base locale (`StoreCipher`, clé protégée par la phrase de passe de la session). |
 | `matrix/drafts.rs` | Brouillons des zones de saisie, un par canal et par fil : rangés par le SDK dans la base chiffrée du compte (`Room::save_composer_draft`), pour survivre à un redémarrage de la page ou de l’app. |
@@ -83,12 +83,12 @@ flowchart LR
 
 ### Commandes et événements
 
-L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 65 :
+L’interface appelle le moteur par `invoke` ; chaque commande est une fonction `#[tauri::command]` qui délègue à `MatrixService`, dans `lib.rs` ou, pour « Mes fils », les modifications, les messages enregistrés et les brouillons, dans `matrix/threads.rs`, `matrix/edits.rs`, `matrix/saved.rs` et `matrix/drafts.rs`. Il y en a 66 :
 
 | Domaine | Commandes |
 | --- | --- |
 | Session | `session_state`, `rooms_snapshot`, `login`, `cancel_login`, `logout` |
-| Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
+| Vérification et récupération | `recover`, `skip_recovery`, `verification_start`, `verification_accept`, `verification_confirm`, `verification_mismatch`, `verification_cancel` |
 | Conversation | `timeline_open`, `timeline_close`, `timeline_paginate`, `send_message`, `toggle_reaction`, `mark_read`, `set_active_room` |
 | Pièces jointes | `media_scan`, `media_image`, `media_save`, `media_reveal`, `media_upload_limit`, `media_send` |
 | Modifier et supprimer | `message_edit`, `message_redact`, `room_rights` |
@@ -181,4 +181,5 @@ Un binaire qui ne se lance pas ne laisse pas de fichier. L’essai prouve que le
 
 - [`carte-du-code.md`](carte-du-code.md) : pour la maintenance, où chercher un bug, les zones sensibles, les essais par zone et les pièges déjà rencontrés.
 - [`securite.md`](securite.md) : modèle de menace, configuration Tauri, constats des revues de sécurité.
+- [`alpaga-essai.md`](alpaga-essai.md) : installer « Alpaga Essai » et lire un salon Matrix hors de Tchap.
 - Le README : installation, développement, version mobile, construction et publication.

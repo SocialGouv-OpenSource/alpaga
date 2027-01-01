@@ -1,6 +1,6 @@
 [package]
 name = "alpaga"
-version = "0.4.30"
+version = "0.4.32"
 description = "Alpaga, client de bureau pour Tchap"
 license = "MIT"
 edition = "2024"
@@ -11,6 +11,9 @@ edition = "2024"
 # Prototype : la voix du PARC, éteinte par défaut. Compile CTranslate2 (C++) : il
 # faut `cmake` et un compilateur C++.
 voix = ["dep:ct2rs-sys"]
+# La Synthèse (#1018), éteinte dans les versions publiées tant qu'iterion ne tourne pas
+# isolé (docs/adr/0003). Elle n'ajoute aucune dépendance.
+synthese = []
 
 [lib]
 # The `_lib` suffix may seem redundant but it is necessary

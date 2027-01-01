@@ -22,7 +22,7 @@ export function say(phase: Phase): string {
     case "left":
       return "Vous avez quitté l’appel.";
     case "over":
-      return "L’appel est fini. Vous pouvez fermer l’onglet.";
+      return "L’appel est terminé. Vous pouvez fermer l’onglet.";
     case "lost":
       return `${phase.why} Vous n’êtes plus dans l’appel.`;
     case "refused":
@@ -59,10 +59,14 @@ export class Screen {
 
   render(): void {
     const { phase, room, sending, problem } = this.call;
-    this.text("status", say(phase));
-    this.text("problem", problem);
     const inCall = phase.name === "inside" || phase.name === "reconnecting";
-    const again = phase.name === "left" || phase.name === "lost" || phase.name === "refused";
+    const parted = phase.name === "left" || phase.name === "lost" || phase.name === "refused";
+    // Sans personne dans l'appel, on n'y retourne pas : ce serait en lancer un autre.
+    const nobody = parted && this.others() === 0;
+    const again = parted && !nobody;
+    // Parti d'un appel que plus personne ne tient, il est terminé.
+    this.text("status", say(nobody && phase.name === "left" ? { name: "over" } : phase));
+    this.text("problem", problem);
     const visible: Record<(typeof BUTTONS)[number], boolean> = {
       join: phase.name === "ready" || again,
       microphone: inCall,
@@ -81,6 +85,12 @@ export class Screen {
       if (next) this.button(next).focus();
     }
     this.renderTiles(inCall || phase.name === "joining");
+  }
+
+  /** Les autres présences de l'appel, vues du salon. */
+  private others(): number {
+    const { user, device } = this.shown.settings;
+    return this.shown.participants().filter((member) => !(member.userId === user && member.deviceId === device)).length;
   }
 
   private renderTiles(inCall: boolean): void {
