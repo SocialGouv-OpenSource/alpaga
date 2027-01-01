@@ -145,11 +145,78 @@ describe("brouillons gardés par le moteur", () => {
     expect(kept()).toEqual({});
   });
 
-  it("la conversation pas encore créée n'a pas de brouillon gardé", async () => {
-    const store = await freshPage();
-    store.setDraft(store.directKey("@alice:demo"), "Premier message");
-    await typingPause();
-    expect(kept()).toEqual({});
+  describe("conversation pas encore créée (#1655)", () => {
+    const lea = { userId: "@lea:demo", name: "Léa Exemple", avatar: null, email: null, external: false };
+    const direct = (): { person: typeof lea; text: string }[] =>
+      JSON.parse(sessionStorage.getItem("alpaga.demo.directDrafts") ?? "[]");
+
+    it("le texte et la personne reviennent sur une page neuve, dans « Brouillons »", async () => {
+      let store = await freshPage();
+      await store.messagePerson(lea);
+      const key = store.directKey(lea.userId);
+      store.setDraft(key, "Premier message");
+      await typingPause();
+      expect(direct()).toEqual([{ person: lea, text: "Premier message" }]);
+      // À part des brouillons des canaux.
+      expect(kept()).toEqual({});
+
+      store = await freshPage();
+      await vi.advanceTimersByTimeAsync(0);
+      const [entry] = store.draftList(store.getState());
+      expect(entry).toMatchObject({ person: lea, text: "Premier message" });
+      store.openDraft(entry);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().view).toBe("direct");
+      expect(store.getState().directDraft).toEqual(lea);
+      expect(store.getState().drafts[key]).toBe("Premier message");
+
+      store.deleteDraft(key);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(direct()).toEqual([]);
+    });
+
+    it("gardé jusqu'à ce que la conversation existe ; le message parti, rien ne revient", async () => {
+      const store = await freshPage();
+      await store.messagePerson(lea);
+      const key = store.directKey(lea.userId);
+      store.setDraft(key, "Premier message");
+      await typingPause();
+      const sending = store.sendFirstMessage("Premier message");
+      await vi.advanceTimersByTimeAsync(100);
+      // Le moteur crée encore la conversation : la zone est vide, le texte reste rangé.
+      expect(store.getState().drafts[key]).toBe("");
+      expect(direct()).toEqual([{ person: lea, text: "Premier message" }]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await sending;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(direct()).toEqual([]);
+      expect(store.draftList(store.getState())).toEqual([]);
+    });
+
+    it("la conversation créée entre-temps : rangé dans le canal tout de suite, puis effacé d'ici", async () => {
+      let store = await freshPage();
+      const { id, peer } = store.getState().channels.find((c) => c.kind === "dm" && c.peer && !c.invited)!;
+      const person = { ...lea, userId: peer! };
+      const key = store.directKey(person.userId);
+      sessionStorage.setItem("alpaga.demo.directDrafts", JSON.stringify([{ person, text: "Premier message" }]));
+      store = await freshPage();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().drafts[key]).toBe("Premier message");
+      const order: string[] = [];
+      const write = Storage.prototype.setItem;
+      const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+        order.push(name);
+        write.call(this, name, value);
+      });
+      expect(await store.messagePerson(person)).toBe(id);
+      // Sans attendre la fin de la frappe : l'arrêt de l'app ne perd rien.
+      await vi.advanceTimersByTimeAsync(0);
+      spy.mockRestore();
+      expect(kept()[id]?.text).toBe("Premier message");
+      expect(store.getState().drafts[key]).toBe("");
+      expect(direct()).toEqual([]);
+      expect(order.filter((name) => name.endsWith("rafts"))).toEqual([KEY, "alpaga.demo.directDrafts"]);
+    });
   });
 });
 

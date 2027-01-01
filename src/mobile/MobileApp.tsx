@@ -2,11 +2,13 @@
 // Même moteur et même magasin que le bureau ; les fenêtres (inviter, paramètres,
 // compte…) sont celles du bureau, affichées en plein écran.
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
-import { panelTitle, RightPanel } from "../components/RightPanel";
+import { AppProtection, Protection } from "../components/Protection";
+import { panelKey, panelTitle, RightPanel } from "../components/RightPanel";
+import { useThreads } from "../components/useThreads";
 import { RescueScreen } from "../components/Rescue";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
@@ -23,10 +25,11 @@ import {
   closeModal,
   closeRhs,
   getState,
-  knownThreads,
   markCurrentRead,
   setAutoOpen,
   setState,
+  teamsWithUnreadThreads,
+  unreadThreadCount,
   useStore,
   type State,
 } from "../lib/store";
@@ -322,28 +325,24 @@ function Toast() {
 function TabBar({ covered }: { covered: boolean }) {
   const tab = useNav((n) => n.tab);
   const channels = useStore((s) => s.channels);
-  const timelines = useStore((s) => s.timelines);
-  const participated = useStore((s) => s.participated);
-  const threadsRead = useStore((s) => s.threadsRead);
-  const threadsFilter = useStore((s) => s.threadsFilter);
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
   // Une invitation à une équipe (#1080) attend dans cet onglet, comme celle à un canal.
   const teamInvites = useStore((s) => s.teamInvites.length);
   const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length + teamInvites;
   const mentions = channels.reduce((n, c) => n + c.mentions, 0);
-  const freshThreads = useMemo(
-    () => knownThreads(getState()).filter((t) => t.fresh).length,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead, threadsFilter],
-  );
+  const freshThreads = useThreads(unreadThreadCount);
+  // Un de « Mes fils » attend dans une autre équipe : l’onglet « Fils » ne le montre pas, et c’est
+  // d’ici qu’on ouvre le tiroir des équipes (#1643).
+  const elsewhere = useThreads(teamsWithUnreadThreads);
+  const waiting = unreadChats > 0 || elsewhere.size > 0;
   // `spoken` : ce que disent la pastille ou le point, pour les lecteurs d’écran.
   const items: { id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean; spoken?: string }[] = [
     {
       id: "home",
       label: "Canaux",
       icon: <IconChats />,
-      dot: unreadChats > 0,
-      spoken: unreadChats > 0 ? "messages non lus" : undefined,
+      dot: waiting,
+      spoken: waiting ? "messages non lus" : undefined,
     },
     {
       id: "threads",
@@ -390,8 +389,17 @@ function TabBar({ covered }: { covered: boolean }) {
   );
 }
 
+/** L’onglet ouvert ; en panne, les autres restent, et y passer le remet (#1694). */
 function TabPage() {
   const tab = useNav((n) => n.tab);
+  return (
+    <Protection subject="Cet écran" level={1} watch={tab}>
+      <OpenTab tab={tab} />
+    </Protection>
+  );
+}
+
+function OpenTab({ tab }: { tab: Tab }) {
   switch (tab) {
     case "home":
       return <Home />;
@@ -413,7 +421,9 @@ function RhsLayer() {
   const thread = rhs.kind === "thread" ? rhs.rootId : "";
   return (
     <div ref={swipeToReply} className="m-layer m-rhs" data-room={room || undefined} data-thread={thread}>
-      <RightPanel />
+      <Protection subject="Cet écran" level={1} watch={panelKey(rhs)} close={{ label: "Revenir", run: closeRhs }}>
+        <RightPanel />
+      </Protection>
     </div>
   );
 }
@@ -480,7 +490,21 @@ function Shell() {
         <div className="m-page" ref={page} inert={covered}>
           <TabPage />
         </div>
-        {channel && <ChannelScreen key={channel.id} c={channel} covered={layer} />}
+        {channel && (
+          <Protection
+            key={channel.id}
+            subject="Cette conversation"
+            level={1}
+            close={{ label: "Retour aux canaux", run: closeChannel }}
+            frame={(content) => (
+              <section className="m-layer m-channel" aria-label="Conversation en erreur" inert={layer}>
+                {content}
+              </section>
+            )}
+          >
+            <ChannelScreen c={channel} covered={layer} />
+          </Protection>
+        )}
         <RhsLayer />
       </main>
       <TabBar covered={covered} />
@@ -536,14 +560,20 @@ export default function MobileApp() {
     resetBackStack();
   }, [loggedOut]);
 
-  if (session.kind === "ready") return <Shell />;
+  // Sous les effets ci-dessus : « Réessayer » ne relance pas le démarrage.
   return (
-    <div className="m-session">
-      <SessionScreen session={session} />
-      {/* Partage reçu avant la connexion (#962) : il attend, sous chacun de ses écrans. */}
-      <IncomingShareWaiting />
-      <Toast />
-    </div>
+    <AppProtection watch={session.kind}>
+      {session.kind === "ready" ? (
+        <Shell />
+      ) : (
+        <div className="m-session">
+          <SessionScreen session={session} />
+          {/* Partage reçu avant la connexion (#962) : il attend, sous chacun de ses écrans. */}
+          <IncomingShareWaiting />
+          <Toast />
+        </div>
+      )}
+    </AppProtection>
   );
 }
 

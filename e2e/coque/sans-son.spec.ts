@@ -1,7 +1,7 @@
 // Aucun son ne sort d'une page de ces essais (#1618) : ni de celle de `test`, ni d'une page créée à
-// la main par `pageMuette`. La sourdine est celle du chat (`rendreMuet`, `e2e/outils.ts`), que
-// `e2e/commun/sans-son.spec.ts` éprouve en détail. Rien ne s'entendrait sans elle non plus : le
-// fichier lu est un silence, et l'oscillateur ne démarre pas.
+// la main par `pageMuette`, ni d'une fenêtre ouverte par l'une d'elles (#1633). La sourdine est celle
+// du chat (`rendreMuet`, `e2e/outils.ts`), que `e2e/commun/sans-son.spec.ts` éprouve en détail. Rien
+// ne s'entendrait sans elle non plus : le fichier lu est un silence, et l'oscillateur ne démarre pas.
 //
 // Qu'aucun essai du dossier ne crée de page autrement se lit dans les fichiers :
 // `src/coque/essais-muets.test.ts`.
@@ -47,6 +47,11 @@ const MUETTE = { volumes: [0, 0], gain: 0, micro: "intact" };
 
 test("la page des essais est muette", async ({ page }) => {
   expect(await sorties(page)).toEqual(MUETTE);
+});
+
+test("une fenêtre ouverte par la page l'est aussi (#1633)", async ({ page }) => {
+  const [fenetre] = await Promise.all([page.waitForEvent("popup"), page.evaluate(() => void window.open("about:blank"))]);
+  expect(await sorties(fenetre)).toEqual(MUETTE);
 });
 
 test("une page créée à la main l'est aussi, dans un navigateur ou dans un contexte", async ({ browser }) => {

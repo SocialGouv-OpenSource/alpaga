@@ -12,6 +12,15 @@ Deux défenses s'y opposent :
 1. **Le rendu des messages.** Aucun HTML reçu n'est injecté dans la page : il est converti en éléments React d'une liste blanche (revue : #36).
 2. **La CSP.** Elle n'autorise que les scripts de l'app, et la page ne peut rien envoyer sur le réseau.
 
+## Rapports d'erreur, éteints (#1690)
+
+Une sortie réseau de plus, vers un serveur Sentry de l'administration, éteinte dans toute version publiée. Ce qui la borne, dans `src-tauri/src/rapports.rs` et `rapports/envoi.rs` :
+
+- **Deux conditions** : l'adresse du serveur donnée à la construction, et l'accord de l'agent. Sans l'une, aucun rapport n'est écrit et rien n'est envoyé.
+- **Le moteur seul envoie.** La CSP ne change pas. La page ne donne au moteur que le type et la place d'une erreur ; un champ de plus fait tout refuser.
+- **Une liste fermée de champs**, sans texte libre, relue aussi au retour du disque.
+- **HTTPS** avec les certificats du système, sans redirection, 20 envois par jour au plus.
+
 ## Configuration Tauri (revue du 2026-12-13, #39)
 
 ### Permissions de la page
@@ -128,7 +137,7 @@ L'interface dispose de 65 commandes, dont les deux de « Mes fils » (#59), les 
 - **Identifiants.** Ceux des salons, des messages et des personnes passent par les types de Matrix (`RoomId::parse`, `EventId::parse`, `UserId::parse`) avant tout usage. Le serveur vérifie ensuite les droits.
 - **Fichiers.** Aucune commande ne lit ni n'écrit un fichier choisi par la page.
 - **Messages enregistrés.** La page confie la liste au moteur. Il chiffre le texte, l'auteur et la date dans la base du compte : rien n'en reste dans le stockage de la WebView. Dans les données du compte, qui ne sont pas chiffrées sur le serveur, il ne range que les références : salon, message, fil (#26). `saved_add` refuse un message sans identifiant du serveur. `saved_import` ne reprend de l'ancienne liste en clair que les messages des salons dont le compte est membre.
-- **Brouillons.** La page confie le texte en cours d'écriture au moteur, qui le range dans la base chiffrée du compte : rien n'en reste dans le stockage de la WebView. Un brouillon ne vaut que pour un salon connu de la session (test : `le_brouillon_est_chiffre_dans_la_base`).
+- **Brouillons.** La page confie le texte en cours d'écriture au moteur, qui le range dans la base chiffrée du compte : rien n'en reste dans le stockage de la WebView. Un brouillon ne vaut que pour un salon connu de la session (test : `le_brouillon_est_chiffre_dans_la_base`). Celui d'une conversation directe pas encore créée (#1655), `direct_drafts` et `direct_draft_save`, est rangé avec la personne choisie ; la base ne chiffre pas cette valeur d'elle-même, le moteur la chiffre avec la clé des messages enregistrés (même test).
 - **Synthèse (#1018, #1020, #1033).** `digest_state`, `digest_configure`, `digest_request_key`, `digest_disable`, `digest_seen`, `digest_room_include` et `digest_room_dismiss` rangent les réglages et les synthèses dans la base du compte, et la fenêtre de confirmation y range la clé du service, chacun chiffré avec la clé des messages enregistrés : aucun fichier de la base ne les porte en clair, ni l'adresse en attente (test : `la_cle_et_la_consigne_sont_chiffrees_dans_la_base`).
   - La clé du service n'entre que par la fenêtre de confirmation (`decide`), et ne revient jamais à la page, qui sait seulement s'il y en a une (`hasKey`) : ni dans un état rendu, ni dans un événement, quel que soit son nom, ni dans ce que la fenêtre lit (test : `la_cle_ne_revient_jamais_a_la_page`). Des réglages dont le nom du modèle, la consigne ou une réponse de l'assistant porte la clé sont refusés, à l'enregistrement comme à la confirmation d'une clé ; une synthèse rangée qui citait une clé avant sa confirmation est revue à ce moment (tests : `la_cle_dans_la_consigne_ou_une_reponse_fait_refuser_les_reglages`, `une_cle_confirmee_sort_des_syntheses_et_des_titres_deja_ecrits`), ni dans un refus ou une erreur de lecture (tests : `une_cle_mal_formee_est_refusee_sans_rien_ranger`, `une_cle_illisible_n_est_pas_citee_dans_l_erreur`). Aucun journal ne la reçoit non plus, même au niveau le plus bavard (test : `la_cle_n_est_ecrite_dans_aucun_journal`).
   - La clé est rangée avec l'adresse pour laquelle elle a été saisie, et ne vaut que pour elle : une autre adresse, un autre port ou un autre chemin attendent la fenêtre, sans clé qui serve, et `hasKey` est faux quand la clé rangée n'est pas celle de l'adresse rangée (tests : `la_cle_ne_suit_pas_une_autre_adresse`, `la_page_ne_voit_une_cle_que_si_elle_sert_l_adresse_rangee`).
