@@ -529,6 +529,10 @@ export interface State {
    * pleine largeur, ou une colonne centrée aux lignes plus courtes. Bureau seulement.
    */
   centered: boolean;
+  /** « Replier les images » (#1774) : une image ne montre que son nom et sa taille, sur cet ordinateur. */
+  foldImages: boolean;
+  /** Images repliées ou rouvertes une par une (#1774), par événement : ce choix passe avant le réglage. */
+  imageFolds: Record<string, boolean>;
   /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
   nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
@@ -586,6 +590,7 @@ const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
 const CENTERED_KEY = "alpaga.conversationCentree";
+const FOLD_IMAGES_KEY = "alpaga.imagesRepliees";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
@@ -866,6 +871,8 @@ let state: State = {
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
   centered: !IS_MOBILE && load<boolean>(CENTERED_KEY, false) === true,
+  foldImages: !IS_MOBILE && load<boolean>(FOLD_IMAGES_KEY, false) === true,
+  imageFolds: {},
   nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
@@ -1011,14 +1018,14 @@ export interface ThreadEntry {
 }
 
 /**
- * Fils de discussion : ceux où l’utilisateur a participé, dans tous les salons
+ * Fils de discussion, toutes équipes confondues : ceux où l’utilisateur a participé
  * (« Mes fils », par défaut), ou tous ceux connus (`all`). Les fils des canaux
  * consultés sur cet appareil sont à jour en direct ; la liste du serveur
  * apporte ceux des autres salons. Nouvelles réponses en tête, puis du plus
  * récent au plus ancien. Un fil déjà vu dans un canal reste dans la liste
  * quand sa racine n’est plus parmi les messages chargés (#517).
  */
-export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+function threadsEverywhere(s: State, filter: ThreadsFilter): ThreadEntry[] {
   // Réponses non lues d'après les accusés de lecture de chaque fil, comme dans Element.
   const unread = new Set(s.channels.flatMap((c) => c.unreadThreads));
   const joined = new Set([...s.channels, ...s.replaced].map((c) => c.id));
@@ -1058,6 +1065,46 @@ export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter):
   const shown = [...byRoot.values()].filter((t) => filter === "all" || mine.has(t.root.eventId!));
   const activity = (t: ThreadEntry) => t.root.thread?.latestTs ?? t.root.ts;
   return shown.sort((a, b) => Number(b.fresh) - Number(a.fresh) || activity(b) - activity(a));
+}
+
+/**
+ * Le canal qui dit de quelle équipe est un fil. Un canal remplacé (#1139) suit sa nouvelle
+ * version : lui-même peut n’être dans aucune équipe, et ses fils ne se verraient plus nulle part.
+ */
+function threadChannel(s: State, roomId: string): Channel | undefined {
+  const old = s.replaced.find((c) => c.id === roomId);
+  return s.channels.find((c) => c.id === (old?.replacedBy ?? roomId)) ?? old;
+}
+
+/** Les fils de l’équipe ouverte et des conversations privées, comme la liste des canaux (#1643). */
+export function knownThreads(s: State, filter: ThreadsFilter = s.threadsFilter): ThreadEntry[] {
+  return threadsEverywhere(s, filter).filter((t) => {
+    const c = threadChannel(s, t.roomId);
+    return !!c && inTeam(c, s.teamId);
+  });
+}
+
+/**
+ * Les autres équipes où un de « Mes fils » attend (#1643) : leur point s’allume dans la colonne
+ * des équipes. Un canal en sourdine n’allume rien (#378), ni un fil que l’équipe ouverte montre déjà.
+ */
+export function teamsWithUnreadThreads(s: State): Set<string> {
+  const found = new Set<string>();
+  for (const t of threadsEverywhere(s, "mine")) {
+    const c = t.fresh ? threadChannel(s, t.roomId) : undefined;
+    if (!c || c.notify === "mute" || inTeam(c, s.teamId)) continue;
+    for (const id of c.teamIds.length ? c.teamIds : [OTHER_TEAM]) found.add(id);
+  }
+  return found;
+}
+
+/**
+ * L’équipe ouverte, à dire dans « Fils de discussion » (#1643). `null` quand il n’y en a qu’une :
+ * la liste montre alors tous les fils, et l’écran n’a rien à préciser.
+ */
+export function threadsTeam(s: State): RailTeam | null {
+  const rail = railTeams(s.teams, s.channels);
+  return rail.length > 1 ? (rail.find((t) => t.id === s.teamId) ?? null) : null;
 }
 
 /**
@@ -1188,6 +1235,17 @@ export function setCentered(centered: boolean) {
   persist(CENTERED_KEY, centered);
 }
 
+/** « Replier les images » (#1774) : toutes, celles qu’on avait repliées ou rouvertes comprises. */
+export function setFoldImages(foldImages: boolean) {
+  setState({ foldImages, imageFolds: {} });
+  persist(FOLD_IMAGES_KEY, foldImages);
+}
+
+/** Replie ou rouvre une image (#1774), jusqu’à la fermeture d’Alpaga. */
+export function foldImage(eventId: string, folded: boolean) {
+  setState({ imageFolds: { ...state.imageFolds, [eventId]: folded } });
+}
+
 /** « Noms en couleur » (#1008), sur cet appareil. */
 export function setNameColors(nameColors: boolean) {
   setState({ nameColors });
@@ -1276,7 +1334,7 @@ export async function installUpdate() {
   if (!version) return;
   setState({ update: { kind: "installing", version, percent: null } });
   flushDrafts();
-  await draftWrites;
+  await Promise.all([draftWrites, directWrites]);
   const stop = await updater().onUpdateProgress(({ downloaded, total }) => {
     if (state.update.kind !== "installing") return;
     const percent = total ? Math.min(100, Math.floor((downloaded * 100) / total)) : null;
@@ -1511,6 +1569,7 @@ function emptyAccount(): Partial<State> {
     versionsOf: null,
     viewing: null,
     downloaded: {},
+    imageFolds: {},
     composerFiles: {},
     uncleaned: null,
     uploadLimit: null,
@@ -3570,13 +3629,18 @@ const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : sa lecture, et où il se range. */
 const draftPlaces = new Map<
   string,
-  { loaded: Promise<void>; save: (to: Backend, draft: Draft | null) => Promise<void> }
+  { loaded: Promise<void>; direct?: true; save: (to: Backend, draft: Draft | null) => Promise<void> }
 >();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
 /** Écritures une à une : un brouillon vidé à l’envoi n’est jamais remplacé par une écriture plus ancienne. */
 let draftWrites: Promise<void> = Promise.resolve();
+/**
+ * Celles des premiers messages (#1655), à part : le moteur les range sous le verrou des messages
+ * enregistrés, qu’un serveur lent retient. Chacune attend les écritures des canaux déjà demandées.
+ */
+let directWrites: Promise<void> = Promise.resolve();
 /** Change à chaque fin de session : une réponse qui arrive après est ignorée. */
 let draftTurn = 0;
 
@@ -3607,6 +3671,7 @@ function keepDirectDraft(person: Person, userId: string) {
   setState((s) => ({ directPeople: { ...s.directPeople, [key]: person } }));
   draftPlaces.set(key, {
     loaded: Promise.resolve(),
+    direct: true,
     save: (to, draft) => to.directDraftSave(person, draft?.text ?? null),
   });
 }
@@ -3664,12 +3729,15 @@ function writeDraft(key: string) {
   if (draftsKept.get(key) === value) return;
   draftsKept.set(key, value);
   const target = backend;
-  draftWrites = draftWrites
+  const before = place.direct ? Promise.all([directWrites, draftWrites]) : draftWrites;
+  const writing = before
     .then(() => place.save(target, draft))
     .catch(() => {
       // Pas rangé (session finie, salon quitté) : la prochaine frappe réessaiera.
       if (draftsKept.get(key) === value) draftsKept.delete(key);
     });
+  if (place.direct) directWrites = writing;
+  else draftWrites = writing;
 }
 
 /** Range tout de suite les brouillons en attente. */
