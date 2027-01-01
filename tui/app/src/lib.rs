@@ -10,6 +10,7 @@ pub mod citer;
 pub mod copier;
 pub mod curseur;
 pub mod depart;
+pub mod endroit;
 pub mod envois;
 pub mod epingles;
 pub mod etat;

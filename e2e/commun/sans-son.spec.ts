@@ -55,9 +55,22 @@ test("aucun son ne peut sortir d'un essai", async ({ page, depart }) => {
     w.__gainVersSortie = undefined;
     contexte.createOscillator().connect(contexte.createMediaStreamDestination());
     const microPreserve = w.__gainVersSortie === undefined;
+
+    // 6) Débrancher de la sortie : accepté une fois, puis refusé comme sans la sourdine.
+    const source = contexte.createOscillator();
+    source.connect(contexte.destination);
+    const debrancher = () => {
+      try {
+        source.disconnect(contexte.destination);
+        return "débranché";
+      } catch (e) {
+        return (e as DOMException).name;
+      }
+    };
+    const debranchements = [debrancher(), debrancher()];
     void contexte.close();
 
-    return { media, autoReel, horsReel, neufReel, gainSortie, microPreserve };
+    return { media, autoReel, horsReel, neufReel, gainSortie, microPreserve, debranchements };
   }, silence(0.2));
 
   expect(etat.media.reel, "new Audio() volume monté : volume réel nul").toBe(0);
@@ -68,4 +81,55 @@ test("aucun son ne peut sortir d'un essai", async ({ page, depart }) => {
   expect(etat.neufReel, "new Audio() sans réglage du volume : volume réel nul").toBe(0);
   expect(etat.gainSortie, "Web Audio vers la sortie : gain nul").toBe(0);
   expect(etat.microPreserve, "oscillateur vers un flux : signal gardé").toBe(true);
+  expect(etat.debranchements, "débrancher de la sortie").toEqual(["débranché", "InvalidAccessError"]);
 });
+
+test("la synthèse vocale du navigateur ne dit rien, et finit quand même (#1633)", async ({ page, depart }) => {
+  await page.goto(depart);
+  const lecture = await page.evaluate(async () => {
+    if (!window.speechSynthesis) return null;
+    // Sans la sourdine, rien ne s'entendrait non plus : rien n'est lu, et seulement à volume nul.
+    if (/native code/.test(String(window.speechSynthesis.speak))) return "la vraie synthèse vocale";
+    const phrase = new SpeechSynthesisUtterance(" ");
+    phrase.volume = 0;
+    const suite: string[] = [];
+    phrase.onstart = () => suite.push("début");
+    await new Promise<void>((fini) => {
+      phrase.onend = () => fini(void suite.push("fin"));
+      window.speechSynthesis.speak(phrase);
+    });
+    return suite;
+  });
+  test.skip(lecture === null, "ce moteur n'a pas de synthèse vocale");
+  expect(lecture).toEqual(["début", "fin"]);
+});
+
+for (const options of ["", "noopener"]) {
+  test(`une fenêtre ouverte par la page est muette aussi${options && `, avec « ${options} »`} (#1633)`, async ({ page, depart }) => {
+    await page.goto(depart);
+    const [fenetre] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.evaluate((options) => void window.open(location.href, "_blank", options), options),
+    ]);
+    await fenetre.waitForLoadState();
+    const sorties = await fenetre.evaluate(async (wav) => {
+      const w = window as unknown as { __volumeReel?: (el: HTMLMediaElement) => number; __gainVersSortie?: GainNode };
+      const reel = w.__volumeReel;
+      if (!reel) return "la fenêtre n'est pas muette";
+      // Lecture automatique : elle ne passe ni par `new Audio()` ni par `play()`.
+      const seul = document.createElement("audio");
+      const enJouant = new Promise<number>((suite) => {
+        seul.addEventListener("playing", () => suite(reel(seul)), { once: true });
+        setTimeout(() => suite(reel(seul)), 3000);
+      });
+      document.body.append(Object.assign(seul, { src: `data:audio/wav;base64,${wav}`, autoplay: true }));
+      const son = new Audio();
+      son.volume = 1;
+      const contexte = new AudioContext();
+      contexte.createOscillator().connect(contexte.destination);
+      void contexte.close();
+      return { volume: reel(son), auto: await enJouant, gain: w.__gainVersSortie?.gain.value };
+    }, silence(0.2));
+    expect(sorties).toEqual({ volume: 0, auto: 0, gain: 0 });
+  });
+}

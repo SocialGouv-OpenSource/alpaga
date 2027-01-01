@@ -74,17 +74,18 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `c` | donner la clé de récupération |
 | `d` | se déconnecter |
 | `?` | la liste de ces touches, et le numéro de version |
-| `q` | quitter |
+| `q` | quitter ; le lancement suivant revient à la même équipe, sur le même canal |
 
 ### Canal ou fil ouvert
 
 | Touche | Effet |
 |---|---|
 | Entrée | envoyer le message, ou répondre dans le fil |
+| Alt+Entrée, Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile |
 | `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
 | `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
-| ↑ ↓ | choisir un message |
+| ↑ ↓ | choisir un message ; dans un texte de plusieurs lignes, déplacer le curseur |
 | PgPréc | la page précédente ; les messages plus anciens se chargent s'il le faut |
 | PgSuiv | la page suivante, jusqu'aux derniers messages |
 | Ctrl+D | revenir de là aux derniers messages |
@@ -94,7 +95,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+O | les fichiers du canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
-| ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts |
+| ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts de la ligne, Ctrl+Début et Ctrl+Fin à ceux du texte |
 | Retour arrière, Suppr | effacer devant ou derrière le curseur ; Ctrl+W efface le mot d'avant |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
@@ -181,7 +182,7 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
 |---|---|
 | Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
-| Ctrl+Q | quitter |
+| Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
 
 ## Où sont ses données
 
@@ -189,9 +190,10 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
   - la base locale, chiffrée ;
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
+  - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
   - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
-- La déconnexion (`d`, puis `o`) efface la session et la base locale.
+- La déconnexion (`d`, puis `o`) efface la session, la base locale et `endroit.json`.
 
 ## Pour les développeurs
 
