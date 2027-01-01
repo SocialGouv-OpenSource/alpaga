@@ -739,7 +739,7 @@ async fn reel_transferer() {
     tui.touche(KeyCode::Char('o'));
     let (recu, alerte) = recu_par_bob(&bob, &arrivee, "transfert", |e| e["content"]["body"] == texte).await;
     assert_eq!(recu["sender"], json!(identifiant(&tui)), "{recu:#}");
-    assert!(recu["content"]["m.relates_to"].is_null() && recu["content"]["m.mentions"].is_null(), "{recu:#}");
+    assert!(recu["content"]["m.relates_to"].is_null() && recu["content"]["m.mentions"] == json!({}), "{recu:#}");
     assert!(!alerte, "bob est prévenu de nouveau : {recu:#}");
     tui.attendre("transfert dit", |a| a.info.as_deref() == Some(&format!("Message transféré dans {vers}."))).await;
     assert_eq!(tui.appli.avis, None);

@@ -184,8 +184,11 @@ async fn modification_d_un_message() {
     assert_eq!(segment_after(path, "rooms"), ROOM);
     assert_eq!(edit["m.relates_to"], json!({ "rel_type": "m.replace", "event_id": MINE }), "{edit}");
     // Le nouveau texte, en Markdown comme à l'envoi.
-    let new_content = serde_json::to_value(RoomMessageEventContent::text_markdown("Bonjour à **tous**")).unwrap();
+    let mut new_content = serde_json::to_value(RoomMessageEventContent::text_markdown("Bonjour à **tous**")).unwrap();
+    // Personne de cité, et `m.mentions` le dit aux deux niveaux (#1843).
+    new_content["m.mentions"] = json!({});
     assert_eq!(edit["m.new_content"], new_content, "{edit}");
+    assert_eq!(edit["m.mentions"], json!({}), "{edit}");
     // Texte de repli pour les clients qui ne gèrent pas les modifications.
     assert_eq!(edit["body"], "* Bonjour à **tous**", "{edit}");
 }
@@ -241,10 +244,10 @@ async fn envoi_avec_et_sans_mention() {
     let sent = received(&server, "/send/m.room.message/", 2).await;
     assert_eq!(sent.len(), 2, "{sent:?}");
 
-    // Sans mention : le contenu d'avant #139, Markdown tapé en texte brut.
-    let before = serde_json::to_value(RoomMessageEventContent::text_markdown("**Réunion** à 10 h")).unwrap();
+    // Sans mention : le contenu d'avant #139, Markdown tapé en texte brut, et `m.mentions` vide.
+    let mut before = serde_json::to_value(RoomMessageEventContent::text_markdown("**Réunion** à 10 h")).unwrap();
+    before["m.mentions"] = json!({});
     assert_eq!(sent[0].1, before);
-    assert!(sent[0].1.get("m.mentions").is_none(), "{}", sent[0].1);
 
     // Avec une mention : « @Nom » en texte brut, le lien dans le HTML, et la
     // personne dans `m.mentions`, qui déclenche sa notification.
@@ -429,7 +432,30 @@ async fn transfert_d_un_message() {
     assert_eq!(forwarded["body"], "Salut", "{forwarded}");
     assert_eq!(forwarded["msgtype"], "m.text", "{forwarded}");
     assert!(forwarded.get("m.relates_to").is_none(), "{forwarded}");
-    assert!(forwarded.get("m.mentions").is_none_or(|mentions| mentions == &json!({})), "{forwarded}");
+    assert_eq!(forwarded["m.mentions"], json!({}), "{forwarded}");
+}
+
+/// « @room » que personne n'a choisi comme mention (#1843) : dans du code, dans une action, ou tapé
+/// dans la réponse d'une bannière, qui passe aussi par `send_message` sans mention. `m.mentions`
+/// part vide : sans lui, les anciennes règles de notification préviendraient tout le canal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn room_non_choisi_ne_previent_personne() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$envoi")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    let message =
+        |body: &str| bench.service.clone().send_message(ROOM.into(), None, body.into(), None, Vec::new(), None);
+    message("Tapez `@room` pour prévenir tout le canal").await.unwrap();
+    message("@room je suis en retard").await.unwrap();
+    bench.service.clone().send_emote(ROOM.into(), None, "explique `@room`".into(), None).await.unwrap();
+
+    let sent = received(&server, "/send/m.room.message/", 3).await;
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    for (_, content) in &sent {
+        assert_eq!(content["m.mentions"], json!({}), "{content}");
+    }
+    assert_eq!(sent[2].1["msgtype"], "m.emote", "{}", sent[2].1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

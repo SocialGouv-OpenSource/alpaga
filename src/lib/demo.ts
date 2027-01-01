@@ -1941,8 +1941,13 @@ export function createDemoBackend(): Backend {
       if (threadRoot) wroteInThread(threadRoot);
       if (READING_ON && !threadRoot) window.setTimeout(() => readUpTo(roomId), READ_AFTER);
     },
-    sendEmote: async (roomId, threadRoot, body) => {
-      const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body), kind: "emote", ts: Date.now() };
+    sendEmote: async (roomId, threadRoot, body, mentions) => {
+      const sent: Message = {
+        ...message(`me${++counter}`, "me", "00:00", mentions ? mentions.plain : body),
+        html: mentions ? mentionHtml(body) : null,
+        kind: "emote",
+        ts: Date.now(),
+      };
       if (threadRoot) (replies[threadRoot] ??= []).push(sent);
       else (messages[roomId] ??= []).push(sent);
       later(() => {

@@ -5,7 +5,10 @@ use matrix_sdk::ruma::{
     UserId,
     events::{
         Mentions,
-        room::message::{FormattedBody, RoomMessageEventContentWithoutRelation},
+        room::message::{
+            EmoteMessageEventContent, FormattedBody, MessageType, RoomMessageEventContentWithoutRelation,
+            TextMessageEventContent,
+        },
     },
 };
 use serde::Deserialize;
@@ -27,34 +30,49 @@ pub struct OutgoingMentions {
     pub room: bool,
 }
 
-/// Contenu d'un message écrit en Markdown. Sans mention, comme avant : le texte
-/// brut est le Markdown tapé. Avec des mentions, comme Element : le texte brut
-/// garde « @Nom », le HTML a les liens vers les personnes, et l'événement le
-/// champ `m.mentions`.
+/// Contenu d'un message écrit en Markdown. Sans mention, le texte brut est le
+/// Markdown tapé. Avec des mentions, comme Element : le texte brut garde
+/// « @Nom », et le HTML a les liens vers les personnes.
+///
+/// `m.mentions` part toujours, vide quand personne n'est cité (#1843). Sans lui,
+/// les anciennes règles de notification liraient le texte : « @room » dans du
+/// code préviendrait tout le canal.
 pub(crate) fn message_content(
     body: String,
     mentions: Option<OutgoingMentions>,
 ) -> Result<RoomMessageEventContentWithoutRelation> {
-    let Some(mentions) = mentions else {
-        return Ok(RoomMessageEventContentWithoutRelation::text_markdown(body));
-    };
+    let (plain, formatted, cited) = written(body, mentions)?;
+    let mut text = TextMessageEventContent::plain(plain);
+    text.formatted = formatted;
+    Ok(RoomMessageEventContentWithoutRelation::new(MessageType::Text(text)).add_mentions(cited))
+}
+
+/// Contenu d'une action (« /me », #742), aux mêmes règles qu'un message.
+pub(crate) fn emote_content(
+    body: String,
+    mentions: Option<OutgoingMentions>,
+) -> Result<RoomMessageEventContentWithoutRelation> {
+    let (plain, formatted, cited) = written(body, mentions)?;
+    let mut emote = EmoteMessageEventContent::plain(plain);
+    emote.formatted = formatted;
+    Ok(RoomMessageEventContentWithoutRelation::new(MessageType::Emote(emote)).add_mentions(cited))
+}
+
+/// Le texte brut, le HTML et les personnes citées d'un texte en Markdown.
+fn written(body: String, mentions: Option<OutgoingMentions>) -> Result<(String, Option<FormattedBody>, Mentions)> {
+    let formatted = FormattedBody::markdown(&body);
+    let Some(mentions) = mentions else { return Ok((body, formatted, Mentions::new())) };
     let mut user_ids = Vec::with_capacity(mentions.user_ids.len());
     for id in &mentions.user_ids {
         user_ids.push(UserId::parse(id)?);
     }
-    let content = match FormattedBody::markdown(&body) {
-        Some(html) => RoomMessageEventContentWithoutRelation::text_html(mentions.plain, html.body),
-        None => RoomMessageEventContentWithoutRelation::text_plain(mentions.plain),
-    };
     let mut cited = Mentions::with_user_ids(user_ids);
     cited.room = mentions.room;
-    Ok(content.add_mentions(cited))
+    Ok((mentions.plain, formatted, cited))
 }
 
 #[cfg(test)]
 mod tests {
-    use matrix_sdk::ruma::events::room::message::MessageType;
-
     use super::*;
 
     fn text(content: &RoomMessageEventContentWithoutRelation) -> (&str, Option<&str>) {
@@ -68,7 +86,26 @@ mod tests {
         let (body, html) = text(&content);
         assert_eq!(body, "**Réunion** à 10 h");
         assert!(html.is_some_and(|html| html.contains("<strong>Réunion</strong>")));
-        assert!(content.mentions.is_none());
+        assert!(content.mentions.is_some_and(|cited| cited.user_ids.is_empty() && !cited.room));
+    }
+
+    /// Dans du code, la page ne compte pas « @room » comme une mention : le champ part vide, et les
+    /// anciennes règles de notification ne lisent pas le texte (#1843).
+    #[test]
+    fn a_room_mention_in_code_notifies_nobody() {
+        for content in [message_content("`@room`".into(), None), emote_content("explique `@room`".into(), None)] {
+            let sent = serde_json::to_value(content.unwrap()).unwrap();
+            assert_eq!(sent["m.mentions"], serde_json::json!({}), "{sent}");
+        }
+    }
+
+    #[test]
+    fn an_action_keeps_its_mentions() {
+        let mentions = OutgoingMentions { plain: "prévient @room".into(), user_ids: vec![], room: true };
+        let content = emote_content("prévient @room".into(), Some(mentions)).unwrap();
+        let sent = serde_json::to_value(content).unwrap();
+        assert_eq!((&sent["msgtype"], &sent["body"]), (&"m.emote".into(), &"prévient @room".into()), "{sent}");
+        assert_eq!(sent["m.mentions"], serde_json::json!({ "room": true }), "{sent}");
     }
 
     #[test]

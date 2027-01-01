@@ -377,8 +377,9 @@ async fn send_emote(
     room_id: String,
     thread_root: Option<String>,
     body: String,
+    mentions: Option<OutgoingMentions>,
 ) -> Result<(), String> {
-    service.inner().clone().send_emote(room_id, thread_root, body).await.map_err(fail)
+    service.inner().clone().send_emote(room_id, thread_root, body, mentions).await.map_err(fail)
 }
 
 #[tauri::command]

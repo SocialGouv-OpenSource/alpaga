@@ -121,7 +121,7 @@ export function createTauriBackend(): Backend {
     timelineFocus: (roomId, eventId) => invoke("timeline_focus", { roomId, eventId }),
     eventAt: (roomId, ts) => invoke<string>("event_at", { roomId, ts }),
     timelinePaginateForward: (roomId) => invoke<boolean>("timeline_paginate_forward", { roomId }),
-    sendEmote: (roomId, threadRoot, body) => invoke("send_emote", { roomId, threadRoot, body }),
+    sendEmote: (roomId, threadRoot, body, mentions) => invoke("send_emote", { roomId, threadRoot, body, mentions }),
     sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
       invoke("send_message", {
         roomId,

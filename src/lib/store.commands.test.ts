@@ -160,8 +160,20 @@ describe("commandes « / » (#742)", () => {
 
   it("/me : une action, pas un message", async () => {
     await type("/me arrive dans 5 minutes");
-    expect(calls).toEqual([["sendEmote", ROOM, null, "arrive dans 5 minutes"]]);
+    expect(calls).toEqual([["sendEmote", ROOM, null, "arrive dans 5 minutes", null]]);
     expect(getState().drafts[ROOM]).toBe("");
+  });
+
+  it("/me : une personne choisie et « @room » partent comme des mentions, pas dans du code (#1843)", async () => {
+    store.setState({ mentionRefs: { [ROOM]: [{ label: "@Marie Lefèvre", userId: "@marie:exemple.fr" }] } });
+    await type("/me salue @Marie Lefèvre et @room");
+    await type("/me explique `@room`");
+    const link = "[Marie Lefèvre](<https://matrix.to/#/@marie:exemple.fr>)";
+    const mentions = { plain: "salue @Marie Lefèvre et @room", userIds: ["@marie:exemple.fr"], room: true };
+    expect(calls).toEqual([
+      ["sendEmote", ROOM, null, `salue ${link} et @room`, mentions],
+      ["sendEmote", ROOM, null, "explique `@room`", null],
+    ]);
   });
 
   it("/me sans action : rien ne part, le texte reste, et la raison s'affiche", async () => {
