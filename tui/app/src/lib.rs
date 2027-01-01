@@ -2,10 +2,12 @@
 //! moteur. `main.rs` les relie au terminal, les essais (`tests/`) au faux
 //! serveur Matrix.
 
+pub mod adresses;
 pub mod alertes;
 pub mod canaux;
 pub mod citations;
 pub mod citer;
+pub mod copier;
 pub mod depart;
 pub mod epingles;
 pub mod etat;

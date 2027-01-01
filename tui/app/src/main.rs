@@ -4,6 +4,7 @@ use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
+    copier,
     etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote, Reglage},
     liens, vue,
@@ -158,6 +159,13 @@ async fn boucle(
         };
         if let Some(action) = action {
             executer(service, retour, action);
+        }
+        // Ici, et pas dans une tâche : la séquence couperait un écran en cours (#1765).
+        if let Some(copie) = appli.copie.take() {
+            match copier::copier(&copie, &mut io::stdout()) {
+                Ok(dit) => appli.info = Some(dit),
+                Err(e) => appli.avis = Some(format!("Rien n’est copié : {e}")),
+            }
         }
         if silence != appli.silence {
             silence = appli.silence;
