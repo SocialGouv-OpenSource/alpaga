@@ -724,6 +724,8 @@ pub struct Appli {
     pub brouillon: String,
     /// Ce qui reste derrière le curseur, en octets (#1763) : voir `curseur.rs`.
     pub(crate) derriere: usize,
+    /// Les colonnes de la saisie, au dernier dessin.
+    pub(crate) largeur_de_saisie: Cell<usize>,
     /// Les personnes que le message en cours mentionne (#1118).
     pub citees: Vec<Citee>,
     /// La mention qui se tape, et les membres du canal (#1118).
@@ -856,6 +858,7 @@ impl Appli {
             fil_ouvert: None,
             brouillon: String::new(),
             derriere: 0,
+            largeur_de_saisie: Cell::new(usize::MAX),
             citees: Vec::new(),
             proposition: None,
             mentionnables: None,
@@ -2069,8 +2072,8 @@ impl Appli {
             let vue = self.vue_active()?;
             (vue.room_id.clone(), vue.thread_root.clone())
         };
-        // La liste des mentions, si elle est affichée, prend ses touches (#1118).
-        if self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
+        // Puis la liste des mentions, si elle est affichée, prend ses touches (#1118).
+        if self.touche_a_la_ligne(cle, ctrl) || self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
             return None;
         }
         match cle.code {
@@ -2486,7 +2489,8 @@ impl Appli {
             return None;
         }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
-            self.ecrire_au_curseur(texte);
+            // Un terminal colle ses retours à la ligne en « \r ».
+            self.ecrire_au_curseur(&texte.replace("\r\n", "\n").replace('\r', "\n"));
             return None;
         }
         if !matches!(self.session, Session::LoggingIn { .. }) {
