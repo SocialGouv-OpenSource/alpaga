@@ -203,7 +203,7 @@ mod tests {
         let user_id = || "@essai:exemple.invalid".to_owned();
         [
             SessionState::Syncing { user_id: user_id() },
-            SessionState::NeedsRecovery { user_id: user_id(), error: None },
+            SessionState::NeedsRecovery { user_id: user_id(), error: None, other_server: false },
             SessionState::Ready {
                 user_id: user_id(),
                 display_name: String::new(),

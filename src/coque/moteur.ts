@@ -49,12 +49,15 @@ const reel: Moteur = {
   menu: (recevoir) => ecouter("menu", recevoir),
   // Les événements du chat qui demandent la personne. La barre les écoute à côté du chat,
   // sans rien y changer : un rappel à échéance, une information du moteur, et la demande de
-  // vérification d'un appareil (son début seulement, pas ses étapes).
+  // vérification d'un appareil, envoyée ou reçue (son début seulement, pas ses étapes).
   attention(recevoir) {
     const stops = [
       ecouter("reminder-due", recevoir),
       ecouter("notice", recevoir),
-      ecouter<{ stage?: string } | null>("verification", (etape) => etape?.stage === "requested" && recevoir()),
+      ecouter<{ stage?: string } | null>(
+        "verification",
+        (etape) => (etape?.stage === "requested" || etape?.stage === "received") && recevoir(),
+      ),
     ];
     return () => stops.forEach((stop) => stop());
   },
