@@ -18,12 +18,9 @@ test("onglet Fils : les fils aux nouvelles réponses en tête, marqués « Nouve
   await onglet.tap();
   const fils = page.getByRole("region", { name: "Fils de discussion" });
   const cartes = fils.getByRole("listitem");
-  // Trois fils où l'on a participé ; les deux qui ont de nouvelles réponses passent devant.
-  await expect(cartes).toHaveCount(3);
-  await expect(cartes.nth(0)).toContainText("Nouveau");
-  await expect(cartes.nth(1)).toContainText("Nouveau");
-  await expect(cartes.nth(2)).not.toContainText("Nouveau");
-  await expect(cartes.nth(2)).toContainText("#front-end");
+  // Deux fils où l'on a participé, dans l'équipe ouverte et dans une conversation privée (#1643).
+  await expect(fils).toContainText("Vos fils dans l’équipe Direction du numérique");
+  await expect(cartes).toHaveText([/^Sophie Martin, Luc Petit .*Nouveau/, /^#équipe-produit .*Nouveau/]);
 
   const produit = fils.getByRole("button", { name: /^#équipe-produit/ });
   await expect(produit).toContainText("3 réponses");
@@ -41,7 +38,70 @@ test("onglet Fils : les fils aux nouvelles réponses en tête, marqués « Nouve
   await expect(fils.getByRole("heading", { level: 1, name: "Fils de discussion" })).toBeVisible();
   await expect(produit).not.toContainText("Nouveau");
   await expect(fils.locator(".m-card.fresh")).toHaveCount(1);
-  await expect(fils.locator(".m-card.fresh")).toContainText("#atlas-dev");
+  await expect(fils.locator(".m-card.fresh")).toContainText("Sophie Martin, Luc Petit");
+});
+
+test("onglet Fils : il suit l'équipe choisie sur l'accueil, et le bouton des équipes signale un fil qui attend ailleurs (#1643)", async ({
+  page,
+  depart,
+}) => {
+  const accueil = page.getByRole("region", { name: "Canaux" });
+  const equipes = accueil.getByRole("button", { name: /^Équipes/ });
+  const choisir = async (nom: RegExp) => {
+    await equipes.tap();
+    await page.getByRole("dialog", { name: "Équipes" }).getByRole("button", { name: nom }).tap();
+    await expect(page.getByRole("dialog", { name: "Équipes" })).toBeHidden();
+  };
+  /** Ouvre le seul canal non lu d'une autre équipe, puis revient à la liste : il est lu. */
+  const lire = async (canal: string) => {
+    await accueil.getByRole("button", { name: `${canal}, non lu`, exact: true }).tap();
+    await page.getByRole("region", { name: `#${canal}` }).getByRole("button", { name: "Retour aux canaux" }).tap();
+    await expect(accueil.getByRole("button", { name: canal, exact: true })).toBeVisible();
+  };
+  await ouvrirDemo(page, depart);
+  await expect(onglets(page).getByRole("button", { name: /^Fils/ })).toHaveAccessibleName("Fils, 2 fils non lus");
+  await choisir(/^Communauté/);
+  await lire("front-end");
+  await choisir(/^Projet Atlas/);
+  await lire("atlas-dev");
+  await onglets(page).getByRole("button", { name: /^Fils/ }).tap();
+  const fils = page.getByRole("region", { name: "Fils de discussion" });
+  await expect(fils).toContainText("Vos fils dans l’équipe Projet Atlas");
+  await expect(fils.getByRole("listitem")).toHaveText([/^#atlas-dev .*Nouveau/, /^Sophie Martin, Luc Petit .*Nouveau/]);
+
+  // De retour dans la première équipe, plus aucun canal ne l'attend ailleurs : seul le fil compte.
+  await onglets(page).getByRole("button", { name: /^Canaux/ }).tap();
+  await choisir(/^Direction du numérique/);
+  await expect(equipes).toHaveAccessibleName("Équipes, non lu dans les autres équipes");
+  await equipes.tap();
+  const tiroir = page.getByRole("dialog", { name: "Équipes" });
+  await expect(tiroir.getByRole("button", { name: /^Projet Atlas/ })).toHaveAccessibleName("Projet Atlas, non lu");
+  await expect(tiroir.getByRole("button", { name: /^Communauté/ })).not.toHaveAccessibleName(/non lu/);
+  await tiroir.getByRole("button", { name: "Fermer" }).tap();
+
+  // Tous les canaux lus, l'onglet « Canaux » garde son point, sans nombre, pour ce fil.
+  await accueil.getByRole("heading", { level: 1 }).getByRole("button").tap();
+  await page.getByRole("dialog", { name: "Options de l’équipe" }).getByRole("button", { name: "Tout marquer comme lu" }).tap();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Marquer comme lus" }).tap();
+  await accueil.getByRole("button", { name: /^Marie Lefèvre/ }).tap();
+  await page.getByRole("region", { name: "Marie Lefèvre" }).getByRole("button", { name: "Retour aux canaux" }).tap();
+  await expect(accueil.getByRole("button", { name: /non lu|mention/ }).and(accueil.locator(".m-row"))).toHaveCount(0);
+  const canaux = onglets(page).getByRole("button", { name: /^Canaux/ });
+  await expect(canaux).toHaveAccessibleName("Canaux, messages non lus");
+  await expect(canaux.locator(".m-tab-dot")).toBeVisible();
+  await expect(canaux.locator(".m-tab-badge")).toHaveCount(0);
+
+  // Le fil lu dans son équipe, le point s'éteint.
+  await choisir(/^Projet Atlas/);
+  await onglets(page).getByRole("button", { name: /^Fils/ }).tap();
+  await fils.getByRole("button", { name: /^#atlas-dev/ }).tap();
+  await expect(fil(page)).toContainText("Merci pour la relecture");
+  await page.goBack();
+  await page.goBack();
+  await onglets(page).getByRole("button", { name: /^Canaux/ }).tap();
+  await choisir(/^Direction du numérique/);
+  await expect(canaux).toHaveAccessibleName("Canaux");
+  await expect(canaux.locator(".m-tab-dot")).toHaveCount(0);
 });
 
 test("onglet Mentions : filtrées par auteur ; une mention dans un fil ouvre son canal et ce fil, et les filtres attendent au retour (#985)", async ({
