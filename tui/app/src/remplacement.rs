@@ -54,6 +54,7 @@ impl Appli {
             && self.position.is_none()
             && self.rappel.is_none()
             && self.vote.is_none()
+            && self.adresses.is_none()
             && self.creation.is_none()
             && self.cloture.is_none()
     }

@@ -91,6 +91,11 @@ export interface Channel {
   mentions: number;
   /** Fils qui ont des réponses non lues (identifiants des racines). */
   unreadThreads: string[];
+  /**
+   * Heure de la dernière réponse non lue de chacun de ces fils, par racine (#1740). Un fil
+   * gardé pour une modification seule n’y est pas. La démo ne la donne que sur demande.
+   */
+  unreadThreadTs?: Record<string, number>;
   favourite: boolean;
   lowPriority: boolean;
   /**
@@ -498,6 +503,12 @@ export interface Person {
   avatar: string | null;
   email: string | null;
   external: boolean;
+}
+
+/** Le premier message d’une conversation directe pas encore créée, gardé avec la personne (#1655). */
+export interface DirectDraft {
+  person: Person;
+  text: string;
 }
 
 /** Un emoji de la comparaison entre appareils. */
@@ -1166,6 +1177,10 @@ export interface Backend {
   draftLoad(roomId: string, threadRoot: string | null): Promise<Draft | null>;
   /** Range ce brouillon dans la base chiffrée du compte ; null, ou un texte vide, l’efface. */
   draftSave(roomId: string, threadRoot: string | null, draft: Draft | null): Promise<void>;
+  /** Premiers messages commencés, dans des conversations directes pas encore créées (#1655). */
+  directDrafts(): Promise<DirectDraft[]>;
+  /** Range celui de cette personne, chiffré dans la base du compte ; null, ou un texte vide, l’efface. */
+  directDraftSave(person: Person, text: string | null): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
 }
