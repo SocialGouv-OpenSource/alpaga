@@ -4532,7 +4532,7 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   }
   // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
   if (state.channelId !== roomId) return;
-  showMessage(eventId);
+  showMessage(eventId, threadRoot !== null);
 }
 
 // ---------------------------------------------------------------- aller à une date (#968)
@@ -4585,11 +4585,17 @@ function unfold(message: HTMLElement) {
   message.querySelector<HTMLButtonElement>('.msg-more[aria-expanded="false"]')?.click();
 }
 
-/** Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à venir. */
-function showMessage(eventId: string) {
+/**
+ * Met le message en vue, au centre, et le signale deux secondes : il peut mettre un moment à
+ * venir. Celui qui a lancé un fil ouvert est deux fois à l’écran, dans le canal et en tête du
+ * panneau : `inThread` dit lequel on veut. Sans cela, celui du panneau serait pris pour l’autre
+ * tant que le canal se charge (#1673).
+ */
+function showMessage(eventId: string, inThread = false) {
   let tries = 0;
   const look = () => {
-    const el = document.querySelector<HTMLElement>(`.msg[data-event-id="${CSS.escape(eventId)}"]`);
+    const wanted = `.msg[data-event-id="${CSS.escape(eventId)}"]`;
+    const el = document.querySelector<HTMLElement>(inThread ? `.rhs ${wanted}` : `${wanted}:not(.rhs *)`);
     if (el) {
       unfold(el);
       el.scrollIntoView({ block: "center" });
