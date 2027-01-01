@@ -228,6 +228,8 @@ impl MatrixService {
                     // Un envoi est passé : la prochaine coupure repart du premier délai.
                     Ok(SendQueueUpdate { update: RoomSendQueueUpdate::SentEvent { .. }, .. }) => {
                         queue_delay = FIRST_RETRY;
+                        // Écrit hors ligne dans un fil que l'on ne suivait plus (#1773).
+                        self.spawn_in_session(self.clone().follow_written());
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,

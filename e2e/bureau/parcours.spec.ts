@@ -488,3 +488,43 @@ test("vue « Brouillons » : retrouver un message commencé, puis le supprimer (
   await expect(panneau.getByRole("listitem")).toHaveCount(0);
   await expect(panneau).toContainText("Aucun brouillon");
 });
+
+test("vue « Brouillons » : aucun nom, même long, ni l’heure ne passe sous la corbeille (#1869)", async ({ page, depart }) => {
+  // Des noms de plus en plus longs : l'un ou l'autre finit toujours au bord du volet.
+  await page.addInitScript(() => {
+    const brouillons = Array.from({ length: 12 }, (_, i) => ({
+      person: { userId: `@essai${i}:exemple.fr`, name: `Camille ${"Exemple-".repeat(i)}Dupont`, avatar: null, email: null, external: false },
+      text: "Bonjour",
+    }));
+    if (!sessionStorage.getItem("alpaga.demo.directDrafts"))
+      sessionStorage.setItem("alpaga.demo.directDrafts", JSON.stringify(brouillons));
+  });
+  await ouvrirDemo(page, depart);
+  const ouvrir = canaux(page).getByRole("button", { name: /^Brouillons/ });
+  const lignes = page.getByRole("complementary", { name: "Brouillons" }).getByRole("listitem");
+  await ouvrir.click();
+  await expect(lignes).toHaveCount(12);
+  // Repris à l'instant, un brouillon dit aussi son heure.
+  await lignes.filter({ hasText: "Camille Exemple-Exemple-Dupont" }).getByRole("button").first().click();
+  await page.getByRole("textbox", { name: /^Message/ }).first().press("End");
+  await page.keyboard.type(" à vous");
+  if (!(await lignes.first().isVisible())) await ouvrir.click();
+  await expect(lignes.filter({ hasText: "à l’instant" })).toHaveCount(1);
+
+  for (const largeur of [1440, 1100, 800, 600]) {
+    await page.setViewportSize({ width: largeur, height: 900 });
+    const dessous = await lignes.evaluateAll((items) =>
+      items.flatMap((item) => {
+        const corbeille = item.querySelector(".icon-btn")!.getBoundingClientRect();
+        const texte = document.createRange();
+        texte.selectNodeContents(item.querySelector(".result-where")!);
+        return [...texte.getClientRects()].some(
+          (r) => r.right > corbeille.left && r.left < corbeille.right && r.bottom > corbeille.top && r.top < corbeille.bottom,
+        )
+          ? [item.textContent]
+          : [];
+      }),
+    );
+    expect(dessous, `fenêtre de ${largeur} px`).toEqual([]);
+  }
+});

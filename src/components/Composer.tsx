@@ -25,7 +25,7 @@ import {
 } from "../lib/emoji";
 import { commandOptions, commandQuery, commandText, type Command } from "../lib/commands";
 import { emoticonBefore } from "../lib/emoticones";
-import { focusPanelComposer } from "../lib/focus";
+import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
@@ -35,6 +35,7 @@ import {
   cancelEdit,
   cancelReply,
   editLast,
+  getState,
   lastMessage,
   loadMentionable,
   loadUploadLimit,
@@ -100,12 +101,6 @@ const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)
 
 /** Raccourci affiché dans les infobulles, selon le système. */
 const keys = (mac: string, other: string) => (IS_MAC ? mac : other);
-
-/** Fin d'une modification sur place : le focus revient à la zone de saisie du bas. */
-const backToComposer = (key: string) =>
-  requestAnimationFrame(() =>
-    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
-  );
 
 /** Téléphone (#369) : la mise en forme reste ouverte d'un message à l'autre, jusqu'à ce qu'on la ferme. */
 let formatOpen = false;
@@ -573,7 +568,8 @@ export function Composer({
     if (editing) {
       if (text !== value) setEditText(draftKey, text);
       void saveEdit(draftKey);
-      if (inPlace) backToComposer(draftKey);
+      // Encore ouverte : « @room » attend sa confirmation (#1827), qui prend le focus.
+      if (inPlace && !getState().editing[draftKey]) backToComposer(draftKey);
     } else {
       if (live) stopTyping(live);
       onSend?.(text);

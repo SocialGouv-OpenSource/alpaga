@@ -7,7 +7,8 @@
 //
 // Ce qui est celui de l'app : la page construite (sous la politique de contenu de la coque), son
 // pont, et, côté moteur, le tri des messages, la garde des entrées, les droits, le pilote du SDK et
-// trois clients Matrix chiffrés face à un faux serveur (`src-tauri/src/appel/banc.rs`). Ce qui est
+// trois clients Matrix chiffrés face à un faux serveur (`src-tauri/src/appel/banc.rs`), qui jugent
+// chaque clé comme l'app. Des appareils sans page en envoient aussi. Ce qui est
 // faux : le service de jetons, et le serveur vidéo (`video.ts`, qui passe le son et l'image d'un
 // cadre à l'autre). Ni compte, ni appel réel, ni micro ou caméra de la machine.
 //
@@ -428,7 +429,8 @@ try {
   page.on("websocket", count);
   await click("p0", "join");
   check("la page le dit, et l'appel s'arrête", await says("p0", "Le chiffrement de l’appel ne fonctionne pas", 20_000), await status("p0"));
-  check("la page ne se connecte pas au serveur vidéo, donc ne publie rien", calls === 0, { calls });
+  const seats = await page.evaluate(() => window.salles?.size ?? 0);
+  check("la page ne se connecte pas au serveur vidéo, donc ne publie rien", calls === 0 && seats === 0, { calls, seats });
   page.off("websocket", count);
   noWorker = false;
   // Le navigateur écrit le 404 que ce scénario provoque : ce n'est pas la page qui se plaint.
@@ -489,6 +491,13 @@ try {
   const problems = await Promise.all(NAMES.map((name) => frames[name].locator("#problem").innerText()));
   check("aucune page ne dit que son micro ou sa caméra ne s'ouvre pas", problems.every((said) => !said), problems);
 
+  // RGAA 10.11 : à 320 points de large, rien ne défile de côté.
+  const wide = (width) => page.$eval('iframe[name^="p0|"]', (frame, size) => frame.setAttribute("width", size), width);
+  await wide(320);
+  const overflow = () => frames.p0.evaluate(() => [...document.querySelectorAll("*")].filter((element) => element.getBoundingClientRect().right > 320.5 && !element.closest(".cache")).map((element) => element.id || element.className || element.tagName).slice(0, 5));
+  check("à 320 points de large, rien ne dépasse", await until(async () => (await overflow()).length === 0, 3_000), await overflow());
+  await wide(420);
+
   console.log("== Le chiffrement");
   const wire = await frames.p0.evaluate(() => window.epreuve());
   check("sans clé, rien ne part", wire.without.connected && wire.without.packets === 0, wire);
@@ -517,6 +526,55 @@ try {
     check("un espion sans les clés lit l'image d'un témoin qui ne chiffre pas, et voit son son en clair", witness?.clear && witness.sound?.bare > 0, seen);
     check("il reçoit les paquets des trois pages et ne lit aucune de leurs images", others.length === 3 && others.every((one) => one.packets > 0 && !one.clear), seen);
     check("toutes les trames de son des trois pages sont chiffrées", others.every((one) => one.sound?.sealed > 0 && one.sound.bare === 0), seen);
+  }
+
+  console.log("== Le moteur vérifie l'appareil qui envoie une clé");
+  const tileOf = async (name, part) => (await tiles(name)).find((tile) => tile.includes(part));
+  const discarded = (page, device, motif) => until(async () => journal.includes(`ÉCARTÉE p${page} ${device} ${motif}`), 10_000);
+  const sentTo = (device) => journal.some((line) => line.startsWith("SERVEUR message d'appareil") && line.endsWith(` à ${device}`));
+
+  // Un compte qui arrive dans le salon : ses appareils ne sont pas encore lus.
+  await order("illisible 1");
+  await order("arrive EVE");
+  await order("cle EVE 0 0");
+  check("sa première relecture ratée, la clé d'un nouvel arrivant est écartée", await discarded(0, "EVE", "ecartee"), journal.filter((line) => line.startsWith("ÉCARTÉE")));
+  await order("illisible 0");
+  await order("entre EVE");
+  check("sa vignette le dit", await until(async () => (await tileOf("p0", "@eve"))?.includes("a été écartée")), await tiles("p0"));
+  await order("cle EVE 0 1");
+  check("la clé suivante est relue et passe : la vignette redevient normale", await until(async () => journal.includes("CLÉ p0 EVE") && (await tileOf("p0", "@eve"))?.includes("Connexion")), await tiles("p0"));
+  await order("sort EVE");
+  check("parti, il n'a plus de vignette", await until(async () => (await tiles("p0")).length === 3), await tiles("p0"));
+
+  await order("entre DAVE2");
+  await order("cle DAVE2 0 0");
+  check("la clé d'un appareil non signé est écartée", await discarded(0, "DAVE2", "non_verifie"), journal.filter((line) => line.startsWith("ÉCARTÉE")));
+  check("sa vignette le dit, avec le compte et l'appareil", await until(async () => (await tileOf("p0", "DAVE2"))?.includes("n’est pas vérifié")), await tiles("p0"));
+  await pause(1_000);
+  check("les pages ne lui envoient pas leur clé", !sentTo("DAVE2") && sentTo("CARL"), journal.filter((line) => line.includes("message d'appareil")).slice(-6));
+  await order("sort DAVE2");
+
+  // Une clé qui n'annonce pas l'appareil qui l'envoie, vers deux pages.
+  await order("cle ALICE2 0 0");
+  await order("cle ALICE2 1 0");
+  const first_device = new URLSearchParams(links.get("p0").hash.replace(/^\??/, "")).get("appareil");
+  check("elle n'arrive à aucune des deux", (await discarded(0, first_device, "ecartee")) && (await discarded(1, first_device, "ecartee")), journal.filter((line) => line.startsWith("ÉCARTÉE")));
+  const before = await received("p1", speaker);
+  await pause(1_500);
+  const after = await received("p0", await identity("p1"));
+  check("l'appel continue de se voir et de s'entendre", (await received("p0", await identity("p2"))).images > 5 && after.images > 5 && !(await tileOf("p1", "masqués")), { before, after, tiles: await tiles("p1") });
+
+  if (!real) {
+    console.log("== Une piste reçue en clair");
+    const bare = await identity("p2");
+    const media = () => frames.p0.locator("#participants li", { hasText: "sans chiffrement" }).locator("video, audio").count();
+    const played = () => frames.p0.locator("video, audio").count();
+    const all = await played();
+    await frames.p0.evaluate((who) => window.banc.announceBare(who, true), bare);
+    check("la page le dit", await until(async () => (await tileOf("p0", "sans chiffrement"))?.includes("@carlg")), await tiles("p0"));
+    check("elle n'est ni montrée ni jouée", (await media()) === 0 && (await played()) === all - 2, { all, left: await played() });
+    await frames.p0.evaluate((who) => window.banc.announceBare(who, false), bare);
+    check("chiffrée de nouveau, elle revient", await until(async () => !(await tileOf("p0", "sans chiffrement"))), await tiles("p0"));
   }
 
   console.log("== Quelqu'un part et revient");

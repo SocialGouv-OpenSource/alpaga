@@ -3,30 +3,45 @@
 //! `outils/banc-appel/banc.mjs`, qui ouvre les pages dans un navigateur.
 //!
 //! Tout ce qui sépare la page du serveur est celui de l'app : le tri des messages
-//! ([`route`], [`Progress::gate`]), la lecture des présences avant une entrée, les droits,
-//! le pilote et son chiffrement.
+//! ([`route`]), la file des demandes et sa garde des entrées ([`to_driver`]), le passage à
+//! la page avec le jugement de chaque clé ([`relay`]), les droits, le pilote et son
+//! chiffrement.
+//!
+//! À côté des trois pages, des appareils sans page envoient des clés ([`Outsiders`]).
 
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
-    net::TcpListener,
-    sync::{Arc, Mutex, mpsc::TryRecvError},
+    net::{TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::TryRecvError,
+    },
     time::Duration,
 };
 
 use matrix_sdk::{
-    Client,
+    Client, Room,
     config::SyncSettings,
-    ruma::RoomId,
+    ruma::{
+        RoomId, device_id,
+        events::{AnyToDeviceEventContent, ToDeviceEventType},
+        serde::{Base64, Raw},
+        to_device::DeviceIdOrAllDevices,
+        user_id,
+    },
     test_utils::wiremock::{
         Match, Mock, Request, ResponseTemplate,
         matchers::{method, path, path_regex},
     },
+    widget::WidgetDriverHandle,
 };
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 
-use super::{Gate, OVER, PATIENCE, Progress, Route, Written, refusal, route, settled_state};
-use crate::matrix::appel::{essais::mock_server, page::prepare};
+use super::{Desk, Fact, Next, OVER, Progress, Queued, Route, ecran, relay, route, to_driver};
+use crate::matrix::appel::{appareils::Inbox, essais::mock_server, page::prepare};
 
 const ROOM: &str = "!salon:example.org";
 const OPENID: &str = "essai-openid";
@@ -90,11 +105,122 @@ impl Match for Down {
     }
 }
 
+/// Une page du banc, vue du code de l'app.
+#[derive(Clone)]
+struct Seat {
+    room: Room,
+    handle: Arc<WidgetDriverHandle>,
+    out: Arc<Mutex<TcpStream>>,
+    progress: Arc<Mutex<Progress>>,
+}
+
+impl Desk for Seat {
+    fn room(&self) -> Option<Room> {
+        Some(self.room.clone())
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Progress, &WidgetDriverHandle) -> Next) {
+        change(&mut self.progress.lock().unwrap(), &self.handle);
+    }
+
+    fn post(&self, message: &str) {
+        let read: Value = serde_json::from_str(message).unwrap();
+        if let Some(why) = read["response"]["error"]["message"].as_str() {
+            match why {
+                OVER => println!("LANCERAIT"),
+                why => println!("REFUSÉ {why}"),
+            }
+        }
+        // La page partie, il n'y a plus personne à qui le dire.
+        let _ = writeln!(self.out.lock().unwrap(), "{message}");
+    }
+
+    fn close(&self) {}
+}
+
+impl Seat {
+    /// Ce que le pilote a à dire à la page, clés jugées. `page` : son rang.
+    fn deliver(&self, page: usize, raw: &str) -> bool {
+        let mut message: Value = serde_json::from_str(raw).unwrap();
+        if let Some(error) = message["response"].get("error") {
+            println!("REFUS {}\u{a0}: {}", message["action"], error["message"]);
+        }
+        if message["action"] == ecran::DISCARDED {
+            let data = &message["data"];
+            let (device, motif) = (data["device"].as_str().unwrap(), data["motif"].as_str().unwrap());
+            println!("ÉCARTÉE p{page} {device} {motif}");
+        } else if message["api"] == "toWidget" && message["action"] == "send_to_device" {
+            let device = message["data"]["content"]["member"]["claimed_device_id"].as_str();
+            println!("CLÉ p{page} {}", device.unwrap_or_default());
+        }
+        let mut progress = self.progress.lock().unwrap();
+        progress.add_unread(&mut message);
+        progress.driver_says(&message);
+        writeln!(self.out.lock().unwrap(), "{message}").is_ok()
+    }
+}
+
+/// Des appareils sans page : `dave`, membre du salon, a signé le sien (`DAVE`) mais pas
+/// `DAVE2` ; `eve` a signé `EVE` et n'entre dans le salon qu'en cours de route ; les clés de
+/// `ALICE2` annoncent un autre appareil que le sien.
+struct Outsiders {
+    devices: Vec<(&'static str, Client)>,
+    /// Les trois pages, dans leur ordre.
+    pages: Vec<Client>,
+    unreadable: Unreadable,
+}
+
+/// Tant qu'il est levé, les lectures d'appareils des pages répondent sans rien.
+#[derive(Clone)]
+struct Unreadable {
+    raised: Arc<AtomicBool>,
+    pages: Vec<String>,
+}
+
+impl Match for Unreadable {
+    fn matches(&self, request: &Request) -> bool {
+        self.raised.load(Ordering::SeqCst)
+            && request.url.path().ends_with("/keys/query")
+            && self.pages.iter().any(|page| request.headers["authorization"].as_bytes() == page.as_bytes())
+    }
+}
+
+impl Outsiders {
+    fn device(&self, name: &str) -> &Client {
+        &self.devices.iter().find(|(known, _)| *known == name).expect("appareil du banc").1
+    }
+
+    /// `from` chiffre une clé d'appel, au rang `index`, pour l'appareil d'une page. Elle
+    /// annonce `claimed`.
+    async fn key(&self, from: &str, page: usize, index: u64, claimed: &str) {
+        let sender = self.device(from);
+        let to = &self.pages[page];
+        let (user, device) = (to.user_id().unwrap(), to.device_id().unwrap());
+        sender.encryption().request_user_identity(user).await.expect("lecture de la page");
+        // Trente-deux octets, comme une clé d'appel : la page n'en range pas d'autre.
+        let key: Base64 = Base64::new(b"cle du banc, sans page derriere.".to_vec());
+        let content = json!({
+            "room_id": ROOM,
+            "member": { "claimed_device_id": claimed },
+            "media_key": { "index": index, "key": key.encode() },
+        });
+        let content: Raw<AnyToDeviceEventContent> = Raw::from_json_string(content.to_string()).unwrap();
+        let kind = ToDeviceEventType::from("io.element.call.encryption_keys");
+        let to = BTreeMap::from([(user.to_owned(), vec![DeviceIdOrAllDevices::DeviceId(device.to_owned())])]);
+        let failed = sender.send_encrypted_to_device(&kind, to, content).await;
+        assert!(failed.expect("envoi de la clé").is_empty());
+    }
+}
+
 /// Un ordre de `banc.mjs`, une ligne sur l'entrée : `coupe <fois> <chemin>` laisse sans réponse
 /// les prochaines requêtes dont le chemin contient ce texte ; `panne <ms> <page>`, toutes celles
 /// d'une page (0, 1 ou 2), un temps ;
 /// `refus <fois> <chemin>` y répond 403 ; `retiens <ms>` garde un temps les messages d'un
 /// appareil à l'autre ; `fantome` met [`GHOST`] dans l'appel, `parti` l'en retire.
+/// `entre <appareil>` et `sort <appareil>` font de même pour un appareil sans page ; `cle
+/// <appareil> <page> <rang>` lui fait envoyer une clé ; `arrive <appareil>` fait entrer son
+/// compte dans le salon ; `illisible 1` rend vides les lectures d'appareils, jusqu'à
+/// `illisible 0`.
 async fn obey(
     server: &matrix_sdk::test_utils::mocks::MatrixMockServer,
     order: &str,
@@ -102,11 +228,31 @@ async fn obey(
     waiting: &Mutex<Waiting>,
     users: &[String],
     bearers: &[String],
+    outsiders: &Outsiders,
 ) {
     let words: Vec<&str> = order.split_whitespace().collect();
     match words[..] {
-        ["fantome"] => waiting.lock().unwrap().spread(users, &ghost(true)),
-        ["parti"] => waiting.lock().unwrap().spread(users, &ghost(false)),
+        ["fantome"] => waiting.lock().unwrap().spread(users, &member(GHOST, "FANTOME", true)),
+        ["parti"] => waiting.lock().unwrap().spread(users, &member(GHOST, "FANTOME", false)),
+        [way @ ("entre" | "sort"), device] => {
+            let user = outsiders.device(device).user_id().unwrap().to_string();
+            waiting.lock().unwrap().spread(users, &member(&user, device, way == "entre"));
+        }
+        ["cle", from, page, index] => {
+            let page: usize = page.parse().unwrap();
+            // `ALICE2` annonce un autre appareil que le sien.
+            let claimed = if from == "ALICE2" { outsiders.pages[0].device_id().unwrap().as_str() } else { from };
+            outsiders.key(from, page, index.parse().unwrap(), claimed).await;
+        }
+        ["arrive", device] => {
+            let newcomer = outsiders.device(device);
+            // Signé à l'arrivée seulement : le faux serveur rend à chaque lecture les clés de
+            // signature de tous les comptes, les pages l'auraient donc déjà lu.
+            newcomer.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
+            let user = newcomer.user_id().unwrap().to_string();
+            waiting.lock().unwrap().spread(users, &joined(&user));
+        }
+        ["illisible", on] => outsiders.unreadable.raised.store(on == "1", Ordering::SeqCst),
         ["panne", ms, page] => {
             let bearer = bearers[page.parse::<usize>().unwrap()].clone();
             down.0.lock().unwrap().insert(bearer, now() + ms.parse::<u64>().unwrap());
@@ -129,14 +275,22 @@ async fn obey(
     println!("ORDRE {order}");
 }
 
-/// La présence de [`GHOST`], ou son départ.
-fn ghost(present: bool) -> Value {
+/// L'entrée de ce compte dans le salon.
+fn joined(user: &str) -> Value {
+    json!({
+        "type": "m.room.member", "state_key": user, "sender": user, "event_id": format!("$entre{user}"),
+        "origin_server_ts": now(), "content": { "membership": "join" },
+    })
+}
+
+/// La présence de cet appareil dans l'appel, ou son départ.
+fn member(user: &str, device: &str, present: bool) -> Value {
     let content = if present {
         json!({
             "application": "m.call",
             "call_id": "",
             "scope": "m.room",
-            "device_id": "FANTOME",
+            "device_id": device,
             "expires": 14_400_000,
             "focus_active": { "type": "livekit", "focus_selection": "multi_sfu" },
             "foci_preferred": [{ "type": "livekit", "livekit_service_url": "https://jetons.exemple.fr", "livekit_alias": ROOM }],
@@ -145,8 +299,8 @@ fn ghost(present: bool) -> Value {
         json!({})
     };
     json!({
-        "type": "org.matrix.msc3401.call.member", "state_key": format!("_{GHOST}_FANTOME_m.call"), "sender": GHOST,
-        "event_id": format!("$fantome{}", now()), "origin_server_ts": now(), "content": content,
+        "type": "org.matrix.msc3401.call.member", "state_key": format!("_{user}_{device}_m.call"), "sender": user,
+        "event_id": format!("${device}{}", now()), "origin_server_ts": now(), "content": content,
     })
 }
 
@@ -171,13 +325,44 @@ async fn banc_des_pages() {
     server.mock_room_state_encryption().encrypted().mount().await;
     let (alice, bob) = server.set_up_alice_and_bob_for_encryption().await;
     server.exchange_e2ee_identities(&bob, &alice).await;
-    let carl = server.set_up_carl_for_encryption(&alice, &bob).await;
+    // Pas `set_up_carl_for_encryption` : le faux serveur ne reçoit pas la signature d'un
+    // appareil dont le nom porte un « _ ».
+    let carl =
+        server.client_builder_for_crypto_end_to_end(user_id!("@carlg:example.org"), device_id!("CARL")).build().await;
+    server.mock_sync().ok_and_run(&carl, |_| {}).await;
+    let dave =
+        server.client_builder_for_crypto_end_to_end(user_id!("@dave:example.org"), device_id!("DAVE")).build().await;
+    server.mock_sync().ok_and_run(&dave, |_| {}).await;
+    // Chacun signe son appareil : le moteur n'accepte de clé que d'un appareil signé.
+    let eve =
+        server.client_builder_for_crypto_end_to_end(user_id!("@eve:example.org"), device_id!("EVE")).build().await;
+    server.mock_sync().ok_and_run(&eve, |_| {}).await;
+    for client in [&alice, &bob, &carl, &dave] {
+        client.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
+    }
+    let dave2 = server.set_up_new_device_for_encryption(&dave, device_id!("DAVE2"), vec![]).await;
+    let alice2 = server.set_up_new_device_for_encryption(&alice, device_id!("ALICE2"), vec![]).await;
+    let outsiders = Outsiders {
+        devices: vec![("DAVE", dave), ("DAVE2", dave2), ("EVE", eve), ("ALICE2", alice2)],
+        pages: vec![alice.clone(), bob.clone(), carl.clone()],
+        unreadable: Unreadable {
+            raised: Arc::default(),
+            pages: [&alice, &bob, &carl].map(|client| format!("Bearer {}", client.access_token().unwrap())).into(),
+        },
+    };
+    Mock::given(outsiders.unreadable.clone())
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
     let users: Vec<String> = [&alice, &bob, &carl].map(|client| client.user_id().unwrap().to_string()).into();
     let bearers: Vec<String> =
         [&alice, &bob, &carl].map(|client| format!("Bearer {}", client.access_token().unwrap())).into();
     let tokens: BTreeMap<String, String> = [&alice, &bob, &carl]
+        .into_iter()
+        .chain(outsiders.devices.iter().map(|(_, client)| client))
         .map(|client| (format!("Bearer {}", client.access_token().unwrap()), client.user_id().unwrap().to_string()))
-        .into();
+        .collect();
     let sender = move |request: &Request| tokens[request.headers["authorization"].to_str().unwrap()].clone();
 
     let waiting = Arc::new(Mutex::new(Waiting::default()));
@@ -259,9 +444,9 @@ async fn banc_des_pages() {
                 let kind = request.url.path().rsplit('/').nth(1).unwrap().to_owned();
                 let body: Value = request.body_json().unwrap();
                 let mut waiting = waiting.lock().unwrap();
-                waiting.log.push(format!("message d'appareil {kind} de {}", sender(request)));
                 for (user, devices) in body["messages"].as_object().unwrap() {
-                    for content in devices.as_object().unwrap().values() {
+                    for (device, content) in devices.as_object().unwrap() {
+                        waiting.log.push(format!("message d'appareil {kind} de {} à {device}", sender(request)));
                         let event = json!({ "type": kind, "sender": sender(request), "content": content });
                         waiting.to_device.entry(user.clone()).or_default().push(event);
                     }
@@ -286,7 +471,9 @@ async fn banc_des_pages() {
         state("m.room.encryption", "", creator, json!({ "algorithm": "m.megolm.v1.aes-sha2" })),
     ];
     events.extend(users.iter().map(|user| state("m.room.member", user, user, json!({ "membership": "join" }))));
-    events.push(state("m.room.member", GHOST, GHOST, json!({ "membership": "join" })));
+    for other in [GHOST, "@dave:example.org"] {
+        events.push(state("m.room.member", other, other, json!({ "membership": "join" })));
+    }
     let room =
         json!({ "state": { "events": events }, "timeline": { "events": [], "limited": false, "prev_batch": "p" } });
     for client in [&alice, &bob, &carl] {
@@ -311,87 +498,46 @@ async fn banc_des_pages() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     println!("BANC {}", listener.local_addr().unwrap().port());
     // `alice`, `bob`, puis `carl` : une connexion par page, une ligne par message.
-    for client in [&alice, &bob, &carl] {
+    for (page, client) in [&alice, &bob, &carl].into_iter().enumerate() {
         let room = client.get_room(<&RoomId>::try_from(ROOM).unwrap()).unwrap();
-        let judged = room.clone();
-        let runtime = tokio::runtime::Handle::current();
         let prepared = prepare(room, "http://page/index.html").unwrap();
         let (mut stream, _) = listener.accept().unwrap();
         writeln!(stream, "{}", json!({ "ancre": prepared.url.fragment().unwrap() })).unwrap();
-        tokio::spawn(prepared.driver.run(prepared.room, prepared.permissions));
+        // Avant le pilote : les clés qu'il donnera à la page, le moteur les aura reçues aussi.
+        let keys = Inbox::new(prepared.room.clone());
         let handle = Arc::new(prepared.handle);
-        let out = Arc::new(Mutex::new(stream.try_clone().unwrap()));
-        let progress = Arc::new(Mutex::new(Progress::default()));
+        let seat = Seat {
+            room: prepared.room.clone(),
+            handle: handle.clone(),
+            out: Arc::new(Mutex::new(stream.try_clone().unwrap())),
+            progress: Arc::default(),
+        };
+        tokio::spawn(prepared.driver.run(prepared.room, prepared.permissions));
+        let (queue, queued) = mpsc::unbounded_channel();
+        tokio::spawn(to_driver(seat.clone(), queued));
         tokio::spawn({
-            let (handle, out, progress) = (handle.clone(), out.clone(), progress.clone());
-            async move {
-                while let Some(message) = handle.recv().await {
-                    let read: Value = serde_json::from_str(&message).unwrap();
-                    if let Some(response) = read.get("response") {
-                        if let Some(error) = response.get("error") {
-                            println!("REFUS {}\u{a0}: {}", read["action"], error["message"]);
-                        }
-                        progress.lock().unwrap().answered(&read);
-                    }
-                    if writeln!(out.lock().unwrap(), "{read}").is_err() {
-                        break;
-                    }
-                }
-            }
+            let seat = seat.clone();
+            relay(handle, keys, move |raw: &str| seat.deliver(page, raw))
         });
         let widget_id = prepared.widget_id;
         std::thread::spawn(move || {
             for line in BufReader::new(stream).lines().map_while(Result::ok) {
                 let mut message: Value = serde_json::from_str(&line).unwrap();
-                let routed = route(&widget_id, &message);
-                // Une entrée attend ce que dit le serveur, avant de prendre le verrou.
-                let read = match &routed {
-                    Route::Driver(written) => {
-                        let launches = |now: &_| {
-                            let Written::Presence(presence) = written else { return false };
-                            progress.lock().unwrap().launches(presence, now)
-                        };
-                        Some(runtime.block_on(settled_state(&judged, written, PATIENCE, launches)))
-                    }
-                    _ => None,
-                };
-                let mut progress = progress.lock().unwrap();
-                let answer = match routed {
-                    Route::Dropped => None,
+                match route(&widget_id, &message) {
+                    Route::Dropped => {}
                     Route::HungUp => {
                         println!("RACCROCHÉ");
-                        None
+                        let _ = queue.send(Queued::HungUp);
                     }
                     Route::App { fact, response } => {
                         println!("FAIT {fact:?}");
-                        fact.map(|fact| progress.hear(fact));
-                        Some(response)
+                        message["response"] = response;
+                        seat.post(&message.to_string());
+                        fact.map(|fact: Fact| seat.progress.lock().unwrap().hear(fact));
                     }
                     Route::Driver(written) => {
-                        let gate = match &read.unwrap() {
-                            Ok(now) => progress.gate(written, now),
-                            Err(why) => Gate::Refuse(why),
-                        };
-                        match gate {
-                            Gate::Send => {
-                                handle.send(message.to_string());
-                                None
-                            }
-                            Gate::Refuse(why) => {
-                                println!("REFUSÉ {why}");
-                                Some(refusal(why))
-                            }
-                            Gate::Launches => {
-                                println!("LANCERAIT");
-                                Some(refusal(OVER))
-                            }
-                        }
+                        let _ = queue.send(Queued::Driver(message, written));
                     }
-                };
-                if let Some(answer) = answer {
-                    // Une réponse d'erreur est déjà de la forme attendue (`refusal`).
-                    message["response"] = answer;
-                    writeln!(out.lock().unwrap(), "{message}").unwrap();
                 }
             }
             println!("PAGE PARTIE");
@@ -416,7 +562,7 @@ async fn banc_des_pages() {
     for round in 0..18_000 {
         let closed = loop {
             match orders.try_recv() {
-                Ok(order) => obey(&server, &order, &down, &waiting, &users, &bearers).await,
+                Ok(order) => obey(&server, &order, &down, &waiting, &users, &bearers, &outsiders).await,
                 Err(why) => break why == TryRecvError::Disconnected,
             }
         };
