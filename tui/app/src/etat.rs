@@ -20,21 +20,24 @@ use tokio::sync::mpsc::UnboundedSender;
 use url::Url;
 
 use crate::{
+    adresses::Adresses,
     alertes::{Alertes, MOTS},
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
+    copier::Copie,
     depart::Depart,
     envois,
     epingles::{self, EpinglesConnus, VueEpingles},
     fichiers,
     gardes::{self, Garde, Gardes, Rappel},
-    hote::Evenement,
+    hote::{self, Evenement},
     inviter::{self, Inviter},
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
     page::{Attente, Haut},
+    panne::{self, Panne},
     partages::{self, Connus, Partages},
     saisie::Signal,
     serveurs::SERVEURS,
@@ -197,6 +200,8 @@ pub enum Action {
         room_id: String,
         event_id: String,
     },
+    /// Ouvre ce lien d'un message dans le navigateur (#1765).
+    OuvrirLeLien(Url),
     /// Canal ouvert autour d'un message : charge les suivants.
     Avancer {
         room_id: String,
@@ -581,7 +586,7 @@ impl Aller {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListeFils {
     pub fils: Vec<FilSuivi>,
-    /// Le fil choisi au clavier.
+    /// Le fil choisi au clavier, parmi ceux de l'équipe ouverte (#1650).
     pub choisi: usize,
     /// Le moteur parcourt encore les salons : la liste peut s'allonger.
     pub en_cours: bool,
@@ -747,12 +752,17 @@ pub struct Appli {
     pub(crate) attendu: Option<Attendu>,
     /// « Voter », sur un sondage choisi (#948).
     pub vote: Option<Vote>,
+    /// Le choix d'un lien à ouvrir, et ce qui part au presse-papiers (#1765).
+    pub(crate) adresses: Option<Adresses>,
+    pub copie: Option<Copie>,
     /// « Créer un sondage », ouvert par Ctrl+P (#1075).
     pub creation: Option<Creation>,
     /// « Clore ce sondage ? » (#1075).
     pub cloture: Option<Cloture>,
     /// Signaler aux autres qu'on écrit : coupé par défaut (#1076).
     pub signal: Signal,
+    /// La synchronisation coupée, ou qui reprend (#1764).
+    pub panne: Panne,
     /// Les membres d'un canal, ouverts par « l » ou Ctrl+L (#947).
     pub membres: Option<Membres>,
     /// Inviter dans un canal : « i », ou Tab parmi les membres (#1625).
@@ -858,9 +868,12 @@ impl Appli {
             attendu: None,
             alertes: None,
             vote: None,
+            adresses: None,
+            copie: None,
             creation: None,
             cloture: None,
             signal: Signal::default(),
+            panne: Panne::default(),
             membres: None,
             partages: None,
             fichiers_connus: Connus::default(),
@@ -939,7 +952,6 @@ impl Appli {
                         // Non lus d'abord ; sinon l'ordre du moteur, le plus récent d'abord.
                         fils.sort_by_key(|f| !f.unread);
                         liste.fils = fils;
-                        liste.choisi = liste.choisi.min(liste.fils.len().saturating_sub(1));
                         liste.en_cours = recus.loading;
                         liste.recue = true;
                     }
@@ -1055,9 +1067,20 @@ impl Appli {
             }
             return self.suivre_la_saisie(Self::ouvrir_l_attendu);
         }
+        if nom == panne::STATUT {
+            self.panne.statut(json, Instant::now());
+            return None;
+        }
+        if nom == panne::REPRISE {
+            self.panne.reprise(json, Instant::now());
+            return None;
+        }
         if nom == "session" {
             match serde_json::from_str::<Session>(json) {
                 Ok(session) => {
+                    if matches!(session, Session::LoggedOut { .. } | Session::LoggingIn { .. }) {
+                        self.panne = Panne::default();
+                    }
                     if !matches!(session, Session::LoggingIn { .. }) {
                         self.saisie.clear();
                         self.erreur = None;
@@ -1091,6 +1114,8 @@ impl Appli {
                         self.attendu = None;
                         self.alertes = None;
                         self.vote = None;
+                        self.adresses = None;
+                        self.copie = None;
                         self.creation = None;
                         self.cloture = None;
                         self.signal.fin();
@@ -1342,6 +1367,9 @@ impl Appli {
         }
         if ouverte && self.rappel.is_some() {
             return self.touche_rappel(cle);
+        }
+        if ouverte && self.adresses.is_some() {
+            return self.touche_adresses(cle);
         }
         if ouverte && self.vote.is_some() {
             return self.touche_vote(cle);
@@ -1788,38 +1816,6 @@ impl Appli {
         }
     }
 
-    /// La vue « Fils » : ↑ ↓ choisissent, Entrée ouvre le fil dans son canal.
-    fn touche_fils(&mut self, cle: KeyEvent) -> Option<Action> {
-        let liste = self.fils.as_mut()?;
-        match cle.code {
-            KeyCode::Esc => {
-                self.fils = None;
-                None
-            }
-            KeyCode::Up => {
-                liste.choisi = liste.choisi.saturating_sub(1);
-                None
-            }
-            KeyCode::Down => {
-                if liste.choisi + 1 < liste.fils.len() {
-                    liste.choisi += 1;
-                }
-                None
-            }
-            KeyCode::Enter => {
-                let fil = liste.fils.get(liste.choisi)?;
-                let resultat = Resultat {
-                    room_id: fil.room_id.clone(),
-                    thread_root: Some(fil.root.event_id.clone()?),
-                    ..Default::default()
-                };
-                self.fils = None;
-                self.ouvrir_resultat(resultat)
-            }
-            _ => None,
-        }
-    }
-
     /// Ouvre le canal d'un résultat, et son fil s'il est dans un fil, sur le
     /// message trouvé (#1215). La liste passe à une équipe qui montre ce canal.
     pub(crate) fn ouvrir_resultat(&mut self, resultat: Resultat) -> Option<Action> {
@@ -2197,6 +2193,16 @@ impl Appli {
                 self.proposer_la_cloture();
                 None
             }
+            // Ouvrir son lien, copier son texte ou le lien vers lui (#1765).
+            KeyCode::Char('o') if !ctrl && self.en_main().is_some_and(Message::a_un_lien) => self.ouvrir_un_lien(),
+            KeyCode::Char('c') if !ctrl && self.en_main().is_some_and(Message::copiable) => {
+                self.copier_le_texte();
+                None
+            }
+            KeyCode::Char('l') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.copier_le_lien(&room_id);
+                None
+            }
             KeyCode::Char('a') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
                 self.citer();
                 None
@@ -2376,7 +2382,7 @@ impl Appli {
         self.canal = Some(canaux[la].id.clone());
     }
 
-    fn changer_d_equipe(&mut self, pas: isize) {
+    pub(crate) fn changer_d_equipe(&mut self, pas: isize) {
         let equipes = self.salons.equipes();
         if equipes.is_empty() {
             return;
@@ -2450,6 +2456,7 @@ impl Appli {
             || self.vue_epingles.is_some()
             || self.rappel.is_some()
             || self.vote.is_some()
+            || self.adresses.is_some()
             || self.cloture.is_some()
         {
             return None;
@@ -3070,6 +3077,12 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                 }
             });
         }
+        Action::OuvrirLeLien(url) => {
+            if let Err(e) = hote::ouvrir(url.as_str()) {
+                tracing::warn!("lien : {e:#}");
+                prevenir(retour, &Refus { avis: format!("Lien non ouvert : {e}"), ..Default::default() });
+            }
+        }
         Action::Avancer { room_id } => {
             tokio::spawn(async move {
                 if let Err(e) = service.timeline_paginate_forward(room_id).await {
@@ -3568,6 +3581,8 @@ mod tests {
         assert_eq!(liste.fils.iter().map(|f| f.root.body.as_str()).collect::<Vec<_>>(), ["Pas lu", "Lu"]);
         assert!(liste.en_cours && liste.recue);
 
+        // Le fil de l'autre équipe s'ouvre depuis cette équipe (#1650).
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), None);
         assert_eq!(
             appli.touche(touche(KeyCode::Enter)),
             Some(Action::Suite(vec![

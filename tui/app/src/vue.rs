@@ -47,8 +47,19 @@ fn sans_commande_de_sens(ecran: &mut Buffer) {
 fn ecran(frame: &mut Frame, appli: &Appli) {
     // Un avis se lit en entier : il prend les lignes qu'il lui faut, trois au plus.
     let bas = appli.avis.as_ref().map_or(1, |a| repliees(&Line::from(a.as_str()), frame.area().width).min(3));
-    let [titre, corps, aide] =
-        Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(bas)]).areas(frame.area());
+    // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
+    let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
+    let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
+    let [titre, corps, coupure, aide] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(1),
+        Constraint::Length(place),
+        Constraint::Length(bas),
+    ])
+    .areas(frame.area());
+    if let Some(panne) = panne {
+        frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
+    }
     let mut entete = vec![Span::raw("Alpaga · Tchap dans le terminal").bold()];
     entete.extend(crate::gardes::entete(appli));
     if appli.silence {
@@ -92,7 +103,9 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
             pret(frame, corps, appli, user_id, display_name, *verified);
             aide_message = aide_du_message(appli);
             match appli.zone {
-                _ if appli.fils.is_some() => "Entrée : ouvrir le fil   ↑ ↓ : choisir   Échap : fermer les fils",
+                _ if appli.fils.is_some() => {
+                    "Entrée : ouvrir le fil   ↑ ↓ : choisir   Tab : équipe   Échap : fermer les fils"
+                }
                 _ if appli.gardes.is_some() => {
                     if cfg!(target_os = "macos") {
                         "Entrée : ouvrir   fn+⌫ : retirer   ↑ ↓ : choisir   Échap : fermer"
@@ -185,6 +198,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::sondages::dessiner_la_creation(frame, creation);
     } else if let Some(cloture) = &appli.cloture {
         crate::sondages::dessiner_la_cloture(frame, cloture);
+    } else if let Some(adresses) = &appli.adresses {
+        crate::adresses::dessiner(frame, adresses);
     } else if let Some(vote) = &appli.vote {
         crate::sondages::dessiner(frame, vote);
     } else if let Some(inviter) = &appli.inviter {
@@ -606,24 +621,34 @@ pub(crate) fn nom_du_canal(appli: &Appli, room_id: &str) -> String {
     appli.salons.canal(room_id).map(|c| c.name.clone()).unwrap_or_else(|| "Canal inconnu".to_owned())
 }
 
-/// La vue « Fils » (#930) : les fils où l'on participe, non lus d'abord.
+/// La vue « Fils » (#930) : les fils où l'on participe dans l'équipe ouverte
+/// (#1650), non lus d'abord.
 fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
-    if liste.fils.is_empty() {
+    let equipe = appli.equipe_des_fils().map(|e| format!(" : {}", e.name)).unwrap_or_default();
+    let ailleurs = appli.equipes_aux_fils_non_lus();
+    let bord = |titre: String| {
+        let bord = Block::default().borders(Borders::ALL).title(format!(" {titre} "));
+        if ailleurs.is_empty() {
+            return bord;
+        }
+        bord.title_bottom(Line::from(format!(" ● Non lus aussi : {} ", ailleurs.join(", ")).bold()))
+    };
+    let affiches = appli.fils_affiches();
+    if affiches.is_empty() {
         let etat = if !liste.recue || liste.en_cours {
-            "Recherche des fils où vous participez…"
+            "Recherche des fils où vous participez…".to_owned()
         } else {
-            "Aucun fil : vous n’avez répondu dans aucun fil, et aucun de vos messages n’en a."
+            appli.aucun_fil()
         };
         frame.render_widget(
-            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(cadre("Fils")),
+            Paragraph::new(Line::from(etat.dim())).wrap(Wrap { trim: false }).block(bord(format!("Fils{equipe}"))),
             zone,
         );
         return;
     }
     let largeur = usize::from(zone.width.saturating_sub(6)).max(10);
     let maintenant = Local::now();
-    let elements: Vec<ListItem> = liste
-        .fils
+    let elements: Vec<ListItem> = affiches
         .iter()
         .map(|f| {
             let n = f.root.thread.as_ref().map_or(0, |t| t.count);
@@ -642,12 +667,12 @@ fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
             ])
         })
         .collect();
-    let titre = if liste.en_cours { "Fils (recherche en cours…)" } else { "Fils" };
+    let titre = format!("Fils{equipe}{}", if liste.en_cours { " (recherche en cours…)" } else { "" });
     let liste_w = List::new(elements)
-        .block(cadre(titre))
+        .block(bord(titre))
         .highlight_symbol("› ")
         .highlight_style(Style::default().add_modifier(Modifier::REVERSED));
-    let mut choix = ListState::default().with_selected(Some(liste.choisi));
+    let mut choix = ListState::default().with_selected(Some(liste.choisi.min(affiches.len() - 1)));
     frame.render_stateful_widget(liste_w, zone, &mut choix);
 }
 
@@ -849,6 +874,12 @@ fn aide_du_message(appli: &Appli) -> String {
     if message.transferable() {
         touches.push("t : transférer");
     }
+    if message.a_un_lien() {
+        touches.push("o : ouvrir le lien");
+    }
+    if message.copiable() {
+        touches.push("c : copier");
+    }
     if let Some(epingler) = appli.epinglage() {
         touches.push(if epingler { "p : épingler" } else { "p : retirer des épinglés" });
     }
@@ -869,7 +900,7 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
     }
     if message.gardable() {
-        touches.extend(["g : enregistrer", "r : rappel"]);
+        touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
     }
     touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
     touches.join("   ")
