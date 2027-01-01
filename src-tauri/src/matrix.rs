@@ -167,6 +167,7 @@ mod known_people;
 mod known_people_tests;
 mod leaving;
 mod left_rooms;
+pub(crate) mod linked;
 mod memory;
 #[cfg(test)]
 mod messages_tests;
@@ -5764,13 +5765,7 @@ const EXCERPT_CHARS: usize = 200;
 fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
     let TimelineItemContent::MsgLike(msg) = content else { return None };
     let text = match &msg.kind {
-        MsgLikeKind::Message(message) => match message.msgtype() {
-            MessageType::Image(_) => "Image",
-            MessageType::Video(_) => "Vidéo",
-            MessageType::Audio(_) => "Message audio",
-            MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked::unmarked(other)),
-        },
+        MsgLikeKind::Message(message) => return message_excerpt(message.msgtype()),
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
         MsgLikeKind::Sticker(_) => "Autocollant",
@@ -5778,6 +5773,17 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
         _ => return None,
     };
     excerpt(text)
+}
+
+/// Début d'un message, sur une ligne et sans ses marques, ou ce qu'il est.
+fn message_excerpt(msgtype: &MessageType) -> Option<String> {
+    match msgtype {
+        MessageType::Image(_) => excerpt("Image"),
+        MessageType::Video(_) => excerpt("Vidéo"),
+        MessageType::Audio(_) => excerpt("Message audio"),
+        MessageType::File(file) => excerpt(file.filename()),
+        other => excerpt(&unmarked::unmarked(other)),
+    }
 }
 
 /// Invitation en attente à un espace. La personne qui invite se lit dans

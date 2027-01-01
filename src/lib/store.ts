@@ -93,6 +93,7 @@ import type {
   MemberRole,
   Members,
   Message,
+  LinkedMessage,
   MessageVersion,
   NewChannel,
   NewPoll,
@@ -426,6 +427,8 @@ export interface State {
   forwarding: Forwarding | null;
   reporting: Reporting | null;
   versionsOf: VersionsOf | null;
+  /** Les messages visés par un lien (#1814), par `tlKey` et identifiant ; `null` : rien à montrer. */
+  linked: Record<string, LinkedMessage | null>;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -842,6 +845,7 @@ let state: State = {
   forwarding: null,
   reporting: null,
   versionsOf: null,
+  linked: {},
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -1628,6 +1632,7 @@ function emptyAccount(): Partial<State> {
     forwarding: null,
     reporting: null,
     versionsOf: null,
+    linked: {},
     viewing: null,
     downloaded: {},
     imageFolds: {},
@@ -1666,6 +1671,8 @@ function emptyAccount(): Partial<State> {
 
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
+  linkedAsked.clear();
+  linkedWaiting.length = 0;
   forgetVerdicts();
   knownFor = {};
   knownLoading.clear();
@@ -4815,6 +4822,39 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
   if (state.channelId !== roomId) return;
   showMessage(eventId, threadRoot !== null);
+}
+
+// --------------------------------------------------- le message visé par un lien (#1814)
+
+/** Une carte montrée de nouveau après ce délai relit son message : il a pu être modifié ou supprimé. */
+const LINKED_FRESH = 60_000;
+/** Lectures en même temps : un canal peut avoir beaucoup de liens à l’écran. */
+const LINKED_AT_ONCE = 4;
+/** Quand chaque message a été demandé, par `linkedKey`. */
+const linkedAsked = new Map<string, number>();
+const linkedWaiting: (() => void)[] = [];
+let linkedRunning = 0;
+
+export const linkedKey = (roomId: string, eventId: string) => `${roomId}|${eventId}`;
+
+/** Lit le message visé par un lien, pour sa carte. Un échec laisse le lien seul jusqu’à la prochaine fois. */
+export async function loadLinked(roomId: string, eventId: string) {
+  const key = linkedKey(roomId, eventId);
+  const now = Date.now();
+  if (now - (linkedAsked.get(key) ?? -Infinity) < LINKED_FRESH) return;
+  linkedAsked.set(key, now);
+  // Le changement de compte vide `linkedAsked` : ce qui répond après ne compte plus.
+  const current = () => linkedAsked.get(key) === now;
+  if (linkedRunning >= LINKED_AT_ONCE) await new Promise<void>((resume) => linkedWaiting.push(resume));
+  if (!current()) return void linkedWaiting.shift()?.();
+  linkedRunning++;
+  // Sans réponse du serveur, ce que la carte montrait reste.
+  const found = await backend.linkedMessage(roomId, eventId).catch(() => undefined);
+  linkedRunning--;
+  linkedWaiting.shift()?.();
+  if (!current()) return;
+  if (found === undefined) linkedAsked.delete(key);
+  setState((s) => ({ linked: { ...s.linked, [key]: found === undefined ? (s.linked[key] ?? null) : found } }));
 }
 
 // ---------------------------------------------------------------- aller à une date (#968)

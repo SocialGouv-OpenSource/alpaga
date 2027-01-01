@@ -138,6 +138,7 @@ export function createTauriBackend(): Backend {
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
     reportMessage: (roomId, eventId, reason) => invoke("report_message", { roomId, eventId, reason }),
     messageVersions: (roomId, eventId) => invoke("message_versions", { roomId, eventId }),
+    linkedMessage: (roomId, eventId) => invoke("linked_message", { roomId, eventId }),
     forwardMessage: (roomId, threadRoot, eventId, toRoomId) =>
       invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
     pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
