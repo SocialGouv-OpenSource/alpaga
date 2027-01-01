@@ -105,7 +105,12 @@ impl Form {
 /// (`window[0]`) avant d'avoir rien chargé. Il dure si la politique de contenu bloque l'adresse
 /// du cadre. Un essai le tient : `e2e/coque/micro.spec.ts`. Depuis que l'app Mac déclare la caméra
 /// (`Info.plist`, pour les appels de groupe), ce détour peut faire poser par macOS la question de
-/// la caméra ; le filtre de la vue la refuse ensuite à la page. Pas essayé dans une vraie app.
+/// la caméra ; le filtre de la vue la refuse ensuite à la page.
+///
+/// Vu dans une vraie app pour la fenêtre du chat, qui a elle aussi le micro sans la caméra
+/// (`capture.rs`) : sur macOS 27, macOS pose sa question, puis la page reçoit un refus et la
+/// caméra reste éteinte. Pas essayé pour un onglet qui n'aurait que le micro : aucun onglet
+/// des appels n'est dans ce cas.
 ///
 /// Que la page n'a plus de quoi demander l'écran ni la dictée est prouvé dans une vraie app, sur
 /// macOS 26.7.3 (`docs/securite.md`). Sans ces réglages, la page qui demande l'écran y ferme tout
