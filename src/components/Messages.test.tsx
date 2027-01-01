@@ -4,10 +4,11 @@
 // de repli d'une réponse n'y est pas montrée, comme dans un message ordinaire ; une ligne citée
 // tapée reste. Données fictives uniquement.
 
-import { act } from "react";
+import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { enterDemo } from "../lib/store";
+import { useDialogFocus } from "../lib/focus";
+import { enterDemo, setState } from "../lib/store";
 import type { Message } from "../lib/types";
 import { MessageItem } from "./Messages";
 
@@ -86,4 +87,75 @@ it("l’appareil non vérifié d’un auteur est dit sous le message, et lu avec
   // Vérifié depuis : plus rien, ni à l’écran ni pour le lecteur d’écran.
   expect(await shown("text", "Bonjour")).not.toContain("appareil");
   expect(message.getAttribute("aria-labelledby")!.split(" ")).toHaveLength(read.length - 1);
+});
+
+// Le moteur peut retirer le texte avant que « Supprimer le message ? » se ferme. La démo fait
+// toujours l’inverse : cet ordre-là ne se joue qu’ici.
+it("supprimé pendant que sa fenêtre est encore ouverte : en se fermant, elle rend le focus au message (#1917)", async () => {
+  // jsdom ne mesure rien : tout y passerait pour caché.
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+  const Fenetre = () => {
+    const ref = useRef<HTMLDivElement>(null);
+    useDialogFocus(ref);
+    return (
+      <div ref={ref} role="alertdialog" aria-modal="true">
+        <button type="button">Supprimer</button>
+      </div>
+    );
+  };
+  const m = {
+    id: "m1",
+    eventId: "$m1",
+    own: true,
+    kind: "text",
+    body: "Parti trop vite",
+    html: null,
+    sender: "@paul:exemple.org",
+    senderName: "Paul",
+    ts: 1,
+    reactions: [],
+    readers: [],
+    readersCount: 0,
+  } as unknown as Message;
+  const montre = (kind: "text" | "redacted", ouverte: boolean) =>
+    act(async () =>
+      root.render(
+        <>
+          <MessageItem
+            m={{ ...m, kind, body: kind === "redacted" ? "Message supprimé" : m.body }}
+            grouped={false}
+            roomId="general"
+            threadRoot={null}
+            avatarSize={36}
+          />
+          {ouverte && <Fenetre />}
+        </>,
+      ),
+    );
+
+  await montre("text", false);
+  container.querySelector<HTMLElement>('[aria-label="Plus d’actions"]')!.focus();
+  act(() =>
+    setState({
+      deleting: {
+        roomId: "general",
+        threadRoot: null,
+        eventId: "$m1",
+        own: true,
+        sender: m.sender,
+        senderName: m.senderName,
+        senderAvatar: null,
+        ts: 1,
+        body: m.body,
+      },
+    }),
+  );
+  await montre("text", true);
+  expect(document.activeElement?.textContent).toBe("Supprimer");
+  await montre("redacted", true);
+  expect(document.activeElement?.textContent).toBe("Supprimer");
+  await montre("redacted", false);
+  expect(document.activeElement?.getAttribute("data-id")).toBe("m1");
+  act(() => setState({ deleting: null }));
+  rects.mockRestore();
 });
