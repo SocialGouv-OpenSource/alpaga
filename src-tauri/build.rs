@@ -91,3 +91,5 @@ fn identifiant() -> String {
         lu(&fichier).expect("« identifier » dans tauri.conf.json")
     })
 }
+
+fn essai_jetable() { erreur de compilation voulue }
