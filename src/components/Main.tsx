@@ -936,7 +936,7 @@ function DirectDraftView({ person }: { person: Person }) {
  * Fenêtre très étroite ou zoomée (#160) : le bouton ☰ ouvre la colonne des
  * canaux en tiroir (drawer.ts). Caché au-delà de 600 px.
  */
-function DrawerToggle() {
+export function DrawerToggle() {
   const open = useDrawer();
   const ref = useRef<HTMLButtonElement>(null);
   const shown = useRef(false);
