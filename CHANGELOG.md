@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.34 — 1er janvier 2027
+
+- **Fils de discussion.** Sur ordinateur, le fil ouvert à droite reste affiché quand vous changez de canal : il se ferme par sa croix, ou quand vous ouvrez un autre fil ou un autre panneau.
+  - « Fils de discussion » ne montre plus que les fils de l’équipe ouverte et de vos conversations privées ; un point signale les fils qui attendent dans une autre équipe.
+- **Images.** Sur ordinateur, une flèche sous chaque image la replie, et « Replier les images », dans « Apparence », les replie toutes.
+- **Brouillons.** Quand le serveur est lent, le brouillon d’un premier message à quelqu’un ne retarde plus l’enregistrement de vos autres brouillons.
+- **Version terminal.** Alpaga rouvre l’équipe et le canal où vous étiez. Ctrl+J passe à la ligne, pour écrire un message de plusieurs lignes. Un message commencé n’est plus perdu si le terminal se ferme d’un coup.
+
 ## 0.4.33 — 1er janvier 2027
 
 - **Fils de discussion.** « Mes fils » se remplit sans que vous ayez à ouvrir vos canaux un à un : Alpaga y cherche parmi les 100 fils les plus récents de chaque canal.

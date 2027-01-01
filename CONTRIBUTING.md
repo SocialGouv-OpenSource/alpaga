@@ -30,7 +30,7 @@ Un défaut trouvé dans la zone d'une autre équipe : créer le ticket avec le c
 
 1. Vérifier que personne ne le tient : aucune personne assignée, pas de statut In progress, et aucune PR ouverte qui le ferme.
 2. Se l'assigner (`gh issue edit N --add-assignee @me`) et le passer en In progress.
-3. Ouvrir tout de suite une PR en brouillon, avec « Closes #N » dans sa description. Le travail en cours se voit alors sur le ticket.
+3. Ouvrir tout de suite une PR en brouillon, avec « Closes #N » dans sa description. Le travail en cours se voit alors sur le ticket. Un brouillon n'est pas essayé : voir « Une PR ».
 4. Pour abandonner : retirer son assignation, repasser le ticket en Ready, et dire en commentaire où on en est.
 
 L'équipe ALPAGA et l'équipe de maintenance travaillent toutes deux sous le compte gary-van-woerkens. Un ticket qui lui est assigné est donc pris, et c'est le champ **Équipe** du board qui dit par laquelle des deux.
@@ -48,9 +48,12 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
   - Le contrôle ne voit que la forme. Le type doit dire vrai : RELEASE choisit le numéro de version avec ce décompte, et relit les types à la PR de version.
   - Une PR ouverte avant le 28/12/2026 au soir garde son titre.
 - La vérification « npm run verifier » doit être verte. La fusion passe par la file de fusion : `gh pr merge N --squash --auto`. La file refait les vérifications complètes (WebKit, Windows, Mac) sur le `main` à jour. Si elle sort la PR après un échec, il faut l'y remettre.
+- **Un brouillon ne lance aucun essai lourd** : les machines de GitHub sont comptées, et les PR prêtes passent d'abord. Il ne garde que des contrôles courts, dont « Contenu interdit ». « npm run verifier » n'y apparaît pas ; à sa place, « Brouillon, rien essayé ».
+  - Les vérifications partent à la sortie du brouillon : `gh pr ready N`.
+  - Pour voir ses erreurs avant, poser l'étiquette `verifier-brouillon` : `gh pr edit N --add-label verifier-brouillon`. Elles partent aussitôt, puis à chaque poussée, tant que l'étiquette y est.
 - Les outils du dépôt, aux versions de la CI, s'installent avec devbox et se chargent avec direnv : `docs/preparer-son-poste.md`. C'est facultatif.
-- Pour trouver le fichier à toucher et l'essai à lancer : `docs/carte-du-code.md`. Une PR qui renomme un fichier ou un essai y corrige sa ligne.
-- La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`.
+- Pour trouver le fichier à toucher et l'essai à lancer : `docs/carte-du-code.md`. Une PR qui renomme un fichier ou un essai y corrige sa ligne ; une zone sensible ou un piège s'y ajoute aussi dans la PR. Les nouveaux fichiers et les nouveaux essais, non : la PR donne leur ligne dans sa description (« Pour la carte du code : … »), et la session QUALITE les reporte en une seule PR, après chaque version.
+- La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`, à côté de celles du même sujet plutôt qu'en fin de section : deux ajouts au même endroit se croisent à la fusion.
 - Trois vérifications signalent sans bloquer : « Titre de la PR », « Contenu interdit » et « SonarCloud Code Analysis ». Une PR qui les rend rouges s'explique ou se corrige ; `docs/securite.md` dit ce que regardent les deux dernières.
 - Une décision qui engage plusieurs équipes, ou qui coûterait cher à défaire, s'écrit dans un ADR : `docs/adr/README.md` dit quand et comment.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
