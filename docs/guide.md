@@ -192,7 +192,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 - **Répondre dans un fil.** Passez sur un message et cliquez sur « Répondre dans le fil » : le fil s’ouvre à droite, sans quitter le canal.
 - **Retrouver le message d’origine.** Sur l’ordinateur, « Voir dans le canal », en haut du fil, montre dans le canal le message qui l’a lancé, parmi ceux qui l’entourent. Le fil reste ouvert à côté.
-- **Suivre un fil sans y écrire.** Sur l’ordinateur, « Suivre ce fil », en haut du fil ou dans « Plus d’actions » du message qui l’a lancé, le met dans « Mes fils ». Sa pastille compte alors ses nouvelles réponses. « Ne plus suivre ce fil » l’en retire, même si vous y avez écrit : ses réponses ne vous signalent plus rien, sauf une mention. Ce choix vaut sur tous vos appareils.
+- **Suivre un fil sans y écrire.** Sur l’ordinateur, « Suivre ce fil », en haut du fil ou dans « Plus d’actions » du message qui l’a lancé, le met dans « Mes fils ». Sa pastille compte alors ses nouvelles réponses. « Ne plus suivre ce fil » l’en retire, même si vous y avez écrit : ses réponses ne vous signalent plus rien, sauf une mention. Si vous y écrivez de nouveau depuis Alpaga, vous le suivez de nouveau. Ce choix vaut sur tous vos appareils.
 - **Nouvelles réponses.** Quand un fil reçoit une réponse, le message qui ouvre le fil affiche « Nouvelles réponses ». Son canal ne passe pas en gras.
   - Si vous avez participé au fil, la pastille de « Fils de discussion » le compte.
   - Sinon, sur ordinateur, un petit point apparaît à droite du nom du canal. Il s’efface quand vous ouvrez le canal ou le marquez comme lu. Un canal en sourdine n’en a pas.

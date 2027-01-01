@@ -495,6 +495,9 @@ pub struct MatrixService {
     section_writes: AsyncMutex<()>,
     /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
     follow_writes: AsyncMutex<()>,
+    /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
+    /// s'il ne les suivait plus (#1773).
+    written_threads: StdMutex<HashMap<String, String>>,
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
@@ -626,6 +629,7 @@ impl MatrixService {
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             follow_writes: AsyncMutex::new(()),
+            written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_handle: StdMutex::new(None),
@@ -2049,6 +2053,7 @@ impl MatrixService {
         self.focused.lock().unwrap().clear();
         self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
+        self.written_threads.lock().unwrap().clear();
         self.team_threads.clear();
         self.antivirus.clear();
         self.forget(|service| &service.identity);
@@ -4492,6 +4497,7 @@ impl MatrixService {
         let (this, to) = (self.clone(), room_id.clone());
         self.in_turn(&to, async move {
             let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let thread = thread_root.clone();
             // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
             let mut extra = previews::outgoing(&link_previews, &body);
             if let Some(extra) = extra.as_mut() {
@@ -4524,6 +4530,9 @@ impl MatrixService {
             };
             sending::wake(timeline.room());
             timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+            if let Some(root) = thread {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }
@@ -4542,6 +4551,9 @@ impl MatrixService {
             let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
             sending::wake(timeline.room());
             timeline.send(content.into()).await.context("envoi du message")?;
+            if let Some(root) = thread_root {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }

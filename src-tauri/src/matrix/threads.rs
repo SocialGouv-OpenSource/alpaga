@@ -15,7 +15,8 @@
 //! déjà connu qui n'est plus dans cette page reste dans « Mes fils » (#517).
 //!
 //! Un fil suivi sans y avoir écrit (`followed.rs`, #1773) n'est pas dans cette liste :
-//! sa racine est demandée à part, avec le résumé que le serveur y joint.
+//! il se cherche parmi les fils récents de tous, une page pour tout le salon. Sa racine
+//! n'est demandée à part que la première fois, s'il n'y est pas.
 //!
 //! « Tous les fils » demande de même les fils de tous (`all`), mais seulement quand on
 //! choisit cet affichage, pour les salons que l'interface nomme (ceux de l'équipe
@@ -424,19 +425,42 @@ impl MatrixService {
         // Un fil qui reçoit une réponse entre deux pages peut être dans les deux.
         let mut listed = HashSet::new();
         roots.retain(|event| event.event_id().is_none_or(|id| listed.insert(id.to_owned())));
-        // Fils suivis sans y avoir écrit : chacun est relu, son résumé a pu changer.
-        let mut unreached: HashSet<String> = HashSet::new();
-        if list == List::Mine {
-            for root in followed::followed_in(&room.client(), room.room_id()).await {
-                let Ok(id) = EventId::parse(&root) else { continue };
-                if listed.contains(&id) {
-                    continue;
+        // Fils suivis sans y avoir écrit. Une seule page de tous les fils du salon les
+        // relit ensemble : une réponse de plus les y ramène. Un fil déjà connu, absent de
+        // cette page, n'a pas changé ; un fil encore inconnu se demande, lui, un à un.
+        let mut unchanged: HashSet<String> = HashSet::new();
+        let mut chosen = match list {
+            List::Mine => followed::followed_in(&room.client(), room.room_id()).await,
+            List::All => Vec::new(),
+        };
+        chosen.retain(|root| !listed.iter().any(|id| id.as_str() == root));
+        if !chosen.is_empty() {
+            let options =
+                ListThreadsOptions { include_threads: IncludeThreads::All, limit: Some(PER_PAGE.into()), from: None };
+            let mut recent = match room.list_threads(options).await {
+                Ok(listed) => listed.chunk,
+                Err(error) => {
+                    tracing::debug!(%error, room_id = %room.room_id(), "fils récents du salon");
+                    Vec::new()
                 }
-                match room.event(&id, None).await {
-                    Ok(event) => roots.push(event),
-                    Err(error) => {
-                        tracing::debug!(%error, room_id = %room.room_id(), "fil suivi");
-                        unreached.insert(root);
+            };
+            let known: HashSet<String> = {
+                let rooms = lists.rooms.lock().unwrap();
+                let known = rooms.get(room.room_id().as_str());
+                known.map_or_else(HashSet::new, |known| known.threads.iter().map(|t| t.root.id.clone()).collect())
+            };
+            for root in chosen {
+                let Ok(id) = EventId::parse(&root) else { continue };
+                let found =
+                    recent.iter().position(|event| event.event_id().is_some_and(|found| found.as_str() == root));
+                if let Some(at) = found {
+                    roots.push(recent.swap_remove(at));
+                } else if known.contains(&root) {
+                    unchanged.insert(root);
+                } else {
+                    match room.event(&id, None).await {
+                        Ok(event) => roots.push(event),
+                        Err(error) => tracing::debug!(%error, room_id = %room.room_id(), "fil suivi"),
                     }
                 }
             }
@@ -456,7 +480,7 @@ impl MatrixService {
         // récentes. Il reste, avec son résumé (inchangé : une réponse de plus
         // l'aurait ramené dans cette page) ; seul son état lu se redit. De même pour un
         // fil suivi que le serveur n'a pas rendu cette fois.
-        if more || !unreached.is_empty() {
+        if more || !unchanged.is_empty() {
             let kept: Vec<(ParticipatedThread, Option<TimelineEvent>)> = {
                 let rooms = lists.rooms.lock().unwrap();
                 rooms.get(room.room_id().as_str()).map_or_else(Vec::new, |known| {
@@ -464,7 +488,7 @@ impl MatrixService {
                     let absent = known
                         .threads
                         .iter()
-                        .filter(|thread| !listed(&thread.root.id) && (more || unreached.contains(&thread.root.id)));
+                        .filter(|thread| !listed(&thread.root.id) && (more || unchanged.contains(&thread.root.id)));
                     absent.map(|thread| (thread.clone(), known.latest.get(&thread.root.id).cloned())).collect()
                 })
             };

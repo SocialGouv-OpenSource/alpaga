@@ -87,6 +87,16 @@ test("« Suivre ce fil » le met dans « Mes fils » sans y écrire ; « Ne plus
   await expect(fils(page).filter({ hasText: /^#équipe-produit / })).toHaveCount(0);
   await choix(page, "Tous les fils").click();
   await expect(fils(page).filter({ hasText: /^#équipe-produit / })).toHaveCount(1);
+
+  // Y écrire le fait suivre de nouveau : qui pose une question attend la réponse.
+  await fils(page).filter({ hasText: /^#équipe-produit / }).getByRole("button").first().click();
+  await expect(suivre).toBeVisible();
+  await fil.getByRole("textbox").fill("Une question de plus");
+  await page.keyboard.press("Enter");
+  await expect(nePlusSuivre).toBeVisible();
+  await ouvrirLesFils(page);
+  await choix(page, "Mes fils").click();
+  await expect(fils(page).filter({ hasText: /^#équipe-produit / })).toHaveCount(1);
 });
 
 test("chaque équipe montre ses fils et ceux des conversations privées ; un fil qui attend ailleurs allume le point de son équipe (#1643)", async ({

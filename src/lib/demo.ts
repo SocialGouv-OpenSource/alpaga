@@ -1324,6 +1324,12 @@ export function createDemoBackend(): Backend {
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
   let follows: ThreadFollow[] = [];
+  /** Comme le moteur : écrire dans un fil que l’on ne suivait plus le fait suivre de nouveau (#1773). */
+  const wroteInThread = (rootId: string) => {
+    if (!follows.some((f) => f.rootId === rootId && !f.followed)) return;
+    follows = follows.map((f) => (f.rootId === rootId ? { ...f, followed: true } : f));
+    later(() => handlers?.threadFollows(follows));
+  };
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = {
     enabled: true,
@@ -1817,6 +1823,7 @@ export function createDemoBackend(): Backend {
             emitTimeline(file.roomId, null);
             if (file.threadRoot) emitTimeline(file.roomId, file.threadRoot);
           });
+          if (file.threadRoot) wroteInThread(file.threadRoot);
           resolve("sent");
         };
         window.setTimeout(step, 120);
@@ -1854,6 +1861,7 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+      if (threadRoot) wroteInThread(threadRoot);
     },
     sendEmote: async (roomId, threadRoot, body) => {
       const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body), kind: "emote", ts: Date.now() };
@@ -1863,6 +1871,7 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+      if (threadRoot) wroteInThread(threadRoot);
     },
     toggleReaction: async (roomId, threadRoot, eventId, key) => {
       const target = findMessage(roomId, eventId);

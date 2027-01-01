@@ -5,14 +5,17 @@
 //! (account data), sous un type propre à Alpaga, comme les messages enregistrés :
 //! sur tous ses appareils, sans rien montrer aux autres membres. Ces données ne
 //! sont pas chiffrées sur le serveur : elles ne portent que des références
-//! (salon, racine du fil), jamais de texte.
+//! (salon, racine du fil), jamais de texte. Un salon quitté en sort au choix suivant.
+//!
+//! Écrire dans un fil que l'on ne suivait plus le fait suivre de nouveau : qui
+//! pose une question attend la réponse.
 //!
 //! Matrix prépare des abonnements aux fils (MSC4306), que le SDK connaît déjà,
 //! mais un serveur doit les activer. Les données du compte marchent partout.
 
 use matrix_sdk::{
-    Client,
-    ruma::{EventId, serde::Raw},
+    Client, RoomState,
+    ruma::{EventId, OwnedRoomId, api::client::membership::joined_rooms, serde::Raw},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -75,6 +78,55 @@ impl AccountFollows {
         self.threads.insert(0, json!({ "room_id": room_id, "event_id": root, "followed": followed }));
         true
     }
+
+    /// Un des salons cités répond à cette question.
+    fn any_room(&self, asked: impl Fn(&str) -> bool) -> bool {
+        self.threads.iter().filter_map(|entry| entry["room_id"].as_str()).any(asked)
+    }
+
+    /// Retire les fils des salons quittés. Une entrée sans salon lisible reste.
+    fn keep_rooms(&mut self, joined: &[OwnedRoomId]) {
+        self.threads
+            .retain(|entry| entry["room_id"].as_str().is_none_or(|id| joined.iter().any(|room| room.as_str() == id)));
+    }
+}
+
+/// Retire des choix les salons quittés. L'appareil peut ne pas encore connaître un
+/// salon, ou en croire un rejoint : seul le serveur le dit. Sans sa réponse, tout reste.
+async fn forget_left_rooms(client: &Client, follows: &mut AccountFollows) {
+    let unsure = |id: &str| {
+        let room = RoomId::parse(id).ok().and_then(|id| client.get_room(&id));
+        room.is_none_or(|room| room.state() != RoomState::Joined)
+    };
+    if !follows.any_room(unsure) {
+        return;
+    }
+    match client.send(joined_rooms::v3::Request::new()).await {
+        Ok(answer) => follows.keep_rooms(&answer.joined_rooms),
+        Err(e) => tracing::debug!("salons rejoints pas lus, fils suivis gardés : {e:#}"),
+    }
+}
+
+/// Enregistre un choix dans les données du compte. À appeler sous `follow_writes`.
+async fn write(client: &Client, room_id: &str, root: &str, followed: bool) -> Result<AccountFollows> {
+    let mut follows = on_server(client).await?;
+    if follows.set(room_id, root, followed) {
+        forget_left_rooms(client, &mut follows).await;
+        let content = Raw::new(&follows)?.cast_unchecked();
+        client
+            .account()
+            .set_account_data_raw(FOLLOWS_EVENT.into(), content)
+            .await
+            .context("Tchap a refusé ce choix")?;
+        // Les lectures suivantes le trouvent dans la copie locale.
+        for _ in 0..SETTLE_STEPS {
+            if stored(client).await.is_ok_and(|stored| stored == follows) {
+                break;
+            }
+            tokio::time::sleep(SETTLE_PAUSE).await;
+        }
+    }
+    Ok(follows)
 }
 
 /// Les choix lus dans la copie locale, que la synchronisation tient à jour.
@@ -151,23 +203,36 @@ impl MatrixService {
         EventId::parse(&root_id).context("fil inconnu")?;
         let client = self.client().await?;
         let _one_at_a_time = self.follow_writes.lock().await;
-        let mut follows = on_server(&client).await?;
-        if follows.set(&room_id, &root_id, followed) {
-            let content = Raw::new(&follows)?.cast_unchecked();
-            client
-                .account()
-                .set_account_data_raw(FOLLOWS_EVENT.into(), content)
-                .await
-                .context("Tchap a refusé ce choix")?;
-            // Les lectures suivantes le trouvent dans la copie locale.
-            for _ in 0..SETTLE_STEPS {
-                if stored(&client).await.is_ok_and(|stored| stored == follows) {
-                    break;
-                }
-                tokio::time::sleep(SETTLE_PAUSE).await;
-            }
+        // Ce choix passe après ce qui a été écrit dans le fil.
+        self.written_threads.lock().unwrap().remove(&root_id);
+        Ok(write(&client, &room_id, &root_id, followed).await?.list())
+    }
+
+    /// L'utilisateur vient d'écrire dans ce fil : s'il ne le suivait plus, il le
+    /// suit de nouveau, sans attendre.
+    pub(super) fn wrote_in_thread(self: &Arc<Self>, room_id: &str, root: &str) {
+        self.written_threads.lock().unwrap().insert(root.to_owned(), room_id.to_owned());
+        self.spawn_in_session(self.clone().follow_written());
+    }
+
+    /// Fait suivre de nouveau les fils où l'utilisateur a écrit. Hors ligne, le
+    /// choix attend comme le message : `recovery_task` rappelle après chaque envoi passé.
+    pub(super) async fn follow_written(self: Arc<Self>) {
+        if self.written_threads.lock().unwrap().is_empty() {
+            return;
         }
-        Ok(follows.list())
+        let Ok(client) = self.client().await else { return };
+        let _one_at_a_time = self.follow_writes.lock().await;
+        let written = self.written_threads.lock().unwrap().clone();
+        for (root, room_id) in written {
+            if silenced(&client, &root).await
+                && let Err(e) = write(&client, &room_id, &root, true).await
+            {
+                tracing::warn!("fil pas encore suivi de nouveau : {e:#}");
+                continue;
+            }
+            self.written_threads.lock().unwrap().remove(&root);
+        }
     }
 
     /// Les choix ont changé dans les données du compte. L'interface les reçoit,
