@@ -52,12 +52,12 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
   - Les vérifications partent à la sortie du brouillon : `gh pr ready N`.
   - Pour voir ses erreurs avant, poser l'étiquette `verifier-brouillon` : `gh pr edit N --add-label verifier-brouillon`. Elles partent aussitôt, puis à chaque poussée, tant que l'étiquette y est.
 - Les outils du dépôt, aux versions de la CI, s'installent avec devbox et se chargent avec direnv : `docs/preparer-son-poste.md`. C'est facultatif.
-- Pour trouver le fichier à toucher et l'essai à lancer : `docs/carte-du-code.md`. Une PR qui renomme un fichier ou un essai y corrige sa ligne.
-- La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`.
+- Pour trouver le fichier à toucher et l'essai à lancer : `docs/carte-du-code.md`. Une PR qui renomme un fichier ou un essai y corrige sa ligne ; une zone sensible ou un piège s'y ajoute aussi dans la PR. Les nouveaux fichiers et les nouveaux essais, non : la PR donne leur ligne dans sa description (« Pour la carte du code : … »), et la session QUALITE les reporte en une seule PR, après chaque version.
+- La PR apporte ses essais. Si l'utilisateur voit le changement, elle ajoute aussi sa ligne dans `docs/guide.md` et dans `docs/recette.md`, à côté de celles du même sujet plutôt qu'en fin de section : deux ajouts au même endroit se croisent à la fusion.
 - Trois vérifications signalent sans bloquer : « Titre de la PR », « Contenu interdit » et « SonarCloud Code Analysis ». Une PR qui les rend rouges s'explique ou se corrige ; `docs/securite.md` dit ce que regardent les deux dernières.
 - Une décision qui engage plusieurs équipes, ou qui coûterait cher à défaire, s'écrit dans un ADR : `docs/adr/README.md` dit quand et comment.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
-- Personne ne pose une étiquette `v*` à la main, même pour un essai : seule la publication automatique le fait, à la fusion de la PR de version (`docs/adr/0011-etiquettes-de-version.md`).
+- Personne ne pose une étiquette `v*` à la main, même pour un essai : seule la publication automatique le fait, à la fusion de la PR de version (`docs/adr/0011-etiquettes-de-version.md`). Elle la pose sur le commit de cette PR, même quand la file de fusion en pousse d'autres après lui dans le même lot : celles-là seront dans la version suivante.
 - Le README n'a qu'un rédacteur. Si une PR change ce qu'il doit dire, ajouter au corps du commit de fusion une ligne « Pour le README : … ».
 - Aucune dépendance nouvelle sans accord : la proposer d'abord dans le ticket.
 - Certains fichiers sont touchés par beaucoup de monde, comme `src/styles.css` et `src-tauri/src/matrix.rs` : les modifier par petites retouches.

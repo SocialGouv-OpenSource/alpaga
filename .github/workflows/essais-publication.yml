@@ -12,6 +12,7 @@ on:
       - outils/assembler-latest-json*
       - outils/verifier-latest-json.sh
       - outils/retirer-version*
+      - outils/commit-de-version*
       - outils/version-precedente.sh
       - outils/version-du-profil*
       - outils/veille-mac*
@@ -96,6 +97,10 @@ jobs:
       # Lu dans les workflows : la file seule sur ce Mac, une version sur des machines neuves.
       - name: Choix de la machine du Mac et versions sans cache
         run: outils/choix-mac.essai.sh
+
+      # Dans un petit dépôt fabriqué : des poussées de plusieurs commits (version.yml, #1833).
+      - name: Commit de version, cas fabriqués
+        run: outils/commit-de-version.essai.sh
 
       # Dans un petit dépôt fabriqué, avec un faux gh.
       - name: Version du profil relu, cas fabriqués

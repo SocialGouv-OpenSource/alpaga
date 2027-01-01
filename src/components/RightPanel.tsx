@@ -37,6 +37,7 @@ import {
   send,
   setSearch,
   teamLabel,
+  inTeam,
   tlKey,
   useStore,
   type SearchFilters,
@@ -238,6 +239,8 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const thread = useStore((s) => s.timelines[tlKey(roomId, rootId)]);
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
   const channel = useStore((s) => channelById(s, roomId));
+  // Le fil d’une autre équipe que celle affichée (#1841) : deux équipes ont souvent un même nom de canal.
+  const team = useStore((s) => (channel && !inTeam(channel, s.teamId) ? teamLabel(s, channel) : null));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -256,7 +259,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   return (
     <Panel
       title={TITLES.thread}
-      sub={channel ? sentence`dans ${channelName(channel)}` : ""}
+      sub={channel ? (team ? sentence`dans ${channelName(channel)} · ${team}` : sentence`dans ${channelName(channel)}`) : ""}
       // Le message qui a lancé le fil, parmi ceux qui l'entourent ; le fil reste ouvert (#1673).
       // Pas au téléphone : le fil y couvre le canal, qui ne sait pas encore s'ouvrir sur un
       // message ancien.
