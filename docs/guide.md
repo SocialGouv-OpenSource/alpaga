@@ -191,6 +191,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 ![La vue « Fils de discussion » en mode démo : vos fils, ceux qui ont de nouvelles réponses en tête](../e2e/captures/bureau-chromium/fils-clair.png)
 
 - **Répondre dans un fil.** Passez sur un message et cliquez sur « Répondre dans le fil » : le fil s’ouvre à droite, sans quitter le canal.
+- **Retrouver le message d’origine.** Sur l’ordinateur, « Voir dans le canal », en haut du fil, montre dans le canal le message qui l’a lancé, parmi ceux qui l’entourent. Le fil reste ouvert à côté.
 - **Nouvelles réponses.** Quand un fil reçoit une réponse, le message qui ouvre le fil affiche « Nouvelles réponses ». Son canal ne passe pas en gras.
   - Si vous avez participé au fil, la pastille de « Fils de discussion » le compte.
   - Sinon, sur ordinateur, un petit point apparaît à droite du nom du canal. Il s’efface quand vous ouvrez le canal ou le marquez comme lu. Un canal en sourdine n’en a pas.
