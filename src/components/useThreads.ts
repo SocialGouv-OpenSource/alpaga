@@ -68,7 +68,8 @@ function noThreadsHere(place: ReactNode, mine: boolean): ReactNode {
  * quand on change d’équipe ou qu’un canal y arrive. Rien n’est demandé sous « Mes fils ».
  */
 export function useAllThreads(shown: boolean) {
-  const rooms = useStore((s) => (shown ? threadRooms(s).sort().join("\n") : ""));
+  // L’ordre ne sert qu’à reconnaître la même liste : identifiants comparés tels quels.
+  const rooms = useStore((s) => (shown ? threadRooms(s).sort((a, b) => (a < b ? -1 : 1)).join("\n") : ""));
   useEffect(() => {
     if (rooms) void searchAllThreads(rooms.split("\n"));
   }, [rooms]);
