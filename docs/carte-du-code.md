@@ -91,6 +91,7 @@ Dans `matrix/`, un module par domaine :
 ### L’interface (`src/`)
 
 - `App.tsx` choisit l’écran d’après l’état de la session ; `main.tsx` choisit bureau ou téléphone.
+- `components/Protection.tsx` : une erreur d’affichage n’emporte que sa zone (canaux, conversation, panneau, fenêtre, onglet du téléphone), avec « Réessayer » (#1694). Une nouvelle grande zone s’entoure de `Protection`.
 - `page-appel/` : la page d’un appel de groupe, à part de l’interface (#1161) : elle ne l’importe pas, et l’interface ne l’importe pas. `call.ts` (le déroulé), `devices.ts` (micro et caméra), `presence.ts`, `matrix.ts`, `keys.ts` et `media.ts` (clés et chiffrement), `encryption.ts` (rien ne part avant que le chiffrement soit confirmé), `screen.ts` (ce qu’elle montre).
 - `lib/store.ts` : l’état et toutes les actions. Les composants le lisent avec `useStore()` et n’appellent jamais le moteur eux-mêmes.
 - `lib/types.ts` : le contrat `Backend`. `lib/tauri.ts` l’appelle par `invoke` ; `lib/demo.ts` le simule.
@@ -203,6 +204,7 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Lancement d’un workflow d’iterion : commande et environnement, dossier de travail, arrêt, lecture de l’issue, liste des modèles (#1021) | `src-tauri/src/iterion/desktop/workflow_tests.rs` (hors de `matrix/`), sur de faux iterion, des scripts `sh`. Sur le vrai binaire et un faux service : les essais `vrai_iterion_*` de `digest/vrai_iterion_tests.rs`, à lancer à la main après chaque épinglage ; la CI ne les lance pas | | |
 | Écran de secours (`Rescue.tsx`) | les essais de `launches.rs` ; sur l’app construite, `outils/essai-ouvertures*` (`build.yml`) | `store.update.test.ts` (« écran de secours »), `Rescue.test.tsx` | `commun/secours.spec.ts` (démo ouverte avec `?secours`) |
 | Rapports d’erreur | `rapports_tests.rs` (une vraie panique, dans un processus à part) ; `rapports/envoi_tests.rs` (deux lancements et un faux serveur) | — | — |
+| Zone qui ne s’affiche pas (`Protection.tsx`) | – | `Protection.test.tsx` (l’app du bureau, une zone en panne à la fois) | – |
 | Mise en forme du contenu reçu | `previews.rs`, `opengraph.rs`, `unmarked.rs` | `markdown.test.ts`, `temps-borne.test.ts`, `format.test.ts`, `highlight.test.ts`, `links.test.ts`, `permalinks.test.ts` | `commun/non-regression.spec.ts`, `commun/sens-ecriture.spec.ts`, `commun/position.spec.ts`, `bureau/coloration-code.spec.ts` |
 | Accessibilité | | `a11y.test.ts`, `erreurs-annoncees.test.ts` (toute ligne `row-error` ou `m-sheet-error` écrite dans le JSX est annoncée, #1027), `etiquettes-champs.test.ts` (tout champ nommé sans étiquette visible ni title est refusé, #1471), `components/VisioDialog.test.tsx` (le focus quand la salle Visio arrive après l’ouverture de la fenêtre) | `bureau/accessibilite.spec.ts`, `telephone/accessibilite.spec.ts`, `bureau/menus-focus.spec.ts`, `bureau/couleurs-forcees.spec.ts` (contraste élevé de Windows) |
 | Aspect | | | `bureau/captures.spec.ts`, `telephone/captures.spec.ts` (captures de référence, comparées sous Linux) |

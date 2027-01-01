@@ -1,0 +1,35 @@
+/* Une zone qui ne s’affiche pas (Protection.tsx, #1694) : une phrase et « Réessayer », au
+   milieu de sa place. Les couleurs sont celles de la zone. */
+.zone-failed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* `safe` : trop haute pour la fenêtre, la phrase se lit depuis son début. */
+  justify-content: safe center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+.zone-failed :is(h1, h2) {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+.zone-failed p {
+  margin: 0;
+  max-width: 44ch;
+}
+.zone-failed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.app-failed {
+  display: flex;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}

@@ -81,6 +81,10 @@ Si Alpaga se ferme plusieurs fois de suite à l’ouverture, il affiche un écra
 - **Ouvrir quand même.** Alpaga charge vos conversations comme d’habitude.
 - **Ouvrir Tchap web.** Vos conversations s’ouvrent dans votre navigateur, en attendant.
 
+### Si une partie d’Alpaga ne s’affiche pas
+
+Une phrase le dit à sa place : « Cette conversation ne s’affiche pas », par exemple. Cliquez sur « Réessayer ». Le reste d’Alpaga continue de fonctionner : vous pouvez ouvrir un autre canal. Si l’erreur revient, quittez Alpaga, puis rouvrez-le.
+
 ### Si le serveur Tchap est en panne
 
 Alpaga s’ouvre quand même, avec les canaux et les messages déjà reçus sur cet appareil. Un bandeau vous dit que la connexion au serveur est perdue. Si c’est votre appareil qui n’a plus de réseau, le bandeau vous le dit aussi. Les nouveaux messages arrivent au retour du serveur, sans relancer Alpaga.
