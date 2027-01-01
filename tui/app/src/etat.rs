@@ -828,6 +828,8 @@ pub struct Appli {
     /// lancement. Les mentions d'avant se lisent dans la liste, sans sonner.
     derniere_mention: u64,
     pub(crate) sonner: bool,
+    /// Ce que dit la notification du système, à la même occasion (#1888).
+    pub a_notifier: Option<String>,
     /// Toutes les touches de la liste sont affichées, par « ? ».
     pub aide: bool,
     /// Un refus du moteur, à la place de la ligne d'aide jusqu'à la touche suivante.
@@ -931,6 +933,7 @@ impl Appli {
             au_premier_plan: false,
             derniere_mention: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default(),
             sonner: false,
+            a_notifier: None,
             aide: false,
             avis: None,
             verification: None,
@@ -2063,18 +2066,23 @@ impl Appli {
         self.attendu.is_some()
     }
 
-    /// Une nouvelle mention sonne (#949), sauf en « Ne pas déranger », ou dans
-    /// le canal ou le fil qu'on a sous les yeux.
+    /// Une nouvelle mention sonne (#949), sauf en « Ne pas déranger », dans un
+    /// canal en sourdine, ou dans le canal ou le fil qu'on a sous les yeux.
     fn annoncer(&mut self, mentions: &[Resultat]) {
         let nouvelles = mentions.iter().filter(|m| m.ts > self.derniere_mention);
-        let ailleurs = nouvelles.clone().any(|m| {
+        let ailleurs = nouvelles.clone().filter(|m| {
             let affichee = |vue: &Option<Vue>| {
                 vue.as_ref().is_some_and(|v| v.room_id == m.room_id && v.thread_root == m.thread_root)
             };
-            !(self.au_premier_plan && (affichee(&self.canal_ouvert) || affichee(&self.fil_ouvert)))
+            let sous_les_yeux = self.au_premier_plan && (affichee(&self.canal_ouvert) || affichee(&self.fil_ouvert));
+            !sous_les_yeux && !self.en_sourdine(&m.room_id)
         });
+        let ailleurs: Vec<&Resultat> = ailleurs.collect();
         let derniere = nouvelles.map(|m| m.ts).max();
-        self.sonner |= ailleurs && !self.silence;
+        if !ailleurs.is_empty() && !self.silence {
+            self.a_notifier = self.notification(&ailleurs);
+            self.sonner = true;
+        }
         self.derniere_mention = derniere.unwrap_or(self.derniere_mention);
     }
 
