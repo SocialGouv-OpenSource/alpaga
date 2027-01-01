@@ -895,6 +895,15 @@ pub async fn join(
         });
     }
 
+    // Avant que la page ne lise le salon : un arrivant doit y être connu.
+    // Raccrochée ou déconnectée pendant l'attente : la personne n'est plus dans cet appel,
+    // aucun onglet ne s'ouvre.
+    if !service.call_follow(&widget_id, &prepared.room, || held(&widget_id)).await {
+        take(&widget_id);
+        tracing::info!("appel : non ouvert : quitté pendant son ouverture");
+        return Err("L’appel a été quitté pendant son ouverture.".into());
+    }
+
     let opening = Opening {
         integration: &CALL_TAB,
         url: prepared.url.to_string(),
@@ -906,6 +915,7 @@ pub async fn join(
     };
     if let Err(error) = coque::open(&app, opening) {
         take(&widget_id);
+        service.call_unfollow(&widget_id).await;
         return match error {
             OpenError::AlreadyOpen => Ok(Joining::DejaOuvert),
             error => Err(format!("L’onglet d’appel ne s’est pas ouvert\u{a0}: {error}")),
@@ -939,9 +949,19 @@ pub async fn join(
             to_page.abort();
             driver.abort();
             from_page.abort();
+            // Raccroché entre l'attente et l'ouverture : l'onglet ne reste pas sans appel.
+            if guard.is_none() {
+                drop(guard);
+                coque::close(&app, CALL_TAB.key);
+            }
         }
     }
     Ok(Joining::Ouvert)
+}
+
+/// L'appel de ce widget est-il toujours celui qui est ouvert ?
+fn held(widget_id: &str) -> bool {
+    CALL.lock().unwrap().as_ref().is_some_and(|call| call.widget_id == widget_id)
 }
 
 /// L'appel de ce widget, retiré : il n'y en a plus d'ouvert.
@@ -1512,6 +1532,7 @@ async fn close(app: AppHandle, call: Call) {
     tracing::info!("appel : fin (présences à retirer par le moteur : {})", call.progress.seats.len());
     coque::close(&app, CALL_TAB.key);
     let service = app.state::<Arc<MatrixService>>().inner().clone();
+    service.call_unfollow(&call.widget_id).await;
     end(&service, call.room.room_id().as_str(), &call.progress.seats, call.tasks, LEAVE_DELAY).await;
 }
 

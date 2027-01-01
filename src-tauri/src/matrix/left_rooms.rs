@@ -150,9 +150,10 @@ impl MatrixService {
     }
 }
 
-/// Les salons des canaux ouverts.
-fn open_rooms(active: &Active) -> Vec<OwnedRoomId> {
-    active.timelines.values().map(|handle| handle.timeline.room().room_id().to_owned()).collect()
+/// Les salons à garder abonnés : ceux des canaux ouverts, et celui de l'appel en cours.
+pub(super) fn open_rooms(active: &Active) -> Vec<OwnedRoomId> {
+    let open = active.timelines.values().map(|handle| handle.timeline.room().room_id().to_owned());
+    open.chain(active.call.iter().map(|(_, room)| room.clone())).collect()
 }
 
 /// Les salons que la base croit rejoints et que le serveur ne donne plus.

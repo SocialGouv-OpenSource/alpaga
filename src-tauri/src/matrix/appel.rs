@@ -21,6 +21,7 @@
 //!
 //! **D'un appareil signé** par son compte seulement ([`UNVERIFIED`]).
 
+mod abonnement;
 pub mod appareils;
 pub mod droits;
 #[cfg(test)]
