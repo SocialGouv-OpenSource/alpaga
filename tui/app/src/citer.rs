@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     citations::Citee,
-    etat::{Appli, Brouillon},
+    etat::{Action, Appli, Brouillon},
     messages::Message,
     vue::extrait,
 };
@@ -52,23 +52,62 @@ impl Appli {
         self.cites.remove(&self.lieu()?)
     }
 
-    /// La réponse n'est pas partie : elle revient, si rien d'autre ne s'écrit.
-    pub(crate) fn reponse_refusee(&mut self, reponse: ReponseCitee) {
+    /// La réponse n'est pas partie : elle revient, et sa citation aussi, sauf si
+    /// la saisie en a une autre.
+    pub(crate) fn reponse_refusee(&mut self, reponse: ReponseCitee) -> Option<Action> {
         let ReponseCitee { room_id, thread_root, texte, citees, cite } = reponse;
+        self.cites.entry((room_id.clone(), thread_root.clone())).or_insert(cite);
+        self.rendre_le_texte(Brouillon { room_id, thread_root, texte, citees })
+    }
+
+    /// Remet dans sa saisie un texte qui n'est pas parti, comme au bureau : devant
+    /// ce qui s'y est tapé depuis, et derrière les textes déjà revenus. Rend le
+    /// brouillon à garder, si sa saisie n'est pas à l'écran.
+    pub(crate) fn rendre_le_texte(&mut self, message: Brouillon) -> Option<Action> {
+        let Brouillon { room_id, thread_root, texte, citees } = message;
         let lieu = (room_id.clone(), thread_root.clone());
-        if self.lieu().as_ref() == Some(&lieu) {
-            if !self.brouillon.is_empty() || self.edition.is_some() {
-                return;
-            }
-            self.brouillon = texte;
-            self.citees = citees;
+        let ici = self.lieu().as_ref() == Some(&lieu) && self.edition.is_none();
+        let curseur = self.curseur();
+        let (tape, mut toutes) = if ici {
+            (std::mem::take(&mut self.brouillon), std::mem::take(&mut self.citees))
         } else {
-            if self.brouillons.get(&lieu).is_some_and(|b| !b.texte.is_empty()) {
-                return;
+            self.brouillons.get(&lieu).map(|b| (b.texte.clone(), b.citees.clone())).unwrap_or_default()
+        };
+        // Retouché ou envoyé depuis, un texte revenu ne compte plus : il est à l'agent.
+        let revenu = self.revenus.get(&lieu).filter(|r| {
+            tape.strip_prefix(r.as_str()).is_some_and(|suite| suite.is_empty() || suite.starts_with("\n\n"))
+        });
+        let (tete, depuis) = match revenu {
+            Some(revenu) => (format!("{revenu}\n\n{texte}"), tape[revenu.len()..].trim_start_matches('\n')),
+            None => (texte, tape.as_str()),
+        };
+        let depuis_vide = depuis.trim().is_empty();
+        let entier = if depuis_vide { tete.clone() } else { format!("{tete}\n\n{depuis}") };
+        toutes.extend(citees);
+        self.revenus.insert(lieu.clone(), tete);
+        if ici {
+            // La liste des mentions sait où commence le nom tapé : il a reculé. Dans un
+            // texte déjà revenu, elle se ferme : choisir effacerait ce qui vient d'arriver.
+            let recule = tape.len() - depuis.len();
+            self.proposition = self.proposition.take().filter(|p| p.debut >= recule);
+            if let Some(proposition) = self.proposition.as_mut() {
+                proposition.debut = (proposition.debut + entier.len()).saturating_sub(tape.len());
             }
-            self.brouillons.insert(lieu.clone(), Brouillon { room_id, thread_root, texte, citees });
+            // Le curseur reste où l'agent écrit : dans un texte déjà revenu, qui n'a pas
+            // bougé, ou aussi loin de la fin.
+            let fin = entier.len();
+            self.brouillon = entier;
+            if curseur < recule {
+                self.placer_le_curseur(curseur);
+            } else if depuis_vide {
+                self.placer_le_curseur(fin);
+            }
+            self.citees = toutes;
+            return None;
         }
-        self.cites.entry(lieu).or_insert(cite);
+        let brouillon = Brouillon { room_id, thread_root, texte: entier, citees: toutes };
+        self.brouillons.insert(lieu, brouillon.clone());
+        Some(Action::GarderBrouillon(brouillon))
     }
 }
 
@@ -79,7 +118,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::etat::{AVIS, Action, Session, Zone};
+    use crate::etat::{AVIS, Session, Zone};
 
     fn ouverte() -> Appli {
         let mut appli = Appli::new();
@@ -187,9 +226,86 @@ mod tests {
         assert_eq!(appli.cite(), Some(&reponse("").cite));
 
         assert_eq!(envoi(touche(&mut appli, KeyCode::Enter)), Action::Repondre(reponse("oui")));
-        let refus = json!({ "avis": "Réponse non envoyée : réseau", "reponse": reponse("oui") });
+        let refus =
+            json!({ "avis": "Réponse non envoyée : réseau", "reponse": reponse("oui"), "auteur": "@agent:serveur" });
         appli.recevoir(AVIS, &refus.to_string());
         assert_eq!((appli.brouillon.as_str(), appli.cite()), ("oui", Some(&reponse("").cite)));
         assert!(ecran(&appli).contains("Réponse non envoyée"));
+    }
+
+    /// Un refus peut venir des secondes après : rien de ce qui s'est tapé ne se
+    /// perd, et des refus de suite reviennent dans l'ordre des messages.
+    #[test]
+    fn un_texte_refuse_revient_devant() {
+        let refuser = |appli: &mut Appli, fil: Option<&str>, texte: &str, auteur: &str| {
+            let message = Brouillon {
+                room_id: "!s".into(),
+                thread_root: fil.map(Into::into),
+                texte: texte.into(),
+                citees: vec![],
+            };
+            let refus = json!({ "avis": "Message non envoyé : réseau", "message": message, "auteur": auteur });
+            appli.recevoir(AVIS, &refus.to_string())
+        };
+        let moi = "@agent:serveur";
+        let mut appli = ouverte();
+        appli.coller("trois");
+        assert_eq!(refuser(&mut appli, None, "un", moi), None);
+        refuser(&mut appli, None, "deux", moi);
+        assert_eq!(appli.brouillon, "un\n\ndeux\n\ntrois");
+        // Le texte revenu, continué à la suite, est à l'agent : il ne se coupe pas.
+        touche(&mut appli, KeyCode::Enter);
+        refuser(&mut appli, None, "oui", moi);
+        appli.coller(", merci");
+        refuser(&mut appli, None, "bonjour", moi);
+        assert_eq!(appli.brouillon, "bonjour\n\noui, merci");
+
+        // Une autre saisie : son texte attend, gardé pour le lancement suivant.
+        let Some(Action::GarderBrouillon(garde)) = refuser(&mut appli, Some("$fil"), "plus tard", moi) else {
+            panic!("à garder")
+        };
+        assert_eq!(
+            (garde.texte.as_str(), &garde),
+            ("plus tard", &appli.brouillons[&("!s".into(), Some("$fil".into()))])
+        );
+
+        // Écrit sous un autre compte, il n'arrive pas chez celui-ci.
+        refuser(&mut appli, None, "ailleurs", "@autre:serveur");
+        assert_eq!(appli.brouillon, "bonjour\n\noui, merci");
+        assert!(appli.avis.is_some());
+    }
+
+    /// Pendant une modification, il attend qu'elle finisse.
+    #[test]
+    fn un_texte_refuse_attend_la_fin_d_une_modification() {
+        let mut appli = ouverte();
+        appli.edition = Some(Default::default());
+        appli.brouillon = "corrigé".into();
+        let refus = json!({
+            "avis": "Message non envoyé : réseau", "auteur": "@agent:serveur",
+            "message": { "room_id": "!s", "thread_root": null, "texte": "bonjour", "citees": [] },
+        });
+        assert!(appli.recevoir(AVIS, &refus.to_string()).is_some());
+        assert_eq!(appli.brouillon, "corrigé");
+        touche(&mut appli, KeyCode::Esc);
+        assert_eq!((appli.brouillon.as_str(), appli.edition.is_none()), ("bonjour", true));
+    }
+
+    /// La liste des mentions suit le nom, que le texte revenu a fait reculer.
+    #[test]
+    fn un_texte_refuse_recule_la_mention() {
+        let mut appli = ouverte();
+        appli.brouillon = "voir @cam".into();
+        appli.proposition = Some(crate::mentionner::Proposition { debut: 5, ..Default::default() });
+        appli.rendre_le_texte(Brouillon { room_id: "!s".into(), texte: "été".into(), ..Default::default() });
+        let debut = appli.proposition.as_ref().unwrap().debut;
+        assert_eq!(&appli.brouillon[debut..], "@cam");
+
+        // Dans un texte déjà revenu, elle se ferme : choisir un nom effacerait le suivant.
+        let mut appli = ouverte();
+        appli.rendre_le_texte(Brouillon { room_id: "!s".into(), texte: "voir @cam".into(), ..Default::default() });
+        appli.proposition = Some(crate::mentionner::Proposition { debut: 5, ..Default::default() });
+        appli.rendre_le_texte(Brouillon { room_id: "!s".into(), texte: "à l'été 27".into(), ..Default::default() });
+        assert_eq!((appli.brouillon.as_str(), appli.proposition), ("voir @cam\n\nà l'été 27", None));
     }
 }

@@ -1207,3 +1207,46 @@ async fn reel_inviter() {
     tui.touche(KeyCode::Char('l'));
     tui.attendre("bob invité", |a| ecran(a).contains("invitation en attente")).await;
 }
+
+/// Cinq messages écrits sans attendre (#1627), dès l'entrée dans un canal
+/// chiffré, puis une réponse citée et sa suite : bob les reçoit dans l'ordre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_ordre_des_messages() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let bob = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_B")).await;
+    synchroniser(&bob).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Ordre"));
+    demande.invite = vec![bob.user_id().unwrap().to_owned()];
+    let chiffrement =
+        json!({"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}});
+    demande.initial_state = vec![Raw::new(&chiffrement).unwrap().cast_unchecked()];
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let salon = alice.create_room(demande).await.expect("canal d'alice").room_id().to_owned();
+    let id = salon.to_string();
+    let salon = bob.join_room_by_id(&salon).await.expect("bob entre");
+
+    tui.attendre("canal d'alice", |a| canal(a, &id).is_some_and(|c| !c.invited)).await;
+    tui.aller_sur(AUTRES, &id);
+    tui.touche(KeyCode::Enter);
+    for n in 1..=5 {
+        // Le troisième est une action : elle prend la même file.
+        tui.envoyer(&format!("{}suite {n}", if n == 3 { "/me " } else { "" }));
+    }
+    tui.choisir("suite 5").await;
+    // Le message cité se lit avant l'envoi : la suite ne le double pas.
+    tui.touche(KeyCode::Char('a'));
+    tui.envoyer("suite 6");
+    tui.envoyer("suite 7");
+
+    chez_bob(&bob, &salon, "dernier message", |e| e["content"]["body"] == "suite 7").await;
+    let mut options = MessagesOptions::backward();
+    options.limit = 50_u32.into();
+    let recus = salon.messages(options).await.expect("messages lus par bob").chunk;
+    let corps = |e: &Value| e["content"]["body"].as_str().filter(|b| b.starts_with("suite ")).map(str::to_owned);
+    let mut ordre: Vec<String> =
+        recus.iter().filter_map(|e| corps(&serde_json::from_str(e.raw().json().get()).ok()?)).collect();
+    ordre.reverse();
+    assert_eq!(ordre, (1..=7).map(|n| format!("suite {n}")).collect::<Vec<_>>());
+}
