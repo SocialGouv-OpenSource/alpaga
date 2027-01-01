@@ -806,21 +806,20 @@ fn panneau(frame: &mut Frame, zone: Rect, appli: &Appli, vue: &Vue, actif: bool)
     let zone_saisie = saisie.inner(bas);
     frame.render_widget(saisie, bas);
     if actif {
-        // La fin du brouillon, s'il dépasse la largeur.
-        let place = usize::from(zone_saisie.width.saturating_sub(1)).max(1);
-        let total = appli.brouillon.chars().count();
-        let fin = appli.brouillon.char_indices().skip(total.saturating_sub(place));
+        // Sur une seule ligne, qui défile avec le curseur (#1763).
+        let (signes, colonne) =
+            crate::curseur::fenetre(&appli.brouillon, appli.curseur(), usize::from(zone_saisie.width));
         // Une personne citée est en couleur : elle sera prévenue (#1118).
         let citees = appli.edition.as_ref().map_or(&appli.citees, |e| &e.citees);
         let places = crate::citations::places(&appli.brouillon, citees);
-        let visible: Vec<Span> = fin
-            .map(|(i, c)| {
-                // Sur une seule ligne : un retour à la ligne se montre par « ⏎ ».
-                let c = Span::raw(if c == '\n' { '⏎' } else { c }.to_string());
-                if places.iter().any(|p| p.contains(&i)) { c.cyan().bold() } else { c }
+        let visible: Vec<Span> = signes
+            .into_iter()
+            .map(|(i, signe)| {
+                let signe = Span::raw(signe);
+                if places.iter().any(|p| p.contains(&i)) { signe.cyan().bold() } else { signe }
             })
             .collect();
-        let colonne = u16::try_from(visible.len()).unwrap_or(0);
+        let colonne = u16::try_from(colonne).unwrap_or(0);
         frame.render_widget(Paragraph::new(Line::from(visible)), zone_saisie);
         frame.set_cursor_position((zone_saisie.x + colonne, zone_saisie.y));
         crate::mentionner::dessiner(frame, haut, appli);

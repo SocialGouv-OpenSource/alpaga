@@ -94,6 +94,8 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+O | les fichiers du canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
+| ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts |
+| Retour arrière, Suppr | effacer devant ou derrière le curseur ; Ctrl+W efface le mot d'avant |
 | Ctrl+U | effacer la saisie |
 | Échap | quitter le canal ou le fil, en gardant le message commencé pour le retour |
 
