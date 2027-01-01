@@ -616,3 +616,6 @@ fn system_version() -> Option<Numbers> {
 #[cfg(test)]
 #[path = "rapports_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod preuve_tests;

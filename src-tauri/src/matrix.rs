@@ -215,7 +215,7 @@ mod search_tests;
 mod sending;
 mod session_tasks;
 #[cfg(test)]
-mod session_tests;
+pub(crate) mod session_tests;
 mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
