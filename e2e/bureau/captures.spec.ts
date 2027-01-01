@@ -42,10 +42,10 @@ for (const { theme, nom } of THEMES) {
     await page.keyboard.press("Enter");
     await attendreLaDemo(page);
     await expect(page.getByRole("heading", { level: 1, name: "Fils de discussion" })).toBeVisible();
-    // La liste du serveur est arrivée : la recherche est finie, avec la pastille
-    // « Nouvelles réponses » qu'elle apporte.
+    // La liste du serveur est arrivée : la recherche est finie, avec le fil de la conversation
+    // privée qu'elle apporte.
     const vue = page.getByRole("main");
-    await expect(vue.getByRole("button", { name: /^#atlas-dev · .*Nouvelles réponses/ })).toBeVisible();
+    await expect(vue.getByRole("button", { name: /^Sophie Martin, Luc Petit · .*Nouvelles réponses/ })).toBeVisible();
     await expect(vue.getByText(/recherche en cours/)).toHaveCount(0);
     await expect(page).toHaveScreenshot(`fils-${nom}.png`);
   });
