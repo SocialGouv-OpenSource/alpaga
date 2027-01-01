@@ -150,6 +150,9 @@ pub(crate) mod edits;
 mod expired_calls_tests;
 #[cfg(test)]
 mod files_tests;
+pub(crate) mod followed;
+#[cfg(test)]
+mod followed_tests;
 #[cfg(test)]
 mod formatting_tests;
 #[cfg(test)]
@@ -497,6 +500,11 @@ pub struct MatrixService {
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
+    /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
+    follow_writes: AsyncMutex<()>,
+    /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
+    /// s'il ne les suivait plus (#1773).
+    written_threads: StdMutex<HashMap<String, String>>,
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
@@ -589,6 +597,8 @@ pub struct MatrixService {
     fetched_targets: receipts::Fetched,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
+    /// « Tous les fils » des équipes ouvertes dans cette vue (#1644).
+    team_threads: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
     antivirus: antivirus::Antivirus,
     /// Essais seulement (#1604) : l'étape de la fermeture en cours et depuis
@@ -625,6 +635,8 @@ impl MatrixService {
             rooms_refresh: Arc::new(room_rows::RoomsRefresh::default()),
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
+            follow_writes: AsyncMutex::new(()),
+            written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_handle: StdMutex::new(None),
@@ -661,6 +673,7 @@ impl MatrixService {
             focused: StdMutex::new(HashMap::new()),
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
+            team_threads: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
             #[cfg(test)]
             fermeture_etape: Arc::new(StdMutex::new(("inactif", Instant::now()))),
@@ -1119,6 +1132,11 @@ impl MatrixService {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         if let Some(service) = service.upgrade() {
                             tasks.spawn(service.saved_changed());
+                        }
+                    }
+                    Some(followed::FOLLOWS_EVENT) => {
+                        if let Some(service) = service.upgrade() {
+                            tasks.spawn(service.follows_changed());
                         }
                     }
                     _ => {}
@@ -2045,6 +2063,8 @@ impl MatrixService {
         self.focused.lock().unwrap().clear();
         self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
+        self.written_threads.lock().unwrap().clear();
+        self.team_threads.clear();
         self.antivirus.clear();
         self.forget(|service| &service.identity);
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
@@ -2366,16 +2386,21 @@ impl MatrixService {
             self.note_fermeture("blocage d'essai");
             std::future::pending::<()>().await;
         }
-        if let Some(active) = self.active.lock().await.take() {
+        if let Some(mut active) = self.active.lock().await.take() {
             self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
             active.stop_timelines();
+            // Une tâche en plein travail ne s'arrête qu'à sa prochaine attente. Sans sa fin,
+            // l'app fermée envoie encore un état, que l'essai prend pour celui de l'app
+            // rouverte (#1861).
+            self.note_fermeture("fin des tâches");
+            for task in std::mem::take(&mut active.tasks) {
+                let _ = task.await;
+            }
             self.note_fermeture("fin des tâches de session");
             self.end_session_tasks().await;
-            #[cfg(all(desktop, not(sans_tauri)))]
-            let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
             self.note_fermeture("digest.halt");
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -4521,6 +4546,7 @@ impl MatrixService {
         let (this, to) = (self.clone(), room_id.clone());
         self.in_turn(&to, async move {
             let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let thread = thread_root.clone();
             // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
             let mut extra = previews::outgoing(&link_previews, &body);
             if let Some(extra) = extra.as_mut() {
@@ -4553,6 +4579,9 @@ impl MatrixService {
             };
             sending::wake(timeline.room());
             timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+            if let Some(root) = thread {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }
@@ -4571,6 +4600,9 @@ impl MatrixService {
             let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
             sending::wake(timeline.room());
             timeline.send(content.into()).await.context("envoi du message")?;
+            if let Some(root) = thread_root {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }
