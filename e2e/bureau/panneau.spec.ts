@@ -1,7 +1,7 @@
 // Panneau de droite redimensionnable (#344) : 440 px au départ ; une poignée à la souris
 // et au clavier, de 320 px à ce qui laisse 400 px au canal ; une largeur retenue.
 import type { Locator, Page } from "@playwright/test";
-import { expect, focusAuClavier, ouvrirDemo, test } from "../outils";
+import { expect, focusAuClavier, guetter, ouvrirDemo, test } from "../outils";
 
 async function ouvrirFil(page: Page) {
   await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^équipe-produit(,|$)/ }).click();
@@ -129,6 +129,37 @@ test("la poignée se voit au focus du clavier, et fait partie de l'ordre de Tab"
   const avant = await fond();
   await focusAuClavier(page, poignee, suivant, precedent);
   expect(await fond()).not.toBe(avant);
+});
+
+test("« Voir dans le canal » : depuis la vue des fils, le canal s'ouvre sur le message qui a lancé le fil (#1673)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Fils de discussion/ }).click();
+  const main = page.getByRole("main");
+  await main.getByRole("button", { name: /^#équipe-produit · .* réponses? ·/ }).first().click();
+  const fil = page.getByRole("complementary", { name: "Fil de discussion" });
+  const origine = fil.locator(".msg[data-event-id]").first();
+  const id = (await origine.getAttribute("data-event-id")) ?? "";
+  expect(id).not.toBe("");
+  // Le canal est quitté : seul le panneau montre ce message.
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: /^Fils de discussion/ }).click();
+
+  const bouton = fil.getByRole("button", { name: "Voir dans le canal" });
+  const cible = await bouton.boundingBox();
+  expect(cible?.height).toBeGreaterThanOrEqual(24);
+  const dansLeCanal = await guetter(main, ".msg.found");
+  const dansLeFil = await guetter(fil, ".msg.found");
+  await bouton.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await dansLeCanal()).length).toBeGreaterThan(0);
+  const message = main.locator(`.msg[data-event-id="${id}"]`);
+  await expect(message).toBeFocused();
+  await expect(message).toBeInViewport();
+  expect(await dansLeFil()).toEqual([]);
+  // Le fil reste ouvert à côté.
+  await expect(fil).toBeVisible();
 });
 
 test.describe("fenêtre de 1 000 px", () => {

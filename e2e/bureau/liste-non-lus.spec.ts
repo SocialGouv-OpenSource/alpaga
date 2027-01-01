@@ -133,3 +133,20 @@ test("conversation privée marquée non lue, sans message : un point, sans nombr
   // Une conversation qui a un message non lu garde son nombre, en rouge.
   await expect(rangee(page, /^Marie Lefèvre, 1 non lu$/).locator(".badge:not(.neutral)")).toHaveText("1");
 });
+
+test("réponse dans un fil où l'on n'a pas participé : un point discret, que l'ouverture du canal efface (#1740)", async ({
+  page,
+  depart,
+}) => {
+  // `?reponse-fil` : dans la démo, un fil de #café a une nouvelle réponse.
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}reponse-fil`);
+  const cafe = rangee(page, /^café(,|$)/);
+  await expect(cafe).toHaveAccessibleName("café, nouvelles réponses dans un fil");
+  await expect(cafe.locator(".srow-dot")).toBeVisible();
+  // Ni gras ni nombre : le canal n'est pas non lu (#502).
+  await expect(cafe.locator(".badge")).toHaveCount(0);
+  expect((await style(cafe)).graisse).toBe("400");
+  await cafe.click();
+  await expect(cafe).toHaveAccessibleName("café");
+  await expect(cafe.locator(".srow-dot")).toHaveCount(0);
+});
