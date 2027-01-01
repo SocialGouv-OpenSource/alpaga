@@ -1,10 +1,12 @@
 // Captures de référence du bureau (#119) : les vues principales, le canal en densité
 // compacte (#793), le canal centré (#1007) et la fenêtre « Notifications de #canal »
-// (#500), en clair et en sombre, dans Chromium (Windows) et WebKit (Mac). Elles repèrent
-// un changement de leur aspect.
+// (#500), en clair et en sombre, dans Chromium (Windows) et WebKit (Mac) ; et l'image en
+// grand (#1738), sur son fond noir dans les deux thèmes. Elles repèrent un changement de leur
+// aspect.
 // Réglages et mise à jour des références : `e2e/captures.ts`.
 import { expect, test } from "../outils";
 import { THEMES, attendreLaDemo, ouvrirPourCapture, reglerCaptures } from "../captures";
+import { joindreImages } from "../images";
 
 reglerCaptures();
 
@@ -62,3 +64,20 @@ for (const { theme, nom } of THEMES) {
     await expect(page).toHaveScreenshot(`notifications-canal-${nom}.png`);
   });
 }
+
+// Une image plus haute que la fenêtre, comme une capture de téléphone : son cadre blanc se voit
+// des quatre côtés, et sur Mac le bandeau commence après les boutons de la fenêtre.
+test("image en grand", async ({ page, depart }) => {
+  await ouvrirPourCapture(page, depart, "light");
+  const zone = page.getByRole("main");
+  await joindreImages(zone, ["capture-telephone.png"], { largeur: 1170, hauteur: 2532 });
+  await zone.getByRole("textbox", { name: "Message dans #général" }).press("Enter");
+  await attendreLaDemo(page);
+  const vignette = zone.getByRole("button", { name: "Ouvrir capture-telephone.png" });
+  await vignette.focus();
+  await page.keyboard.press("Enter");
+  await attendreLaDemo(page);
+  const image = page.getByRole("dialog", { name: "capture-telephone.png" }).locator("img:not([hidden])[alt]").last();
+  await expect.poll(() => image.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1170);
+  await expect(page).toHaveScreenshot("image-en-grand.png");
+});
