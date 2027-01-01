@@ -419,6 +419,11 @@ export interface SavedMessage {
   ts: number;
 }
 
+/** Un résultat de l’index (#672), avec sa pièce jointe (#1829) : `body` est alors la légende, sinon le nom du fichier. */
+export interface FoundMessage extends SavedMessage {
+  attachment: Attachment | null;
+}
+
 export interface BrowseItem {
   id: string;
   name: string;
@@ -1056,7 +1061,7 @@ export interface Backend {
    * Recherche dans l’index de l’appareil (#672), dans un canal ou partout : des messages de
    * tout l’historique indexé, des plus récents aux plus anciens. Vide hors du bureau.
    */
-  searchMessages(text: string, roomId: string | null): Promise<SavedMessage[]>;
+  searchMessages(text: string, roomId: string | null, files: boolean): Promise<FoundMessage[]>;
   /** Où en est l’index de l’appareil. */
   searchIndexState(): Promise<SearchIndex>;
   /** Rappels à venir (#661), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */

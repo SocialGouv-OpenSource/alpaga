@@ -5,7 +5,7 @@ import { dayStart } from "../lib/commands";
 import { isNarrow } from "../lib/drawer";
 import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
 import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
-import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
+import { HIT_LIMIT, longEnough, nameScore, searchHits, shownText, snippet, type Hit } from "../lib/search";
 import {
   channelById,
   announce,
@@ -547,7 +547,7 @@ export function QuickSwitcher() {
                     {item.h.threadRoot ? " · dans un fil" : ""}
                   </span>
                   <span className="switch-msg-body ellipsis">
-                    <Marked text={snippet(quotePreview(item.h.m.body), text)} query={text} />
+                    <Marked text={snippet(quotePreview(shownText(item.h.m)), text)} query={text} />
                   </span>
                 </span>
                 <span className="switch-team">

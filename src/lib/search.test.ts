@@ -12,6 +12,7 @@ import {
   parseQuery,
   queryText,
   searchHits,
+  shownText,
   since,
   snippet,
 } from "./search";
@@ -203,6 +204,60 @@ describe("Index de l’appareil (#672)", () => {
     expect(found(withIndex("réunion"), { text: "migration" })).toEqual(["$3", "$2", "$1"]);
     expect(found(withIndex("migration"), { text: "migration de:lea" })).toEqual(["$7"]);
     expect(found(withIndex("migration"), { text: "migration", date: "month" })).toEqual(["$3", "$2", "$1"]);
+  });
+});
+
+describe("fichiers (#1829)", () => {
+  const file = (name: string) => ({ name, size: 2048, mimetype: null, width: null, height: null });
+  const withFiles = {
+    timelines: {
+      "!a:exemple.fr": {
+        items: [
+          msg("1", { kind: "file", body: "budget.ods", attachment: file("budget.ods"), ts: NOW - 3 * DAY }),
+          msg("2", { kind: "file", body: "Version de Sophie", attachment: file("Tableau budget.xlsx"), ts: NOW - 2 * DAY }),
+          msg("3", { body: "Le budget est prêt", ts: NOW - DAY }),
+        ],
+      },
+    },
+    channels: [],
+    indexHits: {
+      key: indexKey("budget", null, true),
+      hits: [
+        {
+          key: "$9",
+          roomId: "!b:exemple.fr",
+          threadRoot: null,
+          sender: "@lea:exemple.fr",
+          senderName: "Léa",
+          body: "Pour lundi",
+          ts: NOW - 60 * DAY,
+          attachment: file("Budget-2025.pdf"),
+        },
+      ],
+    },
+  } as unknown as State;
+  const found = (f: Partial<typeof NO_FILTERS>) => searchHits(withFiles, { ...NO_FILTERS, ...f }, 100, NOW).map((h) => h.m.eventId);
+
+  it("par leur nom, même derrière une légende, ou par leur légende", () => {
+    expect(found({ text: "budget", files: true })).toEqual(["$2", "$1", "$9"]);
+    expect(found({ text: "sophie", files: true })).toEqual(["$2"]);
+    expect(found({ text: "prêt", files: true })).toEqual([]);
+  });
+
+  it("sous les mêmes filtres que les messages", () => {
+    expect(found({ text: "budget de:lea", files: true })).toEqual(["$9"]);
+    expect(found({ text: "budget", files: true, date: "month" })).toEqual(["$2", "$1"]);
+  });
+
+  it("la recherche de messages trouve aussi un fichier par son nom, sans les réponses de l’autre", () => {
+    expect(found({ text: "budget" })).toEqual(["$3", "$2", "$1"]);
+  });
+
+  it("le nom, puis la légende ; le nombre parle de fichiers", () => {
+    const shown = searchHits(withFiles, { ...NO_FILTERS, text: "budget", files: true }, 100, NOW).map((h) => shownText(h.m));
+    expect(shown).toEqual(["Tableau budget.xlsx · Version de Sophie", "budget.ods", "Budget-2025.pdf · Pour lundi"]);
+    const f = { ...NO_FILTERS, text: "budget", files: true };
+    expect([countLabel(f, 0), countLabel(f, 1), countLabel(f, 100)]).toEqual(["Aucun fichier", "1 fichier", "Les 100 fichiers les plus récents"]);
   });
 });
 

@@ -28,6 +28,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use super::{Arc, MatrixService, Result, saved::SavedMessage};
+use crate::model::Attachment;
 
 /// Où en est l'index, pour la note du panneau de recherche : rien hors du
 /// bureau, la remontée de l'historique en cours, puis à jour. Ou impossible à
@@ -69,28 +70,48 @@ pub fn search_index_state() -> IndexState {
 
 /// Résultats rendus au plus, les plus récents.
 const MAX_RESULTS: usize = 100;
+/// Messages relus au plus pour une recherche de fichiers : l'index ne sait pas
+/// lesquels en ont un, et un mot courant ferait relire tout l'historique.
+const MAX_READ: usize = 2_000;
 /// Variantes accentuées d'un mot, au plus : au-delà, la requête grossit pour rien.
 const MAX_VARIANTS: usize = 48;
 
-/// Cherche dans l'index de l'appareil, dans un salon ou partout. Rien hors du bureau.
+/// Un résultat : le message, et sa pièce jointe (#1829). L'index connaît le nom
+/// du fichier en plus de sa légende : sans elle, la page ne verrait pas pourquoi
+/// un fichier légendé répond à la recherche.
+#[derive(Clone, Debug, Serialize)]
+pub struct FoundMessage {
+    #[serde(flatten)]
+    pub message: SavedMessage,
+    pub attachment: Option<Attachment>,
+}
+
+/// Cherche dans l'index de l'appareil, dans un salon ou partout. `files` : seulement
+/// les fichiers, par leur nom ou leur légende (#1829). Rien hors du bureau.
 #[cfg(not(sans_tauri))]
 #[tauri::command]
 pub async fn search_messages(
     service: tauri::State<'_, Arc<MatrixService>>,
     text: String,
     room_id: Option<String>,
-) -> Result<Vec<SavedMessage>, String> {
-    service.inner().clone().search_messages(text, room_id).await.map_err(crate::fail)
+    files: bool,
+) -> Result<Vec<FoundMessage>, String> {
+    service.inner().clone().search_messages(text, room_id, files).await.map_err(crate::fail)
 }
 
 impl MatrixService {
-    pub async fn search_messages(self: Arc<Self>, text: String, room_id: Option<String>) -> Result<Vec<SavedMessage>> {
+    pub async fn search_messages(
+        self: Arc<Self>,
+        text: String,
+        room_id: Option<String>,
+        files: bool,
+    ) -> Result<Vec<FoundMessage>> {
         let Some(query) = tantivy_query(&text) else { return Ok(Vec::new()) };
         #[cfg(desktop)]
-        let found = desktop::search(&self, &query, room_id.as_deref()).await;
+        let found = desktop::search(&self, &query, room_id.as_deref(), files).await;
         #[cfg(not(desktop))]
-        let found: Result<Vec<SavedMessage>> = {
-            let _ = (&self, &query, room_id);
+        let found: Result<Vec<FoundMessage>> = {
+            let _ = (&self, &query, room_id, files);
             Ok(Vec::new())
         };
         found
@@ -217,15 +238,24 @@ mod desktop {
     use anyhow::Context;
     use futures_util::{StreamExt, stream};
     use matrix_sdk::{
-        Client, Room, deserialized_responses::TimelineEvent, event_cache::SearchBackfillStrategy, ruma::OwnedEventId,
+        Client, Room,
+        deserialized_responses::TimelineEvent,
+        event_cache::SearchBackfillStrategy,
+        ruma::{
+            OwnedEventId,
+            events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent},
+        },
         search_index::SearchIndexStoreKind,
     };
     use matrix_sdk_ui::sync_service::State;
     use serde_json::Value;
     use sha2::{Digest, Sha256};
 
-    use super::{Arc, IndexState, MAX_RESULTS, MatrixService, Result, SavedMessage};
-    use crate::matrix::{sync_loops::Synchro, threads};
+    use super::{Arc, FoundMessage, IndexState, MAX_READ, MAX_RESULTS, MatrixService, Result, SavedMessage};
+    use crate::{
+        matrix::{attachment_of, sync_loops::Synchro, threads},
+        model::Attachment,
+    };
 
     /// Entre la première synchronisation et la remontée de l'historique pour
     /// l'index (#703) : la liste des salons et le canal ouvert d'abord.
@@ -378,9 +408,15 @@ mod desktop {
         crate::matrix::startup::step("index de recherche à jour", "");
     }
 
-    pub async fn search(service: &MatrixService, query: &str, room_id: Option<&str>) -> Result<Vec<SavedMessage>> {
+    pub async fn search(
+        service: &MatrixService,
+        query: &str,
+        room_id: Option<&str>,
+        files: bool,
+    ) -> Result<Vec<FoundMessage>> {
         let client = service.client().await?;
         let mut found = Vec::new();
+        let mut read = 0;
         let lost = AtomicUsize::new(0);
         match room_id {
             Some(room_id) => {
@@ -388,13 +424,14 @@ mod desktop {
                 let mut pages = Box::pin(room.search_messages(query.to_owned()));
                 while let Some(page) = pages.next().await {
                     let page = page.context("recherche dans l'index")?.events;
-                    let ids = page.into_iter().map(|(_, event_id)| (room.clone(), event_id)).collect();
+                    let ids: Vec<_> = page.into_iter().map(|(_, event_id)| (room.clone(), event_id)).collect();
+                    read += ids.len();
                     for (room, event) in load_page(ids, &lost).await {
-                        if let Some(hit) = hit(service, &room, &event).await {
+                        if let Some(hit) = hit(service, &room, &event, files).await {
                             found.push(hit);
                         }
                     }
-                    if found.len() >= MAX_RESULTS {
+                    if found.len() >= MAX_RESULTS || (files && read >= MAX_READ) {
                         break;
                     }
                 }
@@ -403,16 +440,17 @@ mod desktop {
                 let mut pages = Box::pin(client.search_messages(query.to_owned()).build());
                 while let Some(page) = pages.next().await {
                     let page = page.context("recherche dans l'index")?;
-                    let ids = page
+                    let ids: Vec<_> = page
                         .into_iter()
                         .filter_map(|(room_id, _, event_id)| Some((client.get_room(&room_id)?, event_id)))
                         .collect();
+                    read += ids.len();
                     for (room, event) in load_page(ids, &lost).await {
-                        if let Some(hit) = hit(service, &room, &event).await {
+                        if let Some(hit) = hit(service, &room, &event, files).await {
                             found.push(hit);
                         }
                     }
-                    if found.len() >= MAX_RESULTS {
+                    if found.len() >= MAX_RESULTS || (files && read >= MAX_READ) {
                         break;
                     }
                 }
@@ -466,8 +504,28 @@ mod desktop {
         cache.find_event(event_id).await.ok()?
     }
 
-    /// Un résultat tel que l'interface le montre ; rien pour un message illisible ou supprimé.
-    async fn hit(service: &MatrixService, room: &matrix_sdk::Room, event: &TimelineEvent) -> Option<SavedMessage> {
+    /// La pièce jointe d'un message, si c'en est un.
+    fn attachment(event: &TimelineEvent) -> Option<Attachment> {
+        match event.raw().deserialize().ok()? {
+            AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(event)) => {
+                attachment_of(&event.as_original()?.content.msgtype)
+            }
+            _ => None,
+        }
+    }
+
+    /// Un résultat tel que l'interface le montre ; rien pour un message illisible
+    /// ou supprimé, ni, avec `files`, pour un message sans fichier.
+    async fn hit(
+        service: &MatrixService,
+        room: &matrix_sdk::Room,
+        event: &TimelineEvent,
+        files: bool,
+    ) -> Option<FoundMessage> {
+        let attachment = attachment(event);
+        if files && attachment.is_none() {
+            return None;
+        }
         let event_id = event.event_id()?;
         let sender = event.sender()?;
         let (kind, body) = threads::root_content(event.raw());
@@ -484,7 +542,7 @@ mod desktop {
         let thread_root =
             (relation["rel_type"] == "m.thread").then(|| relation["event_id"].as_str().map(str::to_owned)).flatten();
         let (sender_name, sender_avatar) = service.person(room, &sender).await;
-        Some(SavedMessage {
+        let message = SavedMessage {
             key: event_id.to_string(),
             room_id: room.room_id().to_string(),
             thread_root,
@@ -493,7 +551,8 @@ mod desktop {
             sender_avatar,
             body,
             ts: event.timestamp().map_or(0, |ts| u64::from(ts.0)),
-        })
+        };
+        Some(FoundMessage { message, attachment })
     }
 }
 
