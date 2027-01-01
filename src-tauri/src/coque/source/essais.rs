@@ -2544,7 +2544,8 @@ fn logged_out(error: Option<&str>) -> SessionState {
 #[test]
 fn le_compte_se_lit_dans_une_session_ouverte() {
     let user_id = || US.to_owned();
-    let locked = SessionState::NeedsRecovery { user_id: user_id(), error: Some("Clé refusée.".into()) };
+    let locked =
+        SessionState::NeedsRecovery { user_id: user_id(), error: Some("Clé refusée.".into()), other_server: false };
     for state in [SessionState::Syncing { user_id: user_id() }, locked, ready(US)] {
         assert_eq!(opened_by(state).as_deref(), Some(US));
     }
@@ -2666,7 +2667,7 @@ fn seule_une_deconnexion_voulue_efface() {
     let left = || logged_out(None);
     let lost = || logged_out(Some("Votre session a expiré."));
     let syncing = || SessionState::Syncing { user_id: user_id() };
-    let locked = || SessionState::NeedsRecovery { user_id: user_id(), error: None };
+    let locked = || SessionState::NeedsRecovery { user_id: user_id(), error: None, other_server: false };
     let ready = || ready(US);
     let entering = || SessionState::LoggingIn { homeserver: "exemple.fr".into(), url: None };
     // Déconnexion voulue, d'où qu'elle parte.

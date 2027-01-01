@@ -1,0 +1,393 @@
+//! L'appareil de chaque clé d'appel (#1161) : le moteur vérifie l'appareil qui envoie
+//! une clé.
+//!
+//! Une clé n'arrive à la page que reçue chiffrée, de l'appareil qu'elle annonce, qui
+//! n'est pas le nôtre et que son propriétaire a signé, pour le salon de l'appel. Et la
+//! page n'envoie les siennes qu'aux appareils signés par leur propriétaire.
+//!
+//! Le pilote du SDK ne dit d'un message que son type, son contenu, son expéditeur et
+//! s'il était chiffré : le moteur écoute les mêmes messages de son côté, où le SDK
+//! dit de quel appareil ils viennent.
+
+#[cfg(test)]
+mod essais;
+
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    pin::Pin,
+    time::Duration,
+};
+
+use futures_util::{Stream, StreamExt, future::join_all};
+use matrix_sdk::ruma::api::client::keys::get_keys;
+use matrix_sdk::{
+    Room, ToDeviceMessage,
+    deserialized_responses::{AlgorithmInfo, DeviceLinkProblem, EncryptionInfo, VerificationLevel, VerificationState},
+    ruma::{
+        DeviceId, OwnedDeviceId, OwnedUserId, UserId,
+        events::{ToDeviceEventType, room::member::MembershipState},
+    },
+};
+use serde_json::{Map, Value};
+use tokio::time::Instant;
+
+use super::droits::CALL_KEYS;
+
+/// Au plus, pour que le moteur reçoive de son côté un message que le pilote donne déjà.
+const ARRIVAL: Duration = Duration::from_secs(3);
+/// Au plus, pour relire des appareils sur le serveur, à la réception comme à l'envoi.
+const READ: Duration = Duration::from_secs(3);
+/// Messages gardés, au plus, en attendant que le pilote les donne.
+const KEPT: usize = 256;
+
+/// Pourquoi une clé n'arrive pas à la page. Sans identifiant : la phrase va au journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Discarded {
+    /// Le moteur ne l'a pas reçue à temps de son côté.
+    Unheard,
+    Clear,
+    Device,
+    Own,
+    Room,
+    /// Appareil pas encore lu, et expéditeur absent du salon.
+    Stranger,
+    Unsigned,
+    /// L'identité du compte a changé depuis sa vérification.
+    Changed,
+}
+
+impl Discarded {
+    fn why(self) -> &'static str {
+        match self {
+            Self::Unheard => "le moteur ne l'a pas reçue",
+            Self::Clear => "reçue sans chiffrement",
+            Self::Device => "elle n'annonce pas l'appareil qui l'envoie",
+            Self::Own => "elle vient de cet appareil",
+            Self::Room => "elle est pour un autre salon",
+            Self::Stranger => "son expéditeur n'est pas membre du salon",
+            Self::Unsigned => "appareil que son propriétaire n'a pas signé",
+            Self::Changed => "identité du compte changée depuis sa vérification",
+        }
+    }
+}
+
+/// Ce que l'état de vérification d'un message dit de l'appareil qui l'envoie.
+enum Standing {
+    Signed,
+    /// Vérifié : par son propriétaire et nous, ou sur cet appareil seulement.
+    Verified,
+    Changed,
+    Unsigned,
+    /// Ses clés n'étaient pas encore lues ici.
+    Unread,
+}
+
+fn standing(state: &VerificationState) -> Standing {
+    match state {
+        VerificationState::Verified => Standing::Verified,
+        VerificationState::Unverified(VerificationLevel::UnverifiedIdentity) => Standing::Signed,
+        VerificationState::Unverified(VerificationLevel::VerificationViolation) => Standing::Changed,
+        VerificationState::Unverified(
+            VerificationLevel::UnsignedDevice | VerificationLevel::None(DeviceLinkProblem::MissingDevice),
+        ) => Standing::Unread,
+        VerificationState::Unverified(
+            VerificationLevel::MismatchedSender | VerificationLevel::None(DeviceLinkProblem::InsecureSource),
+        ) => Standing::Unsigned,
+    }
+}
+
+/// Les appareils des participants, tels que la base locale les connaît.
+pub(crate) struct Devices {
+    room: Room,
+    /// Les appareils que le serveur a déjà montrés à une relecture, pendant cet appel : ils
+    /// ne sont plus relus.
+    read: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
+    /// Les relectures faites d'avance pour les clés en attente : pas refaites pour elles,
+    /// même ratées.
+    tried: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
+    /// Les destinataires du dernier envoi écartés faute d'avoir pu les relire (compte, puis
+    /// appareils) : à réessayer. Un appareil relu et sans signature n'en est pas.
+    unread: BTreeMap<String, Vec<String>>,
+}
+
+impl Devices {
+    pub(crate) fn new(room: Room) -> Self {
+        Self { room, read: BTreeSet::new(), tried: BTreeSet::new(), unread: BTreeMap::new() }
+    }
+
+    /// Les destinataires pas relus du dernier envoi, rendus une fois.
+    pub(crate) fn unread(&mut self) -> BTreeMap<String, Vec<String>> {
+        std::mem::take(&mut self.unread)
+    }
+
+    async fn member(&self, user: &UserId) -> bool {
+        let member = self.room.get_member_no_sync(user).await.ok().flatten();
+        member.is_some_and(|member| *member.membership() == MembershipState::Join)
+    }
+
+    /// La clé curve25519 de cet appareil, s'il est connu et signé par son propriétaire.
+    async fn signed(&self, user: &UserId, device: &DeviceId) -> Option<String> {
+        let encryption = self.room.client().encryption();
+        let found = encryption.get_device(user, device).await.ok()??;
+        if !found.is_cross_signed_by_owner() {
+            return None;
+        }
+        let identity = encryption.get_user_identity(user).await.ok()?;
+        if identity.is_some_and(|identity| identity.has_verification_violation()) {
+            return None;
+        }
+        Some(found.curve25519_key()?.to_base64())
+    }
+
+    /// Relit sur le serveur les comptes de ces appareils, au plus [`READ`] chacun, tous à
+    /// la fois. Une relecture ratée (délai, réseau) ne compte pas : une prochaine clé la
+    /// retente.
+    async fn read(&mut self, unknown: &[(OwnedUserId, OwnedDeviceId)]) {
+        let done = |pair| self.read.contains(pair) || self.tried.contains(pair);
+        let users: BTreeSet<&OwnedUserId> = unknown.iter().filter(|pair| !done(pair)).map(|(user, _)| user).collect();
+        let encryption = self.room.client().encryption();
+        let queries = users.iter().map(|user| tokio::time::timeout(READ, encryption.request_user_identity(user)));
+        let answers = join_all(queries).await;
+        let asked = users.len();
+        let answered: BTreeSet<&OwnedUserId> = users
+            .into_iter()
+            .zip(answers)
+            .filter(|(_, answer)| matches!(answer, Ok(Ok(_))))
+            .map(|(user, _)| user)
+            .collect();
+        if answered.len() < asked {
+            tracing::warn!("appel : appareils de {} compte(s) pas relus", asked - answered.len());
+        }
+        // Une réponse sans l'appareil (serveur de son compte injoignable) ne compte pas non plus.
+        for pair in unknown.iter().filter(|(user, _)| answered.contains(user)) {
+            if matches!(encryption.get_device(&pair.0, &pair.1).await, Ok(Some(_))) {
+                self.read.insert(pair.clone());
+            }
+        }
+    }
+
+    /// Parmi ces appareils restés inconnus, ceux que leur serveur ne montre pas alors qu'il
+    /// répond pour leur compte : supprimés. La relecture du SDK ne dit pas quels comptes sa
+    /// réponse portait, on le redemande donc. Sans réponse, aucun n'est dit supprimé.
+    async fn gone(&self, unknown: &[(OwnedUserId, OwnedDeviceId)]) -> BTreeSet<(OwnedUserId, OwnedDeviceId)> {
+        let client = self.room.client();
+        let mut missing = Vec::new();
+        for (user, device) in unknown {
+            if matches!(client.encryption().get_device(user, device).await, Ok(None)) {
+                missing.push((user.clone(), device.clone()));
+            }
+        }
+        if missing.is_empty() {
+            return BTreeSet::new();
+        }
+        let mut request = get_keys::v3::Request::new();
+        request.device_keys = missing.iter().map(|(user, _)| (user.clone(), Vec::new())).collect();
+        let Ok(Ok(response)) = tokio::time::timeout(READ, client.send(request).into_future()).await else {
+            return BTreeSet::new();
+        };
+        missing
+            .into_iter()
+            .filter(|(user, device)| {
+                !response.failures.contains_key(user.server_name().as_str())
+                    && response.device_keys.get(user).is_some_and(|devices| !devices.contains_key(device))
+            })
+            .collect()
+    }
+
+    /// Ne laisse, dans les destinataires d'un envoi de la page (compte, puis
+    /// appareil), que les appareils signés par leur propriétaire. « * », tous les
+    /// appareils d'un compte, est refusé. Faux : il ne reste personne.
+    pub(crate) async fn recipients(&mut self, messages: &mut Value) -> bool {
+        let asked: Vec<(OwnedUserId, OwnedDeviceId)> = messages
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(user, devices)| Some((UserId::parse(user.as_str()).ok()?, devices.as_object()?)))
+            .flat_map(|(user, devices)| {
+                devices.keys().filter(|device| *device != "*").map(move |device| (user.clone(), device.as_str().into()))
+            })
+            .collect();
+        let mut unknown = Vec::new();
+        for (user, device) in &asked {
+            if self.signed(user, device).await.is_none() {
+                unknown.push((user.clone(), device.clone()));
+            }
+        }
+        self.read(&unknown).await;
+        let gone = self.gone(&unknown).await;
+        self.unread.clear();
+        let mut kept = Map::new();
+        let (mut signed, mut unsigned, mut removed, mut unread) = (0, 0, 0, 0);
+        for (user, device) in &asked {
+            if self.signed(user, device).await.is_none() {
+                // Relu et toujours sans signature, supprimé, ou pas relu du tout.
+                let pair = (user.clone(), device.clone());
+                if self.read.contains(&pair) {
+                    unsigned += 1;
+                } else if gone.contains(&pair) {
+                    removed += 1;
+                } else {
+                    unread += 1;
+                    self.unread.entry(user.to_string()).or_default().push(device.to_string());
+                }
+                continue;
+            }
+            let content = messages[user.as_str()][device.as_str()].clone();
+            let devices = kept.entry(user.as_str()).or_insert_with(|| Value::Object(Map::new()));
+            if let Some(devices) = devices.as_object_mut() {
+                devices.insert(device.as_str().to_owned(), content);
+                signed += 1;
+            }
+        }
+        let total: usize = messages
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(_, devices)| devices.as_object().map_or(1, Map::len))
+            .sum();
+        if unsigned > 0 {
+            tracing::warn!("appel : {unsigned} destinataire(s) sans la clé : appareil non signé par son propriétaire");
+        }
+        if removed > 0 {
+            tracing::warn!("appel : {removed} destinataire(s) sans la clé : appareil que son serveur ne montre plus");
+        }
+        if unread > 0 {
+            tracing::warn!("appel : {unread} destinataire(s) sans la clé : appareil pas relu");
+        }
+        if total > asked.len() {
+            tracing::warn!("appel : {} destinataire(s) mal désigné(s), « * » compris : retirés", total - asked.len());
+        }
+        *messages = Value::Object(kept);
+        signed > 0
+    }
+}
+
+/// Les clés d'appel telles que le moteur les reçoit, pour juger celles que le pilote
+/// donne à la page.
+pub(crate) struct Inbox {
+    devices: Devices,
+    heard: Pin<Box<dyn Stream<Item = ToDeviceMessage> + Send>>,
+    kept: VecDeque<ToDeviceMessage>,
+    discarded: usize,
+}
+
+impl Inbox {
+    /// Abonne le moteur aux clés d'appel. À faire avant de lancer le pilote : ce qu'il
+    /// donne à la page, le moteur doit l'avoir reçu aussi.
+    pub(crate) fn new(room: Room) -> Self {
+        let types = CALL_KEYS.iter().map(|kind| ToDeviceEventType::from(*kind)).collect();
+        let heard = room.client().subscribe_to_custom_to_device_messages(types);
+        Self::hearing(room, Box::pin(heard))
+    }
+
+    pub(crate) fn hearing(room: Room, heard: Pin<Box<dyn Stream<Item = ToDeviceMessage> + Send>>) -> Self {
+        Self { devices: Devices::new(room), heard, kept: VecDeque::new(), discarded: 0 }
+    }
+
+    /// Les appareils de plusieurs clés en attente, relus tous à la fois avant de les juger :
+    /// la file attend une relecture, et non une par clé. Comme à la réception, seuls les
+    /// comptes des membres du salon sont relus.
+    pub(crate) async fn read_ahead<'a>(&mut self, keys: impl ExactSizeIterator<Item = &'a Value>) {
+        self.devices.tried.clear();
+        if keys.len() < 2 {
+            return;
+        }
+        let mut unknown = Vec::new();
+        for data in keys {
+            let Some(sender) = data["sender"].as_str().and_then(|sender| UserId::parse(sender).ok()) else { continue };
+            let Some(device) = data["content"]["member"]["claimed_device_id"].as_str() else { continue };
+            let device: OwnedDeviceId = device.into();
+            if self.devices.signed(&sender, &device).await.is_none() && self.devices.member(&sender).await {
+                unknown.push((sender, device));
+            }
+        }
+        self.devices.read(&unknown).await;
+        self.devices.tried.extend(unknown);
+    }
+
+    /// Cette clé, telle que le pilote la donne à la page (`type`, `sender`,
+    /// `content`), y va-t-elle ?
+    pub(crate) async fn admit(&mut self, data: &Value) -> Result<(), Discarded> {
+        let verdict = self.verdict(data).await;
+        if let Err(why) = verdict {
+            self.discarded += 1;
+            tracing::warn!("appel : clé écartée, {} ({} depuis l'entrée)", why.why(), self.discarded);
+        }
+        verdict
+    }
+
+    async fn verdict(&mut self, data: &Value) -> Result<(), Discarded> {
+        let message = self.message(data).await.ok_or(Discarded::Unheard)?;
+        let encryption = message.encryption_info.ok_or(Discarded::Clear)?;
+        let device = self.announced(&data["content"], &encryption)?;
+        match standing(&encryption.verification_state) {
+            Standing::Signed => Ok(()),
+            // Vérifié sur cet appareil seulement ne suffit pas : la signature se relit.
+            Standing::Verified => match self.devices.signed(&encryption.sender, device).await {
+                Some(_) => Ok(()),
+                None => Err(Discarded::Unsigned),
+            },
+            Standing::Changed => Err(Discarded::Changed),
+            Standing::Unsigned => Err(Discarded::Unsigned),
+            Standing::Unread => self.read_again(&encryption, device).await,
+        }
+    }
+
+    /// L'appareil qui envoie, si la clé l'annonce, qu'il n'est pas le nôtre et qu'elle
+    /// est pour le salon de l'appel.
+    fn announced<'a>(&self, content: &Value, encryption: &'a EncryptionInfo) -> Result<&'a DeviceId, Discarded> {
+        let device = encryption.sender_device.as_deref().ok_or(Discarded::Device)?;
+        if content["member"]["claimed_device_id"].as_str() != Some(device.as_str()) {
+            return Err(Discarded::Device);
+        }
+        let room = &self.devices.room;
+        if encryption.sender == room.own_user_id() && room.client().device_id() == Some(device) {
+            return Err(Discarded::Own);
+        }
+        if content["room_id"].as_str() != Some(room.room_id().as_str()) {
+            return Err(Discarded::Room);
+        }
+        Ok(device)
+    }
+
+    /// Le nouvel arrivant : son appareil ou sa signature n'étaient pas encore lus ici.
+    /// On ne relit que les comptes des membres du salon, et la clé du message doit
+    /// être celle de l'appareil relu.
+    async fn read_again(&mut self, encryption: &EncryptionInfo, device: &DeviceId) -> Result<(), Discarded> {
+        let AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used } = &encryption.algorithm_info
+        else {
+            return Err(Discarded::Unsigned);
+        };
+        let sender = &encryption.sender;
+        if !self.devices.member(sender).await {
+            return Err(Discarded::Stranger);
+        }
+        let mut found = self.devices.signed(sender, device).await;
+        if found.is_none() {
+            self.devices.read(&[(sender.clone(), device.to_owned())]).await;
+            found = self.devices.signed(sender, device).await;
+        }
+        if found.as_ref() == Some(used) { Ok(()) } else { Err(Discarded::Unsigned) }
+    }
+
+    /// Le message reçu par le moteur qui est celui-là : même expéditeur, même type,
+    /// même contenu. Chacun ne sert qu'une fois.
+    async fn message(&mut self, data: &Value) -> Option<ToDeviceMessage> {
+        let deadline = Instant::now() + ARRIVAL;
+        loop {
+            if let Some(found) = self.kept.iter().position(|kept| same(kept, data)) {
+                return self.kept.remove(found);
+            }
+            let next = tokio::time::timeout_at(deadline, self.heard.next()).await.ok()??;
+            if self.kept.len() == KEPT {
+                self.kept.pop_front();
+            }
+            self.kept.push_back(next);
+        }
+    }
+}
+
+fn same(message: &ToDeviceMessage, data: &Value) -> bool {
+    serde_json::from_str::<Value>(message.raw.json().get())
+        .is_ok_and(|heard| ["type", "sender", "content"].iter().all(|field| heard[field] == data[field]))
+}

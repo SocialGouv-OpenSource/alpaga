@@ -1,10 +1,17 @@
 {
   "productName": "Alpaga Essai",
+  "mainBinaryName": "alpaga-essai",
   "identifier": "fr.gouv.social.alpaga.essai",
   "bundle": {
     "targets": ["app"],
     "createUpdaterArtifacts": false,
-    "icon": ["icons/essai/128x128.png", "icons/essai/128x128@2x.png", "icons/essai/icon.icns"]
+    "icon": ["icons/essai/128x128.png", "icons/essai/128x128@2x.png", "icons/essai/icon.icns", "icons/essai/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./nsis/hooks-essai.nsh"
+      }
+    }
   },
   "plugins": {
     "deep-link": {
