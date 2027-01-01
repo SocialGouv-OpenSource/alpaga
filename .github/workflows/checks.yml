@@ -382,6 +382,7 @@ jobs:
       # l'utilisateur, pas de cache de GitHub : un dossier de compilation qui reste d'un job à
       # l'autre, hors du dossier de travail, que la garde vide après chaque job.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
         if: runner.environment == 'github-hosted'
         with:
           workspaces: src-tauri -> target
@@ -404,12 +405,13 @@ jobs:
 
       # Comme sous Windows (#1699) : ce qu'un rapport lit du système. Un essai compile pour de bon les
       # dépendances, que clippy ne fait que vérifier : seulement si l'entrée de la file touche à ces
-      # rapports. Sur main, quand les dépendances changent, pour que le cache de GitHub les garde.
+      # rapports. Sur main, chaque fois que le cache de GitHub est à écrire, pour qu'il les garde : un
+      # envoi peut annuler ce job en route, et le suivant écrirait sinon un cache sans elles.
       # Un échec sur le Mac de l'utilisateur se rejoue chez GitHub, qui juge (outils/veille-mac.sh).
       - name: essais des rapports d'erreur sur le Mac
         if: >-
           ${{ github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'push' && needs.changements.outputs.dependances == 'true') ||
+          (github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true') ||
           (github.event_name == 'merge_group' && needs.changements.outputs.rapports != 'false') }}
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib rapports
 
