@@ -224,6 +224,7 @@ mod sync_loops;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+mod trust;
 mod turns;
 #[cfg(test)]
 mod turns_tests;
@@ -5637,6 +5638,7 @@ fn map_event(
         reply_to,
         poll,
         location,
+        device_warning: trust::warning(event).filter(|_| kind != "redacted"),
     })
 }
 

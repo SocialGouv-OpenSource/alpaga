@@ -48,7 +48,7 @@ import {
   useStore,
 } from "../lib/store";
 import { openExternal } from "../lib/links";
-import { PINNABLE, type Message, type ReplyTo, type SharedLocation } from "../lib/types";
+import { PINNABLE, type DeviceWarning, type Message, type ReplyTo, type SharedLocation } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
@@ -538,6 +538,13 @@ interface ItemProps {
   onOpenThread?: (m: Message) => void;
 }
 
+/** L’appareil qui a chiffré le message (#1730), avec les mots d’Element. */
+const DEVICE_WARNINGS: Record<DeviceWarning, string> = {
+  unsignedDevice: "Chiffré par un appareil non vérifié par son propriétaire.",
+  unknownDevice: "Chiffré par un appareil inconnu ou supprimé.",
+  mismatchedSender: "L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message.",
+};
+
 export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
   // Réponses non lues dans le fil de ce message (accusés de lecture du fil).
   const threadUnread = useStore(
@@ -621,11 +628,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const keyboard = !IS_MOBILE;
   // Message regroupé : ni nom ni heure au-dessus de lui, « (modifié) » suit alors son texte (#975).
   const editedBelow = grouped && m.edited;
-  const label = grouped
+  const head = grouped
     ? `${id}-who ${id}-when ${editedBelow ? `${id}-edited ` : ""}${id}-text`
     : compact
       ? `${id}-meta ${id}-when ${id}-text`
       : `${id}-meta ${id}-text`;
+  const label = m.deviceWarning ? `${head} ${id}-device` : head;
   return (
     <div
       ref={row}
@@ -722,6 +730,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             apparaît puis disparaît fait bouger le message (#765). Les lecteurs
             d’écran gardent l’état, sans place prise à l’écran. */}
         {m.sendState === "sending" && <span className="sr-only">Envoi…</span>}
+        {m.deviceWarning && (
+          <div id={`${id}-device`} className="msg-state untrusted">
+            <IconAlert size={12} />
+            {DEVICE_WARNINGS[m.deviceWarning]}
+          </div>
+        )}
         {m.sendState === "failed" && <div className="msg-state failed">Échec de l’envoi</div>}
         {threadLink && reactions}
         {(threadLink || reactions || readers) && (

@@ -304,6 +304,11 @@ pub struct Message {
     /// Position partagée (`m.location`, #782) : absente sinon.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
+    /// L'appareil qui a chiffré le message est à signaler (#1730) : `unsignedDevice` (son
+    /// propriétaire ne l'a pas vérifié), `unknownDevice` (inconnu ou supprimé) ou
+    /// `mismatchedSender` (il est à un autre compte que l'auteur). Absent sinon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_warning: Option<&'static str>,
 }
 
 /// Position partagée depuis Tchap ou Element (#782), lue dans son adresse
