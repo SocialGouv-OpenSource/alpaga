@@ -59,6 +59,7 @@ vi.mock("./demo", () => ({
         savedMessages: async () => [],
         sendMessage: note("sendMessage"),
         sendEmote: note("sendEmote"),
+        editMessage: note("editMessage"),
         setNotifyMode: note("setNotifyMode"),
         browse: note("browse", browsed),
         join: note("join"),
@@ -585,5 +586,83 @@ describe("commandes « / » (#742)", () => {
     expect(calls).toEqual([]);
     expect(getState().modal).toBe("leave-channel");
     expect(getState().modalRoom).toBe(ROOM);
+  });
+
+  describe("« @room » dans un grand canal (#1827)", () => {
+    /** Le canal ouvert, à `memberCount` membres, avec ou sans le droit de prévenir tout le monde. */
+    const grand = (memberCount: number, canMentionRoom?: boolean) =>
+      store.setState((s) => ({
+        channels: s.channels.map((c) => (c.id === ROOM ? { ...c, memberCount } : c)),
+        mentionable:
+          canMentionRoom === undefined
+            ? {}
+            : { [ROOM]: { people: [], canMentionRoom, loadedAt: Date.now(), version: s.membersVersion } },
+      }));
+    const demande = () => getState().modal === "notify-room";
+
+    it("demande avant d’envoyer ; « Annuler » laisse le texte, « Envoyer » l’envoie une fois", async () => {
+      grand(214, true);
+      await type("@room réunion à 10 h");
+      expect(demande()).toBe(true);
+      expect(getState().roomNotice).toMatchObject({ count: 214, threadRoot: null });
+      expect(calls).toEqual([]);
+      store.closeModal();
+      expect(getState().drafts[ROOM]).toBe("@room réunion à 10 h");
+
+      await type("@room réunion à 10 h");
+      store.confirmRoomNotice();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(names()).toEqual(["sendMessage"]);
+      expect(calls[0][4]).toMatchObject({ room: true });
+      expect(getState().drafts[ROOM]).toBe("");
+      expect(demande()).toBe(false);
+    });
+
+    it("à partir de 20 membres, dans un fil et pour « /me » aussi", async () => {
+      grand(19, true);
+      await type("@room bonjour");
+      expect(demande()).toBe(false);
+      grand(20, true);
+      await type("/me prévient @room");
+      expect(demande()).toBe(true);
+      store.closeModal();
+      await send(ROOM, "$racine", "@room bonjour");
+      expect(getState().roomNotice).toMatchObject({ threadRoot: "$racine" });
+      expect(names()).toEqual(["sendMessage"]);
+    });
+
+    it("ne demande rien dans du code, ni sans le droit de prévenir ; droit pas encore lu, il demande", async () => {
+      grand(214, true);
+      await type("`@room` prévient tout le monde");
+      expect(demande()).toBe(false);
+      grand(214, false);
+      await type("@room bonjour");
+      expect(demande()).toBe(false);
+      expect(names()).toEqual(["sendMessage", "sendMessage"]);
+      grand(214);
+      await type("@room bonjour");
+      expect(demande()).toBe(true);
+    });
+
+    it("une modification demande si elle ajoute « @room », pas s’il y était déjà", async () => {
+      grand(214, true);
+      const modifier = async (original: string, text: string) => {
+        store.setState({ editing: { [ROOM]: { roomId: ROOM, threadRoot: null, eventId: "$un", original, text, mentions: [] } } });
+        await store.saveEdit(ROOM);
+      };
+      await modifier("@room à 10 h", "@room à 11 h");
+      expect(demande()).toBe(false);
+      expect(names()).toEqual(["editMessage"]);
+
+      await modifier("à 10 h", "@room à 10 h");
+      expect(demande()).toBe(true);
+      // La modification reste ouverte : « Annuler » y revient.
+      expect(getState().editing[ROOM]?.text).toBe("@room à 10 h");
+      expect(names()).toEqual(["editMessage"]);
+      store.confirmRoomNotice();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(names()).toEqual(["editMessage", "editMessage"]);
+      expect(getState().editing[ROOM]).toBeUndefined();
+    });
   });
 });
