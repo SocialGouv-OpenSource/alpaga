@@ -113,7 +113,7 @@ impl Appli {
         }
         self.rapports.annonces = true;
         let info = if *on {
-            "Alpaga envoie des rapports d’erreur, sans rien de personnel. « r » : détail et réglage."
+            "Alpaga envoie des rapports d’erreur, sans nom ni message. « r » : détail et réglage."
         } else {
             "Alpaga peut envoyer des rapports d’erreur, si vous l’acceptez. « r » : détail et réglage."
         };

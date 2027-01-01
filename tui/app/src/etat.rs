@@ -27,6 +27,7 @@ use crate::{
     citer::{Cite, ReponseCitee},
     copier::Copie,
     depart::Depart,
+    endroit::{Endroit, Reprise},
     envois,
     epingles::{self, EpinglesConnus, VueEpingles},
     fichiers,
@@ -727,6 +728,8 @@ pub struct Appli {
     pub brouillon: String,
     /// Ce qui reste derrière le curseur, en octets (#1763) : voir `curseur.rs`.
     pub(crate) derriere: usize,
+    /// Les colonnes de la saisie, au dernier dessin.
+    pub(crate) largeur_de_saisie: Cell<usize>,
     /// Les personnes que le message en cours mentionne (#1118).
     pub citees: Vec<Citee>,
     /// La mention qui se tape, et les membres du canal (#1118).
@@ -825,6 +828,9 @@ pub struct Appli {
     /// Une nouvelle conversation directe, ouverte par « n ».
     pub direct: Option<Direct>,
     pub quitter: bool,
+    /// Où l'on en est, à garder pour le prochain lancement (#1767).
+    pub endroit: Option<Endroit>,
+    pub(crate) reprise: Reprise,
 }
 
 impl Default for Appli {
@@ -858,6 +864,7 @@ impl Appli {
             fil_ouvert: None,
             brouillon: String::new(),
             derriere: 0,
+            largeur_de_saisie: Cell::new(usize::MAX),
             citees: Vec::new(),
             proposition: None,
             mentionnables: None,
@@ -909,6 +916,8 @@ impl Appli {
             mentions: None,
             direct: None,
             quitter: false,
+            endroit: None,
+            reprise: Reprise::default(),
         }
     }
 
@@ -997,7 +1006,7 @@ impl Appli {
                 }
                 Err(e) => tracing::warn!("liste des salons illisible : {e}"),
             }
-            return self.suivre_la_saisie(Self::ouvrir_l_attendu);
+            return self.suivre_la_saisie(|appli| appli.ouvrir_l_attendu().or_else(|| appli.reprendre()));
         }
         if nom == INFO {
             self.info = Some(json.to_owned());
@@ -1151,8 +1160,16 @@ impl Appli {
                         self.aller = None;
                         self.mentions = None;
                         self.direct = None;
+                        self.reprise = Reprise::default();
+                    }
+                    // La liste d'un compte ne sert pas au suivant (#1767).
+                    if matches!(session, Session::LoggedOut { kept: false, .. }) {
+                        self.salons = Salons::default();
+                        self.equipe = None;
+                        self.canal = None;
                     }
                     self.session = session;
+                    return self.suivre_la_saisie(Self::reprendre);
                 }
                 Err(e) => tracing::warn!("état de session illisible : {e}"),
             }
@@ -1205,6 +1222,8 @@ impl Appli {
 
     /// Une touche.
     pub fn touche(&mut self, cle: KeyEvent) -> Option<Action> {
+        // L'agent a la main : plus rien ne se rouvre tout seul (#1767).
+        self.reprise.faite |= matches!(self.session, Session::Ready { .. });
         self.suivre_la_saisie(|appli| {
             let action = appli.appliquer(cle)?;
             Some(appli.envoyer_au_direct(action))
@@ -1859,7 +1878,7 @@ impl Appli {
     }
 
     /// Met le curseur de la liste sur un canal, dans une équipe qui le montre.
-    fn montrer(&mut self, room_id: String) {
+    pub(crate) fn montrer(&mut self, room_id: String) {
         if !self.canaux().iter().any(|c| c.id == room_id)
             && let Some(canal) = self.salons.channels.iter().find(|c| c.id == room_id)
         {
@@ -2030,7 +2049,7 @@ impl Appli {
     }
 
     /// Ouvre le canal choisi dans la liste.
-    fn ouvrir_canal(&mut self) -> Option<Action> {
+    pub(crate) fn ouvrir_canal(&mut self) -> Option<Action> {
         let room_id = self.canal.clone()?;
         // Une invitation ne s'ouvre pas : elle se prend ou se refuse (#936).
         if let Some(canal) = self.salons.channels.iter().find(|c| c.id == room_id && c.invited) {
@@ -2069,8 +2088,8 @@ impl Appli {
             let vue = self.vue_active()?;
             (vue.room_id.clone(), vue.thread_root.clone())
         };
-        // La liste des mentions, si elle est affichée, prend ses touches (#1118).
-        if self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
+        // Puis la liste des mentions, si elle est affichée, prend ses touches (#1118).
+        if self.touche_a_la_ligne(cle, ctrl) || self.touche_mention(cle) || self.touche_du_curseur(cle, ctrl) {
             return None;
         }
         match cle.code {
@@ -2370,7 +2389,7 @@ impl Appli {
 
     /// Après une nouvelle liste ou un changement d'équipe : une équipe qui
     /// existe, un canal qu'elle montre.
-    fn recaler(&mut self) {
+    pub(crate) fn recaler(&mut self) {
         let equipes = self.salons.equipes();
         if !self.equipe.as_ref().is_some_and(|id| equipes.iter().any(|e| &e.id == id)) {
             let premiere = equipes.iter().find(|e| e.id != crate::canaux::AUTRES).or(equipes.first());
@@ -2486,7 +2505,8 @@ impl Appli {
             return None;
         }
         if matches!(self.session, Session::Ready { .. }) && self.zone != Zone::Liste {
-            self.ecrire_au_curseur(texte);
+            // Un terminal colle ses retours à la ligne en « \r ».
+            self.ecrire_au_curseur(&texte.replace("\r\n", "\n").replace('\r', "\n"));
             return None;
         }
         if !matches!(self.session, Session::LoggingIn { .. }) {
