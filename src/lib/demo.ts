@@ -2240,7 +2240,7 @@ export function createDemoBackend(): Backend {
     draftSave: async (roomId, threadRoot, draft) => drafts.save(roomId, threadRoot, draft),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
-        .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")
+        .filter((c) => c.teamIds.includes(spaceId) && (c.kind === "team" || c.kind === "forum"))
         .map((c) => ({
           id: c.id,
           name: c.name,
@@ -2421,6 +2421,7 @@ export function createDemoBackend(): Backend {
           name: input.name,
           kind: input.access,
           external: input.external,
+          encrypted: input.access !== "forum",
           topic: input.topic,
           memberCount: 1,
           order: 0,

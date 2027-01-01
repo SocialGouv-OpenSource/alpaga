@@ -421,7 +421,8 @@ export interface NewChannel {
   teamId: string | null;
   name: string;
   topic: string;
-  access: "team" | "invite";
+  /** `forum` : ouvert à tous les agents de Tchap, non chiffré (#1750). Sur Tchap seulement. */
+  access: "team" | "invite" | "forum";
   external: boolean;
 }
 

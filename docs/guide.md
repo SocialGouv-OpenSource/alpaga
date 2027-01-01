@@ -210,9 +210,9 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 ## Canaux
 
 - **Rejoindre un canal.** « Parcourir les canaux » liste les canaux de l’équipe que vous pouvez rejoindre.
-- **Créer un canal.** Choisissez « Nouveau canal », dans la section Canaux. Un canal créé dans Alpaga est toujours chiffré. Vous choisissez :
-  - ouvert à toute l’équipe, ou sur invitation ;
-  - ouvert ou non aux externes. Ce dernier choix est définitif.
+- **Créer un canal.** Choisissez « Nouveau canal », dans la section Canaux. Vous choisissez :
+  - « Toute l’équipe » ou « Sur invitation » : le canal est chiffré. Vous choisissez aussi de l’ouvrir ou non aux externes ; ce choix est définitif ;
+  - « Forum » : tous les agents de Tchap peuvent le trouver, le rejoindre sans invitation et lire tous ses messages, même anciens. Un forum n’est pas chiffré : n’y écrivez rien de confidentiel. Les externes n’y ont pas accès. Créé depuis une équipe, il est rangé avec ses canaux. Ce choix n’existe que sur Tchap.
 - **Gérer un canal.** Le menu du canal permet, selon vos droits :
   - d’inviter des personnes, par leur nom ou par adresse e-mail. Sans rien taper, la fenêtre propose déjà des personnes que vous connaissez et qui ne sont pas dans le canal ;
   - de voir les membres, de changer leur rôle ou de les retirer. « Filtrer les membres » montre d’abord les personnes dont le nom correspond, puis celles de l’organisation cherchée ;

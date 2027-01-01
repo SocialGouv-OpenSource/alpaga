@@ -116,7 +116,8 @@ pub struct NewChannel {
     pub team_id: Option<String>,
     pub name: String,
     pub topic: String,
-    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation.
+    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation ; `forum` : ouvert à
+    /// tous les agents, non chiffré (#1750).
     pub access: String,
     /// Ouvert aux externes (règle Tchap `unrestricted`, définitive).
     pub external: bool,
