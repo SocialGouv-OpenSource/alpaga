@@ -500,6 +500,49 @@ describe("Synthèse (#1022)", () => {
     expect(getState().digest.entries.map((e) => e.id)).toEqual(["a", "b", "c"]);
   });
 
+  /** Deux demandes d'ouverture en vol : la session passe par « à récupérer » et revient. */
+  async function twoLoads() {
+    engine.holdState = true;
+    await open();
+    engine.events?.session({ kind: "needsRecovery", userId: "@moi:exemple.org" });
+    engine.events?.session({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true });
+    await settle();
+    expect(engine.states).toHaveLength(2);
+    return engine.states.splice(0, 2);
+  }
+
+  it("deux demandes d'ouverture : l'échec de la plus ancienne, arrivé après la réponse de la plus récente, ne dit pas la Synthèse illisible", async () => {
+    const [first, second] = await twoLoads();
+    const three = digest({ entries: [entry("a", 100), entry("b", 200), entry("c", 300)] });
+    second.resolve(three);
+    await settle();
+    first.reject(new Error("panne de lecture."));
+    await settle();
+    expect(getState().digestUnreadable).toBeNull();
+    expect(getState().digest).toBe(three);
+  });
+
+  it("deux demandes d'ouverture : la réponse de la plus ancienne, arrivée après l'échec de la plus récente, ne le cache pas", async () => {
+    const [first, second] = await twoLoads();
+    second.reject(new Error("panne de lecture."));
+    await settle();
+    expect(getState().digestUnreadable).toBe("panne de lecture.");
+    first.resolve(digest());
+    await settle();
+    expect(getState().digestUnreadable).toBe("panne de lecture.");
+  });
+
+  it("l'échec de la demande d'ouverture, arrivé après un événement, ne dit pas la Synthèse illisible", async () => {
+    engine.holdState = true;
+    await open();
+    const fresh = digest({ entries: [entry("a", 100), entry("b", 200), entry("c", 300)] });
+    engine.events?.digest(fresh);
+    engine.states.shift()?.reject(new Error("panne de lecture."));
+    await settle();
+    expect(getState().digestUnreadable).toBeNull();
+    expect(getState().digest).toBe(fresh);
+  });
+
   it("un état pris avant l'écriture du repère, arrivé après, ne rallume pas le non-lu", async () => {
     await open();
     showDigest();

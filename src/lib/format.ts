@@ -135,6 +135,9 @@ const INVISIBLE = /[\s\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** Un nom qu’on peut lire : il lui reste un caractère visible (#381, #437). */
 export const hasVisibleText = (name: string) => name.replace(INVISIBLE, "").length > 0;
 
+/** Un caractère invisible quelque part : ni un nom de modèle ni une clé n’en contiennent (`has_hidden` du moteur). */
+export const hasInvisible = (text: string) => text.replace(INVISIBLE, "").length !== text.length;
+
 /** « Julie, Karim et Sophie ». */
 export function frenchList(items: string[]): string {
   if (items.length < 2) return items.join("");

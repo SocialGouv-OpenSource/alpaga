@@ -20,6 +20,8 @@ const engine = vi.hoisted(() => {
     limit: null as number | null,
     /** Fichiers reçus par le moteur, dans l'ordre. */
     sent: [] as string[],
+    /** Textes reçus par le moteur. */
+    texts: [] as string[],
   };
   const methods: Partial<Backend> = {
     mode: "tauri",
@@ -38,6 +40,7 @@ const engine = vi.hoisted(() => {
       fake.sent.push(file.sendUncleaned ? `${file.name} (quand même)` : file.name);
       return "sent";
     },
+    sendMessage: async (_room: string, _thread: string | null, body: string) => void fake.texts.push(body),
   };
   // Le reste du moteur ne sert pas ici : des promesses vides.
   const backend = new Proxy(methods, {
@@ -105,6 +108,25 @@ describe("fichiers joints sans la limite du serveur", () => {
     expect(clip.arrayBuffer).toHaveBeenCalledTimes(1);
     expect(fake.sent).toEqual(["clip.mp4"]);
     expect(composer()).toEqual([]);
+  });
+
+  it.each([
+    ["le même compte", false, ["Voici le clip"]],
+    ["un autre compte pendant l'envoi du fichier", true, []],
+  ])("le texte suit ses fichiers, %s (#1631)", async (_, changed, texts) => {
+    fake.texts = [];
+    const clip = attachment("clip.mp4", 2 * MIB);
+    clip.arrayBuffer.mockImplementation(async () => {
+      if (changed) {
+        onSession({ kind: "loggedOut", error: null, kept: false });
+        onSession({ kind: "ready", userId: "@suivant:example.org", displayName: "Suivant", avatar: null, verified: true });
+      }
+      return new ArrayBuffer(8);
+    });
+    await attachFiles(ROOM, [clip.file]);
+    await send(ROOM, null, "Voici le clip");
+    expect(fake.texts).toEqual(texts);
+    expect(getState().drafts[ROOM] ?? "").toBe("");
   });
 });
 
