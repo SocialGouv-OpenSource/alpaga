@@ -247,20 +247,19 @@ impl MatrixService {
 
     /// Le service de jetons que le serveur du compte annonce pour les appels.
     /// Sans lui, pas d'appel dans Alpaga.
-    pub async fn call_token_service(&self, room_id: &str) -> Result<String> {
+    pub async fn call_token_service(&self, room_id: &str) -> Result<Option<String>> {
         let room = self.room_in_call(room_id).await?;
         let transports = room
             .client()
             .discover_rtc_transports()
             .await
-            .context("Les services d’appel du serveur n’ont pas pu être lus.")?
-            .context("Le serveur n’annonce aucun service d’appel.")?;
-        transports
+            .context("Les services d’appel du serveur n’ont pas pu être lus.")?;
+        Ok(transports
             .iter()
+            .flatten()
             .filter_map(|transport| serde_json::to_value(transport).ok())
             .filter(|transport| transport["type"] == "livekit")
-            .find_map(|transport| transport["livekit_service_url"].as_str().map(str::to_owned))
-            .context("Le serveur n’annonce aucun service d’appel que Alpaga connaisse.")
+            .find_map(|transport| transport["livekit_service_url"].as_str().map(str::to_owned)))
     }
 
     /// Combien de participants de l'appel passent par un autre service d'appel

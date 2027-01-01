@@ -4,7 +4,10 @@
 # workflow, mais un lancement à la demande le peut. À la fin du build, si Windows, Mac et Linux
 # ont réussi, build.yml publie la version, stable et marquée « Latest » (#751), puis lance
 # tui-version.yml, qui y joint alpaga-tui dès qu'il est prêt (#801).
-# Il ne fait rien si les deux numéros ne s'accordent pas (il échoue alors) ou si le tag existe.
+# « Ce commit » n'est pas toujours la tête de la poussée : la file de fusion pousse plusieurs PR d'un
+# coup, et les suivantes ne sont pas dans les notes (#1833). outils/commit-de-version.sh le cherche.
+# Rien n'est posé si le tag existe, ni, en échec, si les deux numéros ne s'accordent pas ou si
+# plusieurs commits de la poussée changent le numéro.
 name: Version
 
 on:
@@ -35,40 +38,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # tous les commits de la poussée, et celui d'avant
+          filter: blob:none
 
       - name: Le numéro de version a-t-il changé ?
         id: version
         run: |
-          nouvelle=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          paquet=$(node -p "require('./package.json').version")
-          if [ "$nouvelle" != "$paquet" ]; then
-            echo "::error::Les numéros de version ne s'accordent pas : src-tauri/tauri.conf.json $nouvelle, package.json $paquet."
-            exit 1
-          fi
-          ancienne=""
-          if [ "${AVANT//0/}" != "" ] && git fetch --depth=1 origin "$AVANT" 2>/dev/null; then
-            ancienne=$(git show "$AVANT:src-tauri/tauri.conf.json" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).version")
-          fi
-          if [ "$nouvelle" = "$ancienne" ]; then
-            echo "Le numéro de version ne change pas ($nouvelle) : rien à poser."
+          trouve=$(outils/commit-de-version.sh "$AVANT" "$GITHUB_SHA")
+          if [ -z "$trouve" ]; then
+            echo "Le numéro de version ne change pas : rien à poser."
             echo "pose=non" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "Version : ${ancienne:-aucune} -> $nouvelle"
-          echo "pose=oui" >> "$GITHUB_OUTPUT"
-          echo "tag=v$nouvelle" >> "$GITHUB_OUTPUT"
+          read -r commit numero <<< "$trouve"
+          echo "Version $numero, changée par $commit (tête de la poussée : $GITHUB_SHA)."
+          printf '%s\n' pose=oui "tag=v$numero" "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Poser le tag
         if: steps.version.outputs.pose == 'oui'
         env:
           TAG: ${{ steps.version.outputs.tag }}
+          COMMIT: ${{ steps.version.outputs.commit }}
         run: |
           if gh api "repos/$DEPOT/git/ref/tags/$TAG" >/dev/null 2>&1; then
             echo "::warning::Le tag $TAG existe déjà : rien n'est posé ni lancé."
             echo "existe=oui" >> "$GITHUB_ENV"
             exit 0
           fi
-          gh api -X POST "repos/$DEPOT/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --jq .ref
+          gh api -X POST "repos/$DEPOT/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$COMMIT" --jq .ref
 
       - name: Lancer le build sur le tag
         if: steps.version.outputs.pose == 'oui' && env.existe != 'oui'

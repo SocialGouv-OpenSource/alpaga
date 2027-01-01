@@ -22,4 +22,7 @@ debug = false
 codegen-units = 1
 lto = true
 opt-level = 3
+# Comme l'app : une panique ferme tout, terminal rendu et rapport écrit (#1697). Sans
+# cela, une tâche perdue laissait tourner une TUI à l'écran déjà défait.
+panic = "abort"
 strip = true

@@ -1,14 +1,11 @@
 // Zone principale : un canal (en-tête, messages, saisie), la vue « Fils de discussion » ou la Synthèse.
 
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { callCount, callText } from "../lib/a11y";
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { clip, coverage, digestStatus, digestTitle, EXCERPT_MAX, groupItems, latestDigest, period } from "../lib/digest";
 import { closeDrawer, drawerClosedBy, isNarrow, openDrawer, useDrawer } from "../lib/drawer";
 import { focusChannelList, focusComposer } from "../lib/focus";
 import { formatDay, formatRelative, formatTime, plainPreview, plural } from "../lib/format";
-import { openExternal } from "../lib/links";
 import { DOWN_BANNER } from "../lib/panne";
-import { tchapWebRoom } from "../lib/permalinks";
 import { newMessagesLine } from "../lib/readmarker";
 import {
   announce,
@@ -52,12 +49,13 @@ import {
 } from "../lib/store";
 import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
+import { CallBanner } from "./CallBanner";
 import { Composer } from "./Composer";
+import { ErrorReportsNotice } from "./ErrorReports";
 import { ReplacedBanner } from "./ReplacedBanner";
 import {
   IconAlert,
   IconBell,
-  IconCall,
   IconCheck,
   IconFile,
   IconChevron,
@@ -77,6 +75,7 @@ import { Result } from "./RightPanel";
 import { Bookmarks, VisioButton } from "./Suite";
 import { DropTarget } from "./Uploads";
 import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, MessageTime, sentence, useMenu } from "./ui";
+import { noThreads, useThreads, useThreadsPlace } from "./useThreads";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -109,6 +108,7 @@ function SessionBanner() {
     <>
       {sync}
       <UpdateBanner />
+      <ErrorReportsNotice />
       {unverified && !syncDown && (
         <div className="banner" role="status">
           <IconAlert />
@@ -207,34 +207,8 @@ function ChannelHeader({ c }: { c: Channel }) {
       </div>
       {!c.invited && <VisioButton c={c} />}
       {!c.invited && <PinsButton roomId={c.id} />}
-      {!direct && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
+      {c.kind !== "dm" && c.memberCount > 0 && <MembersButton count={c.memberCount} />}
     </header>
-  );
-}
-
-/**
- * Appel de groupe en cours dans le canal (#1160), sous l’en-tête. Tant qu’Alpaga n’a pas sa
- * fenêtre d’appel (#1161), le bouton mène à Tchap web. L’appel est dit une fois, à l’ouverture
- * du canal ou quand il y commence, pas à chaque arrivée.
- */
-function CallBanner({ c }: { c: Channel }) {
-  const participants = c.callParticipants ?? 0;
-  const active = participants > 0;
-  // Le nombre ne relance pas l’annonce : il n’est pas parmi les dépendances.
-  useEffect(() => {
-    if (active) announce(callText(c, participants));
-  }, [c.id, active]);
-  if (!active) return null;
-  return (
-    <div className="banner banner-info" role="group" aria-label="Appel de groupe">
-      <IconCall />
-      <span className="grow">
-        <strong>Appel de groupe en cours</strong> · {callCount(participants)}
-      </span>
-      <button type="button" className="btn btn-sm btn-secondary" onClick={() => openExternal(tchapWebRoom(c.id))}>
-        Ouvrir dans Tchap web
-      </button>
-    </div>
   );
 }
 
@@ -416,16 +390,10 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
 }
 
 function ThreadsView() {
-  const timelines = useStore((s) => s.timelines);
-  const channels = useStore((s) => s.channels);
-  const participated = useStore((s) => s.participated);
-  const threadsRead = useStore((s) => s.threadsRead);
   const filter = useStore((s) => s.threadsFilter);
   const loading = useStore((s) => s.participatedLoading);
-  const threads = useMemo(
-    () => knownThreads(getState()),
-    [timelines, channels, participated, threadsRead, filter],
-  );
+  const threads = useThreads(knownThreads);
+  const place = useThreadsPlace();
   const mode = useStore((s) => s.mode);
   const mine = filter === "mine";
   return (
@@ -435,10 +403,11 @@ function ThreadsView() {
           <h1>Fils de discussion</h1>
           <div className="head-topic">
             {mine
-              ? "Les fils où vous avez participé, dans tous vos canaux"
+              ? sentence`Les fils où vous avez participé, ${place ?? "dans tous vos canaux"}`
               : mode === "demo"
-                ? "Les fils de toutes vos équipes"
+                ? sentence`Les fils ${place ?? "de toutes vos équipes"}`
                 : "Les fils des canaux consultés sur cet appareil et ceux où vous avez participé"}
+            {!mine && mode !== "demo" && place && <>, {place}</>}
             {loading && " · recherche en cours…"}
           </div>
         </div>
@@ -455,11 +424,7 @@ function ThreadsView() {
       <div className="cards">
         {threads.length === 0 && (
           <EmptyState pose={loading ? "ordinateur" : "casque"}>
-            {loading
-              ? "Recherche des fils dans vos canaux…"
-              : mine
-                ? "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici."
-                : "Aucun fil pour l’instant. Ouvrez un canal : ses fils apparaîtront ici."}
+            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, mine)}
           </EmptyState>
         )}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
@@ -944,7 +909,7 @@ function DirectDraftView({ person }: { person: Person }) {
  * Fenêtre très étroite ou zoomée (#160) : le bouton ☰ ouvre la colonne des
  * canaux en tiroir (drawer.ts). Caché au-delà de 600 px.
  */
-function DrawerToggle() {
+export function DrawerToggle() {
   const open = useDrawer();
   const ref = useRef<HTMLButtonElement>(null);
   const shown = useRef(false);
