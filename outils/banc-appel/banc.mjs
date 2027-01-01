@@ -409,7 +409,9 @@ try {
     });
   };
 
-  for (const name of NAMES) check(`${name} s'ouvre, reliée au moteur`, await says(name, "Prêt"), await status(name));
+  for (const name of NAMES) check(`${name} s'ouvre, reliée au moteur`, await says(name, "Vous n’êtes pas encore dans l’appel"), await status(name));
+  // La caméra reste éteinte sans cette case ; la page garde le choix d'une entrée à la suivante.
+  for (const name of NAMES) await frames[name].locator("#with-camera").check();
 
   // Le témoin : sans lui, une surveillance sourde passerait pour une page sans reproche.
   await frames.p0.evaluate(() => [new RegExp("(?<=temoin)a"), "b".match("(?<!temoin)b")]);
