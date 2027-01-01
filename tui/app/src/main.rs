@@ -4,8 +4,7 @@ use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
-    copier,
-    endroit,
+    copier, endroit,
     etat::{Appli, executer, garder_brouillon},
     hote::{self, Evenement, Hote, Reglage},
     liens, panne, vue,
