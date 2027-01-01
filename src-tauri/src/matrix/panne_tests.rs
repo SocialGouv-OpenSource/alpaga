@@ -741,6 +741,28 @@ async fn ordre_d_arret_attend_la_boucle_du_chiffrement() {
     vraiment_arretee(&serveur, &sync, Duration::from_millis(500)).await;
 }
 
+/// Une app fermée n'envoie plus rien (#1861) : la fermeture attend la tâche en plein
+/// travail, que l'ordre d'arrêt n'interrompt pas. Sinon, son dernier « ready » arrive
+/// pendant la relance, et l'essai croit ouverte une app qui ne l'est pas encore.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn la_fermeture_attend_la_fin_des_taches() {
+    let serveur = Serveur::new(false).await;
+    let bench = ouvrir_session(&serveur).await;
+    let finie = Arc::new(AtomicBool::new(false));
+    let (commence, attend) = tokio::sync::oneshot::channel();
+    let fin = finie.clone();
+    let tache = tauri::async_runtime::spawn(async move {
+        commence.send(()).unwrap();
+        // Sans rendre la main : l'arrêt demandé ne peut rien y faire.
+        std::thread::sleep(Duration::from_secs(1));
+        fin.store(true, Ordering::Relaxed);
+    });
+    bench.service.active.lock().await.as_mut().unwrap().tasks.push(tache);
+    attend.await.unwrap();
+    bench.close_app().await;
+    assert!(finie.load(Ordering::Relaxed), "l'app est dite fermée, et l'une de ses tâches tourne encore");
+}
+
 /// Déconnecté juste après le départ de la synchronisation, le serveur répondant : il est
 /// prévenu, l'écran ne montre pas d'avertissement, et plus rien ne part ensuite avec
 /// l'ancien compte. L'ordre d'arrêt perdu (#1609) a son essai plus haut.

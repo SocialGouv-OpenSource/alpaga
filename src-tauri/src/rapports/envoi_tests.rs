@@ -187,8 +187,8 @@ async fn la_requete_n_a_que_les_champs_permis() {
     assert_eq!(event["timestamp"].as_u64().unwrap() % 3600, 0);
 }
 
-/// Deux erreurs se distinguent par leur type, leur fichier ou leur ligne, pas par la colonne
-/// ni par le poste.
+/// Deux erreurs du moteur se distinguent par leur type, leur fichier ou leur ligne, pas par la
+/// colonne ni par le poste.
 #[test]
 fn l_empreinte_distingue_deux_lignes_d_un_meme_fichier() {
     let (bench, reports) = Bench::accepted("empreinte");
@@ -204,6 +204,10 @@ fn l_empreinte_distingue_deux_lignes_d_un_meme_fichier() {
     assert_ne!(first, fingerprint(Kind::RoomList, place(1)));
     let column = place(1).map(|place| Place { column: place.column + 1, ..place });
     assert_eq!(first, fingerprint(Kind::Panic, column));
+    // Une erreur de la page : la colonne compte, son code tient sur quelques lignes (#1694).
+    let page = Kind::Page { origin: PageOrigin::Render, name: PageErrorName::TypeError };
+    let at = |column| place(1).map(|place| Place { column, ..place });
+    assert_ne!(fingerprint(page, at(10)), fingerprint(page, at(20)));
     // Sans place, il reste le type.
     assert_eq!(fingerprint(Kind::Panic, None), json!(["panic"]));
     assert_eq!(bench.waiting().len(), 0);
@@ -215,6 +219,7 @@ fn chaque_erreur_a_son_code() {
         (Kind::Panic, "panic"),
         (Kind::LocalStore, "localStore"),
         (Kind::RoomList, "roomList"),
+        (Kind::WebviewCrash, "webviewCrash"),
         (Kind::Page { origin: PageOrigin::Rejection, name: PageErrorName::UriError }, "page.rejection.URIError"),
     ] {
         assert_eq!(kind.code(), code);

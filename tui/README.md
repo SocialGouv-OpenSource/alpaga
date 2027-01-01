@@ -73,6 +73,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
 | `v` | vérifier cette session |
 | `c` | donner la clé de récupération |
+| `r` | les rapports d'erreur : ce qui part, accepter ou couper ; seulement dans une version qui peut en envoyer (voir « Rapports d'erreur ») |
 | `d` | se déconnecter |
 | `?` | la liste de ces touches, et le numéro de version |
 | `q` | quitter ; le lancement suivant revient à la même équipe, sur le même canal |
@@ -150,6 +151,10 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
+### Un message venu d'un appareil non vérifié
+
+« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
+
 ### Si la connexion est coupée
 
 Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de l'écran : les nouveaux messages n'arrivent plus. Elle dit si c'est votre appareil qui n'a pas de réseau, ou le serveur Tchap qui ne répond pas, et s'en va au retour. Alpaga réessaie de lui-même. Après une veille ou un changement de réseau, « mise à jour des messages… » s'affiche le temps de rattraper.
@@ -185,6 +190,18 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
 | Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
 
+## Rapports d'erreur
+
+**Aujourd'hui, aucune version n'en envoie** : il faut l'adresse du serveur à la construction (`ALPAGA_RAPPORTS_ADRESSE`), et aucune ne la donne. La TUI n'en montre alors rien.
+
+Dans une version qui l'aurait :
+
+- rien n'est relevé tant que l'agent n'a pas accepté, par `r` dans la liste des canaux. La même fenêtre dit ce qui part, montre le dernier rapport envoyé (`v`) et coupe l'envoi ;
+- `alpaga-tui --sans-rapports` les éteint pour un lancement, sans changer ce choix ;
+- un plantage rend d'abord le terminal, puis écrit le rapport, qui part au lancement suivant.
+
+Le moteur relève, filtre et envoie : `src-tauri/src/rapports.rs`. `docs/sentry.md` dit où arrivent les rapports.
+
 ## Où sont ses données
 
 - Le dossier `alpaga-tui` : `~/Library/Application Support/alpaga-tui` sur Mac, `~/.local/share/alpaga-tui` sous Linux. Il contient :
@@ -192,7 +209,8 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
   - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
-  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie`.
+  - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie` ;
+  - dans une version qui peut envoyer des rapports d'erreur : `rapports-choix.txt` (votre choix), `rapports/` (ceux qui attendent et le dernier parti) et `rapports-annonces` (l'information a été donnée).
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.
 - La déconnexion (`d`, puis `o`) efface la session, la base locale et `endroit.json`.
 

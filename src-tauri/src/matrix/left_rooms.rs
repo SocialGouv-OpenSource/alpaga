@@ -150,8 +150,8 @@ impl MatrixService {
     }
 }
 
-/// Les salons des canaux ouverts.
-fn open_rooms(active: &Active) -> Vec<OwnedRoomId> {
+/// Les salons des canaux et des fils ouverts.
+pub(super) fn open_rooms(active: &Active) -> Vec<OwnedRoomId> {
     active.timelines.values().map(|handle| handle.timeline.room().room_id().to_owned()).collect()
 }
 
@@ -311,6 +311,53 @@ mod tests {
             assert!(Instant::now() < deadline, "le canal ouvert n'est plus suivi");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    /// Un fil resté ouvert à côté d'un autre canal (#1841) : son salon reste suivi de près, sans
+    /// quoi des réponses arrivées ensemble pourraient manquer. Fermé, il ne l'est plus.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn un_fil_ouvert_a_cote_d_un_autre_canal_reste_suivi() {
+        const ELSEWHERE: &str = "!ailleurs:localhost";
+        let server = server(json!([ROOM, ELSEWHERE])).await;
+        let bench = session_with_room(&server.server).await;
+        let joined = json!({ "next_batch": "s9", "rooms": { "join": { ELSEWHERE: {} } } });
+        sync(&bench, &server.server, joined).await;
+        let root = || Some("$racine:localhost".to_owned());
+        let open = async |room: &str, root| bench.service.clone().timeline_open(room.into(), root).await.unwrap();
+        // Les salons suivis, d'après la dernière demande de l'app.
+        let followed = async |expected: &[&str]| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let requests = server.server.server().received_requests().await.unwrap();
+                let last = requests.iter().rev().find(|request| {
+                    request.url.path() == SLIDING_SYNC && request.headers.contains_key("authorization")
+                });
+                let body: Value = last.map(|r| serde_json::from_slice(&r.body).unwrap()).unwrap_or_default();
+                let mut rooms: Vec<&str> =
+                    body["room_subscriptions"].as_object().into_iter().flatten().map(|(id, _)| &**id).collect();
+                rooms.sort_unstable();
+                if rooms == expected {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "salons suivis : {rooms:?} au lieu de {expected:?}");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        open(ROOM, None).await;
+        open(ROOM, root()).await;
+        followed(&[ROOM]).await;
+        // On passe à l'autre canal : l'interface ferme le premier, pas son fil.
+        bench.service.timeline_close(ROOM.into(), None).await;
+        open(ELSEWHERE, None).await;
+        let mut both = [ROOM, ELSEWHERE];
+        both.sort_unstable();
+        followed(&both).await;
+        bench.service.timeline_close(ROOM.into(), root()).await;
+        followed(&[ELSEWHERE]).await;
+        // Dans l'autre sens : un fil qui finit de s'ouvrir après un changement de canal ne
+        // retire pas le sien au canal affiché.
+        open(ROOM, root()).await;
+        followed(&both).await;
     }
 
     /// Refusée juste avant la fermeture (#1169) : la base garde l'invitation, et

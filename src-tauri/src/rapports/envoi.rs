@@ -112,6 +112,11 @@ fn event(report: &Report) -> serde_json::Value {
     let mut fingerprint = vec![code];
     if let Some(Place { file, line, column }) = &report.place {
         fingerprint.extend([file.0.clone(), line.to_string()]);
+        // Le code de la page est livré compacté, sur très peu de lignes : là, c'est la colonne
+        // qui distingue deux erreurs (#1694).
+        if matches!(report.kind, Kind::Page { .. }) {
+            fingerprint.push(column.to_string());
+        }
         exception["stacktrace"] = json!({ "frames": [{ "filename": file, "lineno": line, "colno": column }] });
     }
     let mut os = json!({ "name": report.system });

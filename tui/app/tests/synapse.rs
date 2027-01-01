@@ -1107,9 +1107,10 @@ async fn reel_epingler() {
     tui.aller_sur(AUTRES, &id);
     tui.touche(KeyCode::Enter);
     tui.envoyer("Ordre du jour");
-    // Chaque envoi est une tâche à part : le second attend que le premier soit à l'écran.
-    tui.attendre("premier message", |a| ecran(a).contains("Ordre du jour")).await;
-    tui.envoyer("Autre chose");
+    let ordre = chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Ordre du jour").await;
+    // Le second est de bob : quand il arrive, la synchronisation a déjà rapporté le
+    // premier. Jusque-là, le SDK peut l'afficher un instant sous un autre envoi d'alice.
+    salon.send(RoomMessageEventContent::text_plain("Autre chose")).await.expect("message de bob");
     tui.choisir("Autre chose").await;
     tui.choisir("Ordre du jour").await;
     tui.attendre("droit d'épingler", |a| ecran(a).contains("p : épingler")).await;
@@ -1122,7 +1123,6 @@ async fn reel_epingler() {
             e["type"] == "m.room.pinned_events" && e["content"]["pinned"].as_array().is_some_and(|l| l.len() == voulu)
         }
     };
-    let ordre = chez_bob(&bob, &salon, "message", |e| e["content"]["body"] == "Ordre du jour").await;
     let epingles = chez_bob(&bob, &salon, "épinglé", etat(1)).await;
     assert_eq!(epingles["content"]["pinned"][0], ordre["event_id"]);
 

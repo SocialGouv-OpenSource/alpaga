@@ -26,9 +26,9 @@ use serde_json::{Value, json};
 use super::session_tests::{Bench, open_for, user_id};
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
-const ROOM: &str = "!fils-essai:localhost";
+pub(super) const ROOM: &str = "!fils-essai:localhost";
 /// L'autre membre du salon.
-const OTHER: &str = "@autre:localhost";
+pub(super) const OTHER: &str = "@autre:localhost";
 /// Un fil dont la dernière réponse est plus récente que l'accusé de lecture.
 const ROOT_UNREAD: &str = "$racine-non-lue";
 const REPLY_UNREAD: &str = "$reponse-non-lue";
@@ -76,7 +76,7 @@ fn sync_response() -> Value {
 
 /// Racine d'un fil telle que la liste du serveur la donne, avec le résumé du
 /// fil : nombre de réponses et dernière réponse.
-fn thread_root(root: &str, body: &str, count: u32, reply: &str, reply_sender: &str, reply_ts: u64) -> Value {
+pub(super) fn thread_root(root: &str, body: &str, count: u32, reply: &str, reply_sender: &str, reply_ts: u64) -> Value {
     json!({
         "type": "m.room.message", "sender": OTHER, "event_id": root, "origin_server_ts": 1, "room_id": ROOM,
         "content": { "msgtype": "m.text", "body": body },
@@ -96,7 +96,7 @@ fn thread_root(root: &str, body: &str, count: u32, reply: &str, reply_sender: &s
 }
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé.
-async fn session_with_room(server: &MatrixMockServer) -> Bench {
+pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
     session_synced(server, sync_response()).await
 }
 
@@ -129,7 +129,7 @@ async fn session_synced(server: &MatrixMockServer, sync: Value) -> Bench {
 }
 
 /// Le serveur liste ces fils pour le salon (`GET /rooms/{id}/threads`).
-async fn threads_listed(server: &MatrixMockServer, chunk: Value) -> MockGuard {
+pub(super) async fn threads_listed(server: &MatrixMockServer, chunk: Value) -> MockGuard {
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v1/rooms/[^/]+/threads$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": chunk })))
@@ -151,7 +151,7 @@ async fn thread_requests(server: &MatrixMockServer) -> usize {
 
 /// « Mes fils » tels que l'interface les reçoit, une fois la passe sur les
 /// salons finie.
-async fn participated(bench: &Bench) -> Value {
+pub(super) async fn participated(bench: &Bench) -> Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let update = serde_json::to_value(bench.service.clone().participated_threads().await.unwrap()).unwrap();
@@ -164,7 +164,7 @@ async fn participated(bench: &Bench) -> Value {
 }
 
 /// Un fil de « Mes fils », par sa racine.
-fn thread<'a>(update: &'a Value, root: &str) -> &'a Value {
+pub(super) fn thread<'a>(update: &'a Value, root: &str) -> &'a Value {
     update["items"]
         .as_array()
         .and_then(|items| items.iter().find(|item| item["root"]["eventId"] == root))
@@ -853,7 +853,7 @@ async fn threads_page_after(server: &MatrixMockServer, from: Option<&str>, chunk
 }
 
 /// Racines de « Mes fils », triées.
-fn roots(update: &Value) -> Vec<&str> {
+pub(super) fn roots(update: &Value) -> Vec<&str> {
     let items = update["items"].as_array().unwrap();
     let mut roots: Vec<&str> = items.iter().filter_map(|item| item["root"]["eventId"].as_str()).collect();
     roots.sort_unstable();
@@ -967,4 +967,48 @@ async fn mes_fils_d_un_canal_lu_a_moitie() {
     bench.service.clone().refresh_participated(ROOM.to_owned()).await.unwrap();
     assert_eq!(roots(&participated(&bench).await), [ROOT_READ, ROOT_UNREAD]);
     assert_eq!(thread_requests(&server).await, 6);
+}
+
+/// « Tous les fils » ne demande que les salons nommés, ceux de tous, et une page par salon ;
+/// un salon refusé est redemandé une fois, puis nommé (#1644).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tous_les_fils_des_canaux_de_l_equipe() {
+    const REFUSE: &str = "!refuse:localhost";
+    const AILLEURS: &str = "!autre-equipe:localhost";
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let mut salon = sync_response()["rooms"]["join"][ROOM].clone();
+    salon["ephemeral"] = json!({ "events": [] });
+    let salons = json!({ REFUSE: salon.clone(), AILLEURS: salon });
+    super::unread_tests::sync(&bench, &server, json!({ "next_batch": "s2", "rooms": { "join": salons } })).await;
+    let read = thread_root(ROOT_READ, "Question réglée", 4, REPLY_READ, OTHER, 35);
+    threads_page_after(&server, None, json!([read]), Some("p2")).await;
+    Mock::given(method("GET"))
+        .and(path_regex("/rooms/[^/]*refuse[^/]*/threads$"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "Refusé" })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let salons = vec![ROOM.to_owned(), REFUSE.to_owned()];
+    bench.service.clone().all_threads(salons).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let update = loop {
+        if let Some(update) = bench.emitted("all-threads").pop().filter(|update| update["loading"] == json!(false)) {
+            break update;
+        }
+        assert!(Instant::now() < deadline, "recherche trop longue");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(roots(&update), [ROOT_READ], "{update:#}");
+    assert_eq!(update["missing"], json!([REFUSE]));
+    let recues = server.server().received_requests().await.unwrap();
+    let demandes: Vec<_> = recues.iter().filter(|recue| recue.url.path().ends_with("/threads")).collect();
+    assert_eq!(demandes.len(), 3, "une page, et deux essais pour le salon refusé");
+    assert!(demandes.iter().all(|demande| !demande.url.query().unwrap_or_default().contains("participated")));
+    assert!(demandes.iter().all(|demande| !demande.url.path().contains("autre-equipe")));
+
+    // La vue rouverte aussitôt : le salon lu n'est pas redemandé, et la réponse dit que c'est fini.
+    let encore = bench.service.clone().all_threads(vec![ROOM.to_owned()]).await.unwrap();
+    assert!(!encore.loading);
+    assert_eq!(encore.items.len(), 1);
 }

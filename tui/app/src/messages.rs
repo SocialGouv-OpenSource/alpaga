@@ -59,6 +59,8 @@ pub struct Message {
     pub readers_count: usize,
     pub reply_to: Option<Citation>,
     pub poll: Option<Sondage>,
+    /// L'appareil qui a chiffré le message est à signaler (#1730) : voir [`Message::alerte_d_appareil`].
+    pub device_warning: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -95,6 +97,19 @@ impl Message {
     /// Un message qu'on peut lire : ni arrivée ni départ, ni autre événement du canal.
     pub fn est_un_message(&self) -> bool {
         !matches!(self.kind.as_str(), "membership" | "other")
+    }
+
+    /// Ce que l'appareil de l'auteur a d'anormal, avec les phrases du bureau
+    /// (`DEVICE_WARNINGS`), et si c'est grave : l'auteur affiché n'est pas le bon.
+    fn alerte_d_appareil(&self) -> Option<(&'static str, bool)> {
+        match self.device_warning.as_deref()? {
+            "unsignedDevice" => Some(("Chiffré par un appareil non vérifié par son propriétaire.", false)),
+            "unknownDevice" => Some(("Chiffré par un appareil inconnu ou supprimé.", false)),
+            "mismatchedSender" => {
+                Some(("L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message.", true))
+            }
+            _ => None,
+        }
     }
 
     /// Un de ses messages déjà partis, pas encore supprimé (#932).
@@ -284,6 +299,14 @@ pub fn lignes(
     };
     sortie.extend(corps);
 
+    // Sous le texte, comme au bureau ; coupé en lignes, jamais tronqué (#1883).
+    if let Some((phrase, grave)) = message.alerte_d_appareil() {
+        sortie.extend(couper(phrase, texte_largeur).into_iter().map(|t| {
+            let ligne = format!("{retrait}{t}");
+            Line::from(if grave { ligne.red().bold() } else { ligne.dim() })
+        }));
+    }
+
     // Les réactions ; la sienne en gras (#929).
     if !message.reactions.is_empty() {
         let mut spans = vec![Span::raw(retrait)];
@@ -355,6 +378,7 @@ mod tests {
                 }),
                 poll: None,
                 location: None,
+                device_warning: Some("unsignedDevice"),
             }],
             at_start: true,
             read_marker: Some("id1".into()),
@@ -375,6 +399,7 @@ mod tests {
         assert_eq!(m.reactions, [Reaction { key: "👍".into(), count: 2, mine: true }]);
         assert_eq!(m.thread, Some(Fil { count: 3 }));
         assert_eq!(m.send_state.as_deref(), Some("failed"));
+        assert_eq!(m.device_warning.as_deref(), Some("unsignedDevice"));
         assert_eq!((m.readers.as_slice(), m.readers_count), ([Lecteur { name: "Sacha".into() }].as_slice(), 4));
         assert_eq!(
             m.reply_to,
@@ -403,6 +428,42 @@ mod tests {
         assert_eq!(vu[4], "  ↳ 2 réponses dans le fil");
         // Dans le fil, pas de renvoi vers lui-même.
         assert_eq!(texte(&lignes(&message, 24, maintenant, true, false)).len(), 4);
+    }
+
+    /// L'appareil à signaler se dit sous le texte, en entier ; en rouge quand
+    /// l'auteur affiché n'est pas le bon (#1883).
+    #[test]
+    fn appareil_a_signaler() {
+        use ratatui::style::Color;
+        let vu = |marque: Option<&str>, largeur: usize| {
+            let message = Message {
+                body: "Bonjour".into(),
+                kind: "text".into(),
+                device_warning: marque.map(Into::into),
+                ..Default::default()
+            };
+            lignes(&message, largeur, Local::now(), false, false)
+        };
+        assert_eq!(texte(&vu(None, 120)).len(), 2);
+        assert_eq!(texte(&vu(Some("autre"), 120)).len(), 2);
+        for (marque, phrase, couleur) in [
+            ("unsignedDevice", "Chiffré par un appareil non vérifié par son propriétaire.", None),
+            ("unknownDevice", "Chiffré par un appareil inconnu ou supprimé.", None),
+            (
+                "mismatchedSender",
+                "L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message.",
+                Some(Color::Red),
+            ),
+        ] {
+            let large = vu(Some(marque), 120);
+            assert_eq!(texte(&large)[1..], ["  Bonjour".to_owned(), format!("  {phrase}")]);
+            let etroit = vu(Some(marque), 30);
+            let mots: Vec<String> = texte(&etroit)[2..].iter().map(|l| l.trim().to_owned()).collect();
+            assert!(mots.len() > 1 && mots.join(" ") == phrase, "{mots:?}");
+            for ligne in large[2..].iter().chain(&etroit[2..]) {
+                assert_eq!(ligne.spans[0].style.fg.or(ligne.style.fg), couleur, "{marque}");
+            }
+        }
     }
 
     /// Sa propre réaction est en gras, les autres en gris (#929).

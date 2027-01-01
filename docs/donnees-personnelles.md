@@ -74,6 +74,7 @@ Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver 
   - la « liste rouge » de Tchap (`im.vector.hide_profile`), qui retire le compte de l’annuaire.
 - **Sections de la barre latérale** : leurs noms et les salons rangés, dans les données du compte, au format de Tchap web (`im.vector.web.settings` et étiquettes des salons).
 - **Messages enregistrés** (#26) : la liste, dans les données du compte (`fr.gouv.social.alpaga.saved_messages`), pour la retrouver sur tous les appareils. Pour chaque message, seulement les identifiants du salon, du message et de son fil : ni texte, ni auteur. Ces données ne sont pas chiffrées sur le serveur, qui voit donc quels messages l’agent a enregistrés. Elles restent après la déconnexion, jusqu’à leur retrait dans Alpaga. Un message enregistré sur un autre appareil est relu dans son salon, comme tout message chargé.
+- **Fils suivis** (#1773) : les choix « Suivre ce fil » et « Ne plus suivre ce fil », dans les données du compte (`fr.gouv.social.alpaga.followed_threads`), pour les retrouver sur tous les appareils. Pour chaque fil, seulement les identifiants du salon et du message qui l’a lancé, et le choix. Ces données ne sont pas chiffrées sur le serveur, qui voit donc quels fils l’agent suit. Elles restent après la déconnexion. « Ne plus suivre ce fil » n’efface pas l’entrée : il y écrit ce refus, qui doit l’emporter sur les réponses déjà envoyées. Pour qu’elle parte, l’agent quitte le salon : ses entrées s’effacent au choix suivant, quand Alpaga enregistre de nouveau la liste.
 - **Notifications d’un canal** : le réglage choisi (tous les messages, mentions et mots-clés, aucune), dans les règles de notification du compte, comme Tchap web les écrit : une règle par salon, qui porte son identifiant.
 - **Recherche d’une personne** : le texte tapé part vers l’annuaire du serveur. Une adresse e-mail part :
   - hachée (SHA-256, avec le sel donné par le serveur) vers le serveur d’identité, pour trouver le compte ;
@@ -169,7 +170,7 @@ Aucune version publiée n’en envoie : il faut l’adresse du serveur à la con
 | Pour quoi | Savoir qu’Alpaga plante ou échoue, et le corriger |
 | Combien de temps | Sur le serveur : durée pas encore réglée, 30 jours voulus. Sur le poste : dans le dossier de données de l’app, `rapports/` (en attente, 30 jours au plus, et le dernier parti) et `rapports-choix.txt` (le choix). Ils restent après la déconnexion |
 | Qui le lit | L’équipe `alpaga` de Sentry et les propriétaires de l’organisation |
-| Comment le couper | Commande du moteur `set_error_reports`, qui efface aussi les rapports, partis ou en attente ; seul un envoi déjà en route va au bout, 30 secondes au plus. Le réglage à l’écran reste à faire (#1695) |
+| Comment le couper | « Rapports d’erreur », dans le menu du compte (onglet Compte au téléphone), visible seulement dans une version qui a l’adresse du serveur. Couper efface aussi les rapports, partis ou en attente ; seul un envoi déjà en route va au bout, 30 secondes au plus |
 
 Sous Linux, où les agents sont peu nombreux, ces champs réunis peuvent désigner un petit groupe. La décision d’allumer se prend avec [rapports-d-erreur.md](rapports-d-erreur.md).
 

@@ -182,7 +182,7 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
     } else if let Some(jointe) = &appli.jointe {
         fenetre_jointe(frame, jointe);
     } else if appli.aide {
-        fenetre_aide(frame);
+        fenetre_aide(frame, appli.rapports.disponibles());
     } else if let Some(invitation) = &appli.invitation {
         let mut lignes = vec![Line::from(invitation.nom.clone().bold())];
         match &invitation.equipe {
@@ -217,6 +217,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::membres::dessiner(frame, appli, membres);
     } else if let Some(alertes) = &appli.alertes {
         crate::alertes::dessiner(frame, appli, alertes);
+    } else if appli.rapports.ouverte {
+        crate::rapports::dessiner(frame, &appli.rapports);
     } else if let Some(parcours) = &appli.parcours {
         fenetre_parcours(frame, parcours, appli.on_rejoint());
     } else if let Some(suppression) = &appli.suppression {
@@ -294,7 +296,7 @@ pub(crate) fn repliees(ligne: &Line, largeur: u16) -> u16 {
 }
 
 /// Les touches de la liste des canaux : toutes ne tiennent pas sur la ligne d'aide.
-const TOUCHES_DE_LA_LISTE: [(&str, &str); 21] = [
+const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
@@ -312,8 +314,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 21] = [
     ("a", "notifications du canal, et vos mots-clés"),
     ("z", "ne pas déranger : une mention ne sonne plus"),
     ("t", "montrer aux autres quand vous écrivez, ou non"),
-    ("v", "vérifier cette session"),
-    ("c", "donner la clé de récupération"),
+    ("v et c", "vérifier cette session, et donner la clé de récupération"),
     ("d", "se déconnecter"),
     ("q", "quitter la TUI"),
 ];
@@ -376,9 +377,14 @@ fn fenetre_parcours(frame: &mut Frame, parcours: &Parcours, on_rejoint: bool) {
     fenetre(frame, &format!("Canaux : {}", parcours.nom), lignes, consigne);
 }
 
-fn fenetre_aide(frame: &mut Frame) {
+/// Celle des rapports d'erreur, dans une version qui peut en envoyer (#1697). Avec
+/// elle, la liste remplit un terminal de 24 lignes.
+const TOUCHE_DES_RAPPORTS: (&str, &str) = ("r", "rapports d’erreur : ce qui part, accepter ou couper");
+
+fn fenetre_aide(frame: &mut Frame, rapports: bool) {
     let lignes = TOUCHES_DE_LA_LISTE
         .iter()
+        .chain(rapports.then_some(&TOUCHE_DES_RAPPORTS))
         .map(|(touche, effet)| Line::from(vec![Span::raw(format!("{touche:<8}")).bold(), Span::raw(*effet)]))
         .collect();
     let titre = concat!("Touches · alpaga-tui ", env!("CARGO_PKG_VERSION"));

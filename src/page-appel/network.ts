@@ -88,14 +88,22 @@ function retryAfter(cause: unknown, pause: number): number | undefined {
  * La bibliothèque ne chiffre avec une nouvelle clé qu'une fois son envoi rendu. Au-delà de
  * `patience`, il est rendu quand même et les essais continuent derrière : sinon une personne
  * partie pourrait nous entendre aussi longtemps qu'ils durent.
+ *
+ * Seule la dernière clé est renvoyée : la file du moteur est en série, et notre présence y passe
+ * aussi. Rend de quoi tout arrêter quand on quitte l'appel.
  */
 export function insistOnKeys(
   client: Pick<MatrixClient, "encryptAndSendToDevice">,
   pause = 1_000,
   patience = KEY_WAIT_MS,
-): void {
+): () => void {
   const send = client.encryptAndSendToDevice.bind(client);
+  // La clé en cours. La même, envoyée aussi à un nouvel arrivant, ne la remplace pas.
+  let current: { key?: string } = {};
   const insist = async ([type, devices, payload]: Parameters<typeof send>) => {
+    const { key } = (payload as { media_key?: { key?: string } }).media_key ?? {};
+    if (key !== current.key) current = { key };
+    const wanted = current;
     let left = devices;
     for (let attempt = 1; ; attempt++) {
       try {
@@ -105,6 +113,7 @@ export function insistOnKeys(
         const wait = cause instanceof Missed ? pause : retryAfter(cause, pause);
         if (wait === undefined || attempt === KEY_TRIES) throw cause;
         await new Promise((resolve) => setTimeout(resolve, wait));
+        if (wanted !== current) return;
       }
     }
   };
@@ -115,5 +124,8 @@ export function insistOnKeys(
     // (`ToDeviceKeyTransport`) le note et continue : la nouvelle clé sert alors sans que les
     // destinataires l'aient, et ne leur est pas renvoyée avant la suivante.
     return Promise.race([insist(request), given]).finally(() => clearTimeout(timer)) as ReturnType<typeof send>;
+  };
+  return () => {
+    current = {};
   };
 }
