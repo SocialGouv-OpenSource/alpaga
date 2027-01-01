@@ -1151,8 +1151,9 @@ async fn settled_state(
 /// Avant de conclure qu'il n'y a plus personne, le serveur est relu après cette attente : une
 /// présence retirée par son départ programmé se remet. matrix-js-sdk 45.4.0, quand il voit la
 /// sienne manquer, rentre aussitôt, en deux demandes (départ programmé, puis présence), et
-/// réessaie une demande perdue au bout de 3 s. Avec les deux lectures, la page reste sous les
-/// dix secondes qu'elle laisse à une réponse.
+/// réessaie une demande perdue au bout de 3 s. D'ordinaire les deux lectures tiennent sous les
+/// dix secondes que la page laisse à une réponse. Sur un serveur lent, chacune peut prendre
+/// [`CHECK_DELAY`] : la page redemande alors, et la file garde l'ordre.
 const AGAIN: Duration = Duration::from_secs(4);
 
 /// Les patiences de la file.

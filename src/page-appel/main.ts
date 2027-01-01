@@ -19,7 +19,7 @@ const DISCARDED = "fr.gouv.social.alpaga.cle_ecartee";
 async function start(): Promise<void> {
   const settings = readSettings(location.hash);
   const { service } = (await (await fetch("./config.json")).json()) as { service: string };
-  const { client, room, session, widget } = await openMatrix(settings);
+  const { client, room, session, widget, stopKeys } = await openMatrix(settings);
   const identity = `${settings.user}:${settings.device}`;
   const keys = new CallKeys(identity);
   keys.follow(session);
@@ -49,6 +49,7 @@ async function start(): Promise<void> {
       }
       return video;
     },
+    stopKeys,
     resendKeys: () => {
       session.reemitEncryptionKeys();
       return keys.settled();
