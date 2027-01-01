@@ -26,9 +26,9 @@ use serde_json::{Value, json};
 use super::session_tests::{Bench, open_for, user_id};
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
-const ROOM: &str = "!fils-essai:localhost";
+pub(super) const ROOM: &str = "!fils-essai:localhost";
 /// L'autre membre du salon.
-const OTHER: &str = "@autre:localhost";
+pub(super) const OTHER: &str = "@autre:localhost";
 /// Un fil dont la dernière réponse est plus récente que l'accusé de lecture.
 const ROOT_UNREAD: &str = "$racine-non-lue";
 const REPLY_UNREAD: &str = "$reponse-non-lue";
@@ -76,7 +76,7 @@ fn sync_response() -> Value {
 
 /// Racine d'un fil telle que la liste du serveur la donne, avec le résumé du
 /// fil : nombre de réponses et dernière réponse.
-fn thread_root(root: &str, body: &str, count: u32, reply: &str, reply_sender: &str, reply_ts: u64) -> Value {
+pub(super) fn thread_root(root: &str, body: &str, count: u32, reply: &str, reply_sender: &str, reply_ts: u64) -> Value {
     json!({
         "type": "m.room.message", "sender": OTHER, "event_id": root, "origin_server_ts": 1, "room_id": ROOM,
         "content": { "msgtype": "m.text", "body": body },
@@ -96,7 +96,7 @@ fn thread_root(root: &str, body: &str, count: u32, reply: &str, reply_sender: &s
 }
 
 /// Une session ouverte sur le faux serveur, avec le salon synchronisé.
-async fn session_with_room(server: &MatrixMockServer) -> Bench {
+pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
     session_synced(server, sync_response()).await
 }
 
@@ -129,7 +129,7 @@ async fn session_synced(server: &MatrixMockServer, sync: Value) -> Bench {
 }
 
 /// Le serveur liste ces fils pour le salon (`GET /rooms/{id}/threads`).
-async fn threads_listed(server: &MatrixMockServer, chunk: Value) -> MockGuard {
+pub(super) async fn threads_listed(server: &MatrixMockServer, chunk: Value) -> MockGuard {
     Mock::given(method("GET"))
         .and(path_regex(r"^/_matrix/client/v1/rooms/[^/]+/threads$"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": chunk })))
@@ -151,7 +151,7 @@ async fn thread_requests(server: &MatrixMockServer) -> usize {
 
 /// « Mes fils » tels que l'interface les reçoit, une fois la passe sur les
 /// salons finie.
-async fn participated(bench: &Bench) -> Value {
+pub(super) async fn participated(bench: &Bench) -> Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let update = serde_json::to_value(bench.service.clone().participated_threads().await.unwrap()).unwrap();
@@ -164,7 +164,7 @@ async fn participated(bench: &Bench) -> Value {
 }
 
 /// Un fil de « Mes fils », par sa racine.
-fn thread<'a>(update: &'a Value, root: &str) -> &'a Value {
+pub(super) fn thread<'a>(update: &'a Value, root: &str) -> &'a Value {
     update["items"]
         .as_array()
         .and_then(|items| items.iter().find(|item| item["root"]["eventId"] == root))
@@ -853,7 +853,7 @@ async fn threads_page_after(server: &MatrixMockServer, from: Option<&str>, chunk
 }
 
 /// Racines de « Mes fils », triées.
-fn roots(update: &Value) -> Vec<&str> {
+pub(super) fn roots(update: &Value) -> Vec<&str> {
     let items = update["items"].as_array().unwrap();
     let mut roots: Vec<&str> = items.iter().filter_map(|item| item["root"]["eventId"].as_str()).collect();
     roots.sort_unstable();

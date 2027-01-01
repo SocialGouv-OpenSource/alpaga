@@ -40,7 +40,8 @@ html:not(.mobile) .rhs-sub {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* « dans #canal » et « Voir dans le canal » (#1673) : le bouton passe dessous quand la place manque. */
+/* Le titre et « Suivre ce fil » (#1773), « dans #canal » et « Voir dans le canal » (#1673) : le
+   bouton passe dessous quand la place manque. */
 html:not(.mobile) .rhs-sub-line {
   display: flex;
   flex-wrap: wrap;

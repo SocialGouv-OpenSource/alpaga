@@ -26,12 +26,13 @@ export function useThreads<T>(read: (s: State) => T): T {
   const participated = useStore((s) => s.participated);
   const allThreads = useStore((s) => s.allThreads);
   const threadsRead = useStore((s) => s.threadsRead);
+  const threadFollows = useStore((s) => s.threadFollows);
   const filter = useStore((s) => s.threadsFilter);
   const teamId = useStore((s) => s.teamId);
   return useMemo(
     () => read(getState()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [read, teams, timelines, channels, participated, allThreads, threadsRead, filter, teamId],
+    [read, teams, timelines, channels, participated, allThreads, threadsRead, threadFollows, filter, teamId],
   );
 }
 

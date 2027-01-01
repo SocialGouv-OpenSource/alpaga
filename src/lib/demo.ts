@@ -16,8 +16,10 @@ import type {
   DigestSource,
   DigestState,
   DoNotDisturb,
+  DirectDraft,
   Draft,
   Engine,
+  ErrorReports,
   MediaVerdict,
   Member,
   MemberRole,
@@ -27,6 +29,7 @@ import type {
   NewChannel,
   NotificationPrefs,
   ParticipatedThread,
+  ThreadFollow,
   Person,
   PinsUpdate,
   Placement,
@@ -160,6 +163,13 @@ const ARRIVALS = typeof location !== "undefined" && new URLSearchParams(location
 const ARRIVAL_EVERY = 4000;
 
 /**
+ * `?lectures` dans l'adresse (essais, maquettes) : peu après chaque message qu'on envoie dans un
+ * canal, tous ceux qui s'étaient arrêtés plus haut le lisent (#1683).
+ */
+const READING_ON = typeof location !== "undefined" && new URLSearchParams(location.search).has("lectures");
+const READ_AFTER = 800;
+
+/**
  * `?refus-notifications` dans l'adresse (essais, maquettes) : Tchap refuse le réglage des
  * notifications d'un canal, pour voir l'erreur de la fenêtre « Notifications de … » (#500).
  */
@@ -270,6 +280,34 @@ const UPDATE_BLOCKED =
  */
 const UPDATE_MANUAL = typeof location !== "undefined" && new URLSearchParams(location.search).has("paquet-deb");
 const DEMO_UPDATE = "9.9.0";
+/**
+ * `?rapports` dans l'adresse (essais, maquettes) : la démo se dit construite avec une adresse de
+ * serveur, pour voir l'information et la fenêtre des rapports d'erreur (#1695). Rien ne part sans
+ * accord ; avec `?rapports=actifs`, ils partent sauf refus, et un rapport est déjà parti ; avec
+ * `?rapports=disque-plein`, aucun choix ne s'enregistre.
+ */
+function demoReports(): ErrorReports {
+  const asked = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("rapports");
+  const on = asked === "actifs";
+  return { available: asked !== null, choice: null, on, last: on ? DEMO_REPORT : null };
+}
+/** De la forme que le moteur envoie (`rapports/envoi.rs`). Inventé. */
+const DEMO_EVENT = JSON.stringify({
+  event_id: "0123456789abcdef0123456789abcdef",
+  timestamp: 1798794000,
+  platform: "other",
+  level: "fatal",
+  release: "alpaga@9.9.0",
+  contexts: { os: { name: "macos", version: "26.2.0" }, device: { arch: "arm64" } },
+  exception: {
+    values: [{ type: "panic", stacktrace: { frames: [{ filename: "src-tauri/src/matrix.rs", lineno: 120, colno: 9 }] } }],
+  },
+  fingerprint: ["panic", "src-tauri/src/matrix.rs", "120"],
+});
+const DEMO_REPORT = `{"event_id":"0123456789abcdef0123456789abcdef"}
+{"length":${DEMO_EVENT.length},"type":"event"}
+${DEMO_EVENT}
+`;
 /** Ses notes (#1340), de la forme que `assembler-latest-json.sh` écrit. Inventées. */
 const DEMO_NOTES = `## 9.9.0 — 12 janvier 2027
 
@@ -863,6 +901,8 @@ function seedReplies(): Record<string, Message[]> {
 
 /** Brouillons de la démo, dans l’onglet du navigateur. */
 const DEMO_DRAFTS_KEY = "alpaga.demo.drafts";
+/** Ceux des conversations directes pas encore créées (#1655), à part comme dans le moteur. */
+const DEMO_DIRECT_KEY = "alpaga.demo.directDrafts";
 
 /**
  * Brouillons de la démo (#317). Dans un navigateur, ils durent le temps de l’onglet
@@ -885,6 +925,29 @@ function demoDrafts() {
       kept = draft?.text.trim() ? { ...others, [key(roomId, threadRoot)]: draft } : others;
       try {
         tab?.setItem(DEMO_DRAFTS_KEY, JSON.stringify(kept));
+      } catch {
+        // Stockage de l’onglet indisponible : ils restent en mémoire.
+      }
+    },
+  };
+}
+
+/** Premiers messages commencés de la démo (#1655), gardés comme les autres brouillons. */
+function demoDirectDrafts() {
+  const tab = !isTauri() && typeof sessionStorage !== "undefined" ? sessionStorage : null;
+  let kept: DirectDraft[] = [];
+  try {
+    kept = JSON.parse(tab?.getItem(DEMO_DIRECT_KEY) ?? "[]") as DirectDraft[];
+  } catch {
+    // Illisibles : la démo repart sans.
+  }
+  return {
+    list: () => kept,
+    save: (person: Person, text: string | null) => {
+      kept = kept.filter((draft) => draft.person.userId !== person.userId);
+      if (text?.trim()) kept = [...kept, { person, text }];
+      try {
+        tab?.setItem(DEMO_DIRECT_KEY, JSON.stringify(kept));
       } catch {
         // Stockage de l’onglet indisponible : ils restent en mémoire.
       }
@@ -1307,6 +1370,9 @@ export function createDemoBackend(): Backend {
     });
   }
   const replies = seedReplies();
+  const groupKey = (userIds: string[]) => [...userIds].sort((a, b) => a.localeCompare(b)).join(" ");
+  /** Les personnes de chaque conversation à plusieurs (#1777), dans l’ordre de leurs identifiants. */
+  const groups: Record<string, string> = { "dm-grp": "@lp:demo @sm:demo" };
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
   // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
   // quand on quitte le canal.
@@ -1322,7 +1388,15 @@ export function createDemoBackend(): Backend {
   let arrivals = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
+  let follows: ThreadFollow[] = [];
+  /** Comme le moteur : écrire dans un fil que l’on ne suivait plus le fait suivre de nouveau (#1773). */
+  const wroteInThread = (rootId: string) => {
+    if (!follows.some((f) => f.rootId === rootId && !f.followed)) return;
+    follows = follows.map((f) => (f.rootId === rootId ? { ...f, followed: true } : f));
+    later(() => handlers?.threadFollows(follows));
+  };
   const drafts = demoDrafts();
+  const directDrafts = demoDirectDrafts();
   let notificationPrefs: NotificationPrefs = {
     enabled: true,
     sound: true,
@@ -1342,6 +1416,7 @@ export function createDemoBackend(): Backend {
   const sortedKeywords = () => [...keywords].sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
   // « Ne pas déranger » (#645), en mémoire.
   let quiet: DoNotDisturb | null = null;
+  let reports = demoReports();
   let reminders: Reminder[] = [];
   let digest = demoDigest(channels, messages, replies);
   /** Adresse pour laquelle une clé est confirmée (#1023) ; la clé elle-même n'existe nulle part dans la démo. */
@@ -1482,6 +1557,16 @@ export function createDemoBackend(): Backend {
   };
   const myRoleIn = (seats: Seat[]) => seats.find((m) => m.userId === ME)?.role ?? "member";
   const emitRooms = () => handlers?.rooms(snapshot());
+  /** Tous ceux qui s'étaient arrêtés plus haut lisent jusqu'au dernier message. */
+  const readUpTo = (roomId: string) => {
+    const list = messages[roomId] ?? [];
+    const readers = list.flatMap((m) => m.readers);
+    messages[roomId] = list.map((m, i) => {
+      const here = i === list.length - 1 ? readers : [];
+      return { ...m, readers: here, readersCount: here.length };
+    });
+    emitTimeline(roomId, null);
+  };
 
   if (PASSING_CALL) {
     [1, 2, 0].forEach((participants, i) =>
@@ -1555,7 +1640,12 @@ export function createDemoBackend(): Backend {
   function participated(): ParticipatedThread[] {
     return Object.entries(messages).flatMap(([roomId, list]) =>
       list
-        .filter((m) => m.eventId && replies[m.eventId]?.length && (m.own || replies[m.eventId].some((r) => r.own)))
+        .filter(
+          (m) =>
+            m.eventId &&
+            replies[m.eventId]?.length &&
+            (m.own || replies[m.eventId].some((r) => r.own) || follows.some((f) => f.rootId === m.eventId && f.followed)),
+        )
         .map((m) => ({
           roomId,
           root: { ...m, thread: threadInfo(m.eventId) },
@@ -1812,6 +1902,7 @@ export function createDemoBackend(): Backend {
             emitTimeline(file.roomId, null);
             if (file.threadRoot) emitTimeline(file.roomId, file.threadRoot);
           });
+          if (file.threadRoot) wroteInThread(file.threadRoot);
           resolve("sent");
         };
         window.setTimeout(step, 120);
@@ -1849,6 +1940,8 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+      if (threadRoot) wroteInThread(threadRoot);
+      if (READING_ON && !threadRoot) window.setTimeout(() => readUpTo(roomId), READ_AFTER);
     },
     sendEmote: async (roomId, threadRoot, body) => {
       const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body), kind: "emote", ts: Date.now() };
@@ -1858,6 +1951,7 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+      if (threadRoot) wroteInThread(threadRoot);
     },
     toggleReaction: async (roomId, threadRoot, eventId, key) => {
       const target = findMessage(roomId, eventId);
@@ -1943,6 +2037,14 @@ export function createDemoBackend(): Backend {
       if (!target) throw new Error("message introuvable");
       if (VERSIONS_REFUSED) throw new Error("Tchap ne répond pas.");
       return demoVersions[eventId] ?? [{ eventId, ts: target.ts, body: target.body, original: true }];
+    },
+    linkedMessage: async (roomId, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target || target.kind === "redacted") return null;
+      const { sender, senderName, senderAvatar, ts } = target;
+      const excerpt = quotePreview(target.body).split(/\s+/).join(" ").slice(0, 200);
+      const threadRoot = Object.keys(replies).find((root) => replies[root].includes(target)) ?? null;
+      return { sender, senderName, senderAvatar, excerpt, ts, threadRoot };
     },
     // Transfert (#616) : une copie du message, envoyée par l’utilisateur, sans réactions ni fil.
     forwardMessage: async (roomId, _threadRoot, eventId, toRoomId) => {
@@ -2261,6 +2363,8 @@ export function createDemoBackend(): Backend {
     },
     draftLoad: async (roomId, threadRoot) => drafts.load(roomId, threadRoot),
     draftSave: async (roomId, threadRoot, draft) => drafts.save(roomId, threadRoot, draft),
+    directDrafts: async () => directDrafts.list(),
+    directDraftSave: async (person, text) => directDrafts.save(person, text),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
         .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")
@@ -2454,6 +2558,14 @@ export function createDemoBackend(): Backend {
       return id;
     },
     directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
+    groupRoom: async (userIds) => Object.keys(groups).find((id) => groups[id] === groupKey(userIds)) ?? null,
+    markGroup: async (roomId, userIds) => {
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("salon introuvable");
+      c.kind = "group";
+      groups[roomId] = groupKey(userIds);
+      later(emitRooms);
+    },
     // Comme Element : la conversation n’existe qu’au premier message.
     startDirect: async (userId, body) => {
       await pause(500);
@@ -2541,6 +2653,13 @@ export function createDemoBackend(): Backend {
     },
     // La démo n’a pas de serveur : aucun abonnement push.
     pushers: async () => [],
+    errorReports: async () => ({ ...reports }),
+    setErrorReports: async (send) => {
+      if (new URLSearchParams(location.search).get("rapports") === "disque-plein") throw new Error("disque plein");
+      // Couper efface aussi le dernier rapport parti, comme le moteur.
+      reports = { ...reports, choice: send, on: send, last: send ? reports.last : null };
+      return { ...reports };
+    },
     doNotDisturb: async () => (quiet && (quiet.until === null || quiet.until > Date.now()) ? quiet : null),
     setDoNotDisturb: async (next) => {
       quiet = next;
@@ -2661,6 +2780,12 @@ export function createDemoBackend(): Backend {
     },
     // La démo a déjà tous ses messages : rien à demander.
     threadsAll: async () => ({ items: [], loading: false, missing: THREADS_REFUSED }),
+    threadFollows: async () => follows,
+    threadFollow: async (roomId, rootId, followed) => {
+      follows = [{ roomId, rootId, followed }, ...follows.filter((f) => f.rootId !== rootId)];
+      later(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }));
+      return follows;
+    },
     threadsRefresh: async () => {
       later(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }));
     },

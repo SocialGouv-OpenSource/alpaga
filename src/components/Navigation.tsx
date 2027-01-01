@@ -1,11 +1,11 @@
 // Barre des équipes (espaces Tchap) et barre latérale des canaux.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { unreadDigests } from "../lib/digest";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
-import { colorFor, doNotDisturbEnd, initials, plural } from "../lib/format";
+import { colorFor, initials, plural, quietText } from "../lib/format";
 import {
   channelById,
   announce,
@@ -49,8 +49,10 @@ import {
   useStore,
 } from "../lib/store";
 import type { Channel, Placement, Section, Team, TeamInvite } from "../lib/types";
+import { useSideWidth } from "../lib/sidewidth";
 import { mentionCount } from "../lib/unread";
 import {
+  IconAlert,
   IconArrowDown,
   IconArrowUp,
   IconAt,
@@ -85,6 +87,7 @@ import {
   IconUserPlus,
   IconUsers,
 } from "./icons";
+import { SideResizer } from "./PanelResizer";
 import { SuiteMenu } from "./Suite";
 import { Avatar, AvatarImage, ChannelIcon, isolated, useMenu } from "./ui";
 import { useThreads } from "./useThreads";
@@ -147,13 +150,15 @@ export function TeamRail() {
 function UserMenu() {
   const session = useStore((s) => s.session);
   const mode = useStore((s) => s.mode);
-  const quiet = useStore((s) => s.doNotDisturb);
+  const quiet = useStore((s) => s.quiet);
+  const asked = useStore((s) => s.doNotDisturb !== null);
   const digestAvailable = useStore((s) => s.digest.available || s.digestUnreadable !== null);
+  const reports = useStore((s) => !!s.errorReports?.available);
   const { open, setOpen, ref } = useMenu();
 
   if (session.kind !== "ready") return null;
-  // « Ne pas déranger » (#645) : une marque sur l’avatar, et l’heure de fin.
-  const quietLabel = quiet ? `Ne pas déranger ${doNotDisturbEnd(quiet.until)}` : null;
+  // « Ne pas déranger » (#645) ou hors des heures choisies (#1813) : une marque sur l’avatar, et l’heure de fin.
+  const quietLabel = quiet ? quietText(quiet) : null;
   const label = [
     "Mon compte",
     !session.verified && mode === "tauri" ? "session non vérifiée" : null,
@@ -226,7 +231,7 @@ function UserMenu() {
             <IconBell />
             Notifications
           </button>
-          {quiet ? (
+          {asked ? (
             <button
               type="button"
               role="menuitem"
@@ -280,6 +285,21 @@ function UserMenu() {
             <IconContrast />
             Apparence
           </button>
+          {/* Rapports d’erreur (#1695) : rien tant que la version n’a pas où les envoyer. */}
+          {reports && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false);
+                openModal("error-reports");
+              }}
+            >
+              <IconAlert />
+              Rapports d’erreur
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"
@@ -1220,6 +1240,8 @@ export function Sidebar() {
       box.scrollTop -= moved;
     };
   }, [zonesOpen]);
+  const side = useRef<HTMLElement>(null);
+  const { width: sideWidth } = useSideWidth();
   const closeRowMenu = useMemo(() => () => setRowMenu(null), []);
   const openRowMenu = useMemo(
     () => (menu: RowMenu) => setRowMenu((cur) => (menu.toggle && cur?.channelId === menu.channelId ? null : menu)),
@@ -1316,7 +1338,14 @@ export function Sidebar() {
   ];
 
   return (
-    <nav className="side" id="canaux" aria-label="Canaux" onClick={closeOnRowChoice}>
+    <nav
+      ref={side}
+      className="side"
+      id="canaux"
+      aria-label="Canaux"
+      style={{ "--side-width": `${sideWidth}px` } as CSSProperties}
+      onClick={closeOnRowChoice}
+    >
       <div className="side-head">
         {team && team.memberCount !== null ? (
           <TeamMenu
@@ -1472,6 +1501,7 @@ export function Sidebar() {
           Parcourir les canaux
         </button>
       </div>
+      <SideResizer panel={side} controls="canaux" />
     </nav>
   );
 }

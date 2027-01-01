@@ -62,6 +62,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
      - le bouton « Équipes », à gauche de l’en-tête, dit qu’il ouvre une fenêtre, et ce qui attend ailleurs : « Équipes, 2 mentions dans les autres équipes » ;
      - l’activer ouvre la fenêtre « Équipes » : le curseur se pose sur l’équipe affichée, signalée comme choisie, et la liste annonce son nombre d’équipes. Chaque équipe est lue avec ses mentions ou ses non-lus ;
      - choisir une équipe ferme la fenêtre et rend le curseur au bouton. Noter si le geste Échap la ferme aussi. Le glissement vers la droite, qui ouvre le tiroir sans lecteur d’écran, n’est pas nécessaire.
+   - Bureau : le dernier arrêt de Tab de la liste, après « Parcourir les canaux », est sa poignée, lue comme un séparateur « Largeur de la liste des canaux », avec sa largeur (« 264 pixels »). → l’élargit et ← la rétrécit (#1677). Dans « Apparence », « Rétrécir » et « Élargir » font de même, et la nouvelle largeur est dite.
 4. **Lire les messages.**
    - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : trois réactions rapides (« Réagir 👍 »…), « Réagir », « Répondre dans le fil », « Plus d’actions »…
    - Bureau, au clavier (#133) : la liste des messages est un seul arrêt de Tab.
@@ -98,6 +99,8 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
    - Bureau : « Répondre dans le fil » ouvre le panneau « Fil de discussion », et le focus va dans sa zone de saisie. Une réponse du second compte est annoncée « … dans le fil ». Échap ferme le panneau et rend le focus au bouton.
    - Bureau : le premier arrêt de Tab du panneau est sa poignée, lue comme un séparateur « Largeur du panneau », avec sa largeur (« 440 pixels »). ← l’élargit et → le rétrécit ; la nouvelle largeur est dite (#344). Après le titre, les boutons « Élargir le panneau » et « Rétrécir le panneau » font de même, de 64 pixels ; à la plus grande ou à la plus petite largeur, le bouton est dit indisponible.
    - Bureau : « Voir dans le canal », après le titre, est un bouton. L’activer met le focus sur le message qui a lancé le fil, dans le canal : il est lu, et le panneau reste ouvert (#1673).
+   - Bureau : « Suivre ce fil », juste après le titre, devient « Ne plus suivre ce fil » et garde le focus ; une phrase dit le choix fait (#1773).
+   - Téléphone : le même bouton, lu « Suivre ce fil », vient après le titre et « dans #canal » ; l’écran n’en montre que « Suivre » ou « Ne plus suivre » (#1789).
    - Téléphone : « N réponses » ouvre le fil, et le titre « Fil de discussion » est seul lisible (#170). « Retour » le ferme, et le focus revient au bouton qui l’avait ouvert (#170).
 8. **Chercher.**
    - Bureau : dans « Aller à ou rechercher » (⌘ K), les messages trouvés suivent les canaux et les personnes, chacun une option lue avec son auteur, son canal et un extrait. ⌘ Entrée (Ctrl Entrée) ouvre le panneau « Recherche », et le champ prend le focus. ⌘ F (Ctrl F) ouvre la même fenêtre, nommée « Rechercher dans #canal » ; le retour arrière, champ vide, la remet sur tous les canaux. Sur le téléphone, c’est l’onglet « Rechercher », qui liste aussi les canaux et les personnes trouvés.
@@ -157,7 +160,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
 - [ ] Liste des messages, un seul arrêt de Tab (#133) :
   - en mode navigation, Tab n’atteint que les contrôles du message choisi ; les touches B (boutons) et K (liens), et la liste NVDA + F7, trouvent ceux de tous les messages ;
   - en lecture continue, noter si le texte d’un message est lu deux fois : d’abord comme nom du message, puis comme contenu. Si oui, ouvrir un ticket sous #30 : le nom pourrait se limiter à l’auteur et à l’heure, avec le texte en description.
-- [ ] Poignée du panneau de droite (#344) : noter s’il faut passer en mode formulaire (NVDA + Espace) pour que ← et → règlent la largeur. Si oui, le dire dans l’aide de la poignée.
+- [ ] Poignées du panneau de droite (#344) et de la liste des canaux (#1677) : noter s’il faut passer en mode formulaire (NVDA + Espace) pour que ← et → règlent la largeur. Si oui, le dire dans l’aide des poignées.
 - [ ] Lecteur d’un son et d’une vidéo (#1484, critère 4.13) : le lecteur est annoncé avec le nom du fichier, et chaque commande avec le sien. Sur « Position », ← et → font lire la nouvelle position ; pendant la lecture, noter si elle se lit toute seule. « Vitesse de lecture » dit la vitesse choisie (#1572).
 
 ## VoiceOver sur iPhone (build de test)

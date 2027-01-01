@@ -13,6 +13,30 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.34 — 1er janvier 2027
+
+- **Fils de discussion.** Sur ordinateur, le fil ouvert à droite reste affiché quand vous changez de canal : il se ferme par sa croix, ou quand vous ouvrez un autre fil ou un autre panneau.
+  - « Fils de discussion » ne montre plus que les fils de l’équipe ouverte et de vos conversations privées ; un point signale les fils qui attendent dans une autre équipe.
+- **Images.** Sur ordinateur, une flèche sous chaque image la replie, et « Replier les images », dans « Apparence », les replie toutes.
+- **Brouillons.** Quand le serveur est lent, le brouillon d’un premier message à quelqu’un ne retarde plus l’enregistrement de vos autres brouillons.
+- **Version terminal.** Alpaga rouvre l’équipe et le canal où vous étiez. Ctrl+J passe à la ligne, pour écrire un message de plusieurs lignes. Un message commencé n’est plus perdu si le terminal se ferme d’un coup.
+
+## 0.4.33 — 1er janvier 2027
+
+- **Fils de discussion.** « Mes fils » se remplit sans que vous ayez à ouvrir vos canaux un à un : Alpaga y cherche parmi les 100 fils les plus récents de chaque canal.
+  - Sur ordinateur comme au téléphone, un petit point signale un canal où un fil auquel vous n’avez pas participé a reçu de nouvelles réponses.
+  - Sur ordinateur, « Voir dans le canal », en haut d’un fil, ouvre le canal sur le message qui a lancé ce fil.
+- **Images.** Une image ouverte en grand se voit en entier, même plus haute que la fenêtre, sur ordinateur comme au téléphone. Sur Mac, les boutons de la fenêtre ne recouvrent plus le nom du fichier.
+- **Brouillons.** Le premier message d’une nouvelle conversation directe est gardé si Alpaga se ferme avant l’envoi : vous le retrouvez dans « Brouillons ».
+- **Recherche.** Sous Windows, avec le Narrateur, vous pouvez de nouveau taper dans « Aller à ou rechercher » (Ctrl K).
+- **Longs canaux.** Dans un canal dont vous avez remonté l’historique, les nouveaux messages s’affichent plus vite.
+- **En cas d’erreur.** Si une partie d’Alpaga rencontre une erreur, le reste continue de fonctionner, et « Réessayer » la réaffiche.
+- **Version terminal.** Choisissez un message, puis « o » ouvre son lien, « c » copie son texte et « l » copie le lien vers ce message.
+  - Vous pouvez corriger un mot au milieu de votre message, avec les flèches gauche et droite.
+  - « Fils » ne montre que les fils de l’équipe ouverte et de vos conversations privées ; avec Tab, vous passez à l’équipe suivante.
+  - Vos messages arrivent dans l’ordre où vous les envoyez, et un message refusé revient dans la saisie.
+  - Une phrase vous prévient quand la connexion est coupée et que les nouveaux messages n’arrivent plus.
+
 ## 0.4.32 — 31 décembre 2026
 
 - **Vérifier un appareil.** Quand vous lancez une vérification depuis un autre de vos appareils, Alpaga vous la montre. Vous l’acceptez ou la refusez, puis vous comparez les emojis.
