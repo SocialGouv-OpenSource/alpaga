@@ -140,6 +140,7 @@ async fn boucle(
         let pause = appli.signal.echeance();
         let panne = appli.panne.echeance();
         let endroit = appli.echeance_de_l_endroit();
+        let brouillon = appli.echeance_du_brouillon();
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
@@ -164,12 +165,19 @@ async fn boucle(
                 appli.panne.avancer(Instant::now(), panne::sans_reseau);
                 None
             }
-            // L'endroit rouvert se garde de nouveau, plus bas (#1821).
+            // L'endroit rouvert et le texte qui se tape se gardent, plus bas (#1821).
             () = tokio::time::sleep_until(endroit.unwrap_or_else(Instant::now).into()), if endroit.is_some() => None,
+            () = tokio::time::sleep_until(brouillon.unwrap_or_else(Instant::now).into()), if brouillon.is_some() => None,
             else => break,
         };
         if let Some(action) = action {
             executer(service, retour, action);
+        }
+        // En quittant, le brouillon s'écrit plus bas, et s'attend.
+        if !appli.quitter
+            && let Some(garder) = appli.garder_la_saisie(Instant::now())
+        {
+            executer(service, retour, garder);
         }
         // Ici, et pas dans une tâche : la séquence couperait un écran en cours (#1765).
         if let Some(copie) = appli.copie.take() {
