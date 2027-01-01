@@ -9,7 +9,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 - Alpaga est un client de Tchap. Les comptes, les salons et les messages sont sur les serveurs de Tchap, comme avec les applis officielles. Alpaga n’a aucun serveur qui les reçoive.
 - Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les avatars en cache, quelques réglages, les notifications affichées et, sur ordinateur, le journal jusqu’à la déconnexion.
 - Pour le push sur iPhone, une passerelle d’Alpaga hébergée chez Cloudflare, puis Apple, voient des identifiants techniques et l’heure de chaque notification. Ils ne voient jamais le texte, l’auteur ni le nom du salon.
-- Il n’y a aucune statistique d’usage ni aucun rapport d’erreur.
+- Il n’y a aucune statistique d’usage ni aucun rapport d’erreur. Des rapports d’erreur sont préparés mais éteints : voir « Rapports d’erreur, éteints ».
 - Un seul service tiers peut recevoir des messages : le service de modèles que l’agent choisit lui-même pour la synthèse, sur ordinateur (#1021). Rien ne lui part sans une synthèse, un aperçu ou une demande de la liste des modèles, faite aussi quand l’agent confirme la clé (#1670). Le détail est dans « Synthèse : vers un service de modèles ».
 
 ## Qui voit quoi
@@ -157,6 +157,21 @@ La synthèse est désactivée par défaut. L’assistant (#1023) ne l’active q
 iterion n’est pas livré avec l’app. Le moteur le télécharge depuis les versions publiées d’iterion sur GitHub, par la commande `iterion_install` : dans l’assistant, une fois l’accord de l’étape 1 donné ; et à l’ouverture des réglages, si la synthèse est activée et que le programme manque. Une synthèse ne télécharge rien : sans iterion installé, elle échoue.
 
 GitHub voit alors l’adresse IP du poste, l’heure, un en-tête qui nomme Alpaga et sa version (`Alpaga/<version> (moteur de synthese; +https://github.com/SocialGouv-OpenSource/alpaga)`), et le fichier demandé, dont le nom dit le système et le processeur (par exemple `iterion-linux-amd64`). Rien du compte Tchap. Le téléchargement ne suit que des adresses de GitHub, en `https`.
+
+## Rapports d’erreur, éteints (#1690)
+
+Aucune version publiée n’en envoie : il faut l’adresse du serveur à la construction, et aucune ne la donne. Même avec elle, rien n’est relevé tant que l’agent n’a pas accepté.
+
+| Question | Réponse |
+| --- | --- |
+| Ce qui part | Le type de l’erreur, sa place dans le code livré, la version d’Alpaga, le système et sa version, l’architecture, l’heure sans les minutes, et un identifiant tiré au hasard pour chaque rapport. Aucun texte libre. Le serveur voit l’adresse IP et est réglé pour ne pas la garder |
+| Où | Au serveur Sentry de la Fabrique des ministères sociaux, en HTTPS, par le moteur seul |
+| Pour quoi | Savoir qu’Alpaga plante ou échoue, et le corriger |
+| Combien de temps | Sur le serveur : durée pas encore réglée, 30 jours voulus. Sur le poste : dans le dossier de données de l’app, `rapports/` (en attente, 30 jours au plus, et le dernier parti) et `rapports-choix.txt` (le choix). Ils restent après la déconnexion |
+| Qui le lit | L’équipe `alpaga` de Sentry et les propriétaires de l’organisation |
+| Comment le couper | Commande du moteur `set_error_reports`, qui efface aussi les rapports, partis ou en attente. Le réglage à l’écran reste à faire (#1695) |
+
+Sous Linux, où les agents sont peu nombreux, ces champs réunis peuvent désigner un petit groupe. La décision d’allumer se prend avec [rapports-d-erreur.md](rapports-d-erreur.md).
 
 ## Ce qu’Alpaga ne fait pas
 
