@@ -3552,11 +3552,17 @@ impl MatrixService {
             place.insert(TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
             self.spawn_in_session(self.clone().load_names(timeline, thread_root.clone()));
         }
+        // Abonnement au salon ouvert, comme dans Element X : la
+        // synchronisation y envoie plus de messages récents et l'état
+        // affiché à l'écran, dont la liste des messages épinglés. Les autres
+        // salons ouverts gardent le leur : un fil reste à côté d'un autre canal (#1841).
+        if thread_root.is_none() || !active.timelines.contains_key(&room_id) {
+            let open = left_rooms::open_rooms(active);
+            let others = open.iter().map(|id| &**id).filter(|id| *id != room.room_id());
+            let shown: Vec<&RoomId> = std::iter::once(room.room_id()).chain(others).collect();
+            active.sync.room_list_service().set_room_subscriptions(&shown).await;
+        }
         if thread_root.is_none() {
-            // Abonnement au salon ouvert, comme dans Element X : la
-            // synchronisation y envoie plus de messages récents et l'état
-            // affiché à l'écran, dont la liste des messages épinglés.
-            active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             self.spawn_in_session(self.clone().refresh_threads(room.clone()));
             self.spawn_in_session(self.clone().open_pins(room.clone()));
             if !self.on_other_server()
@@ -3626,7 +3632,8 @@ impl MatrixService {
             for handle in [main, pins].into_iter().flatten() {
                 handle.abort();
             }
-            if thread_root.is_none()
+            // Le canal ou l'un de ses fils reste ouvert : l'abonnement aussi (#1841).
+            if !Self::room_is_open(active, &room_id)
                 && let Ok(id) = RoomId::parse(&room_id)
             {
                 active.sync.room_list_service().remove_room_subscriptions(&[&id]);

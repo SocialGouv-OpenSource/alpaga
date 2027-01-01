@@ -232,7 +232,7 @@ async fn non_lus_mentions_et_pastille() {
 async fn de_la_synchronisation_a_la_banniere() {
     use std::{sync::atomic::Ordering, time::SystemTime};
 
-    use crate::notifications::TestBanner;
+    use crate::notifications::{OpenThread, TestBanner};
 
     let server = mock_server().await;
     let (bench, desk) = Bench::with_alerts();
@@ -311,13 +311,36 @@ async fn de_la_synchronisation_a_la_banniere() {
     shown("Et maintenant ?").await;
     desk.in_front.store(true, Ordering::Relaxed);
     receive("s5", DIRECT, vec![message("$sous-les-yeux", OTHER, now, "Tu lis ceci", nobody)]).await;
-    receive("s6", CHANNEL, vec![message("$ailleurs", OTHER, now, "Encore toi", mention)]).await;
+    receive("s6", CHANNEL, vec![message("$ailleurs", OTHER, now, "Encore toi", mention.clone())]).await;
     shown("autre\u{a0}: Encore toi").await;
+
+    // Un fil de ce canal reste ouvert à côté de la conversation (#1841) : ce qui y arrive est
+    // sous les yeux, mais pas ce qui arrive dans un autre de ses fils.
+    bench
+        .service
+        .alerts
+        .as_ref()
+        .unwrap()
+        .set_active_thread(Some(OpenThread { room_id: CHANNEL.into(), root_id: "$ordinaire".into() }));
+    let reply = |id: &str, root: &str, body: &str| {
+        let mut reply = message(id, OTHER, now, body, mention.clone());
+        reply["content"]["m.relates_to"] = json!({ "rel_type": "m.thread", "event_id": root });
+        reply
+    };
+    receive("s7", CHANNEL, vec![reply("$fil-ouvert", "$ordinaire", "Dans le fil ouvert")]).await;
+    receive("s8", CHANNEL, vec![reply("$autre-fil", "$mention", "Dans un autre fil")]).await;
+    shown("autre\u{a0}: Dans un autre fil").await;
 
     let mut all: Vec<String> = desk.banners.lock().unwrap().iter().map(|banner| banner.body.clone()).collect();
     all.sort();
     assert_eq!(
         all,
-        ["Et maintenant ?", "Tu as une minute ?", "autre\u{a0}: Encore toi", "autre\u{a0}: Une question pour toi"]
+        [
+            "Et maintenant ?",
+            "Tu as une minute ?",
+            "autre\u{a0}: Dans un autre fil",
+            "autre\u{a0}: Encore toi",
+            "autre\u{a0}: Une question pour toi"
+        ]
     );
 }

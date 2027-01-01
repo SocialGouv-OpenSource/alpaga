@@ -219,7 +219,7 @@ export function createTauriBackend(): Backend {
     setAvatar: (data, mime) => invoke<string>("set_avatar", { data: Array.from(data), mime }),
     removeAvatar: () => invoke("remove_avatar"),
     setRedList: (hidden) => invoke("set_red_list", { hidden }),
-    setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
+    setActiveRoom: (roomId, thread) => invoke("set_active_room", { roomId, thread }),
     threadsParticipated: () => invoke<ParticipatedUpdate>("threads_participated"),
     threadsRefresh: (roomId) => invoke("threads_refresh", { roomId }),
     draftLoad: (roomId, threadRoot) => invoke<Draft | null>("draft_load", { roomId, threadRoot }),

@@ -31,6 +31,7 @@ import {
   type DigestEngine,
   type DigestSetup,
 } from "./digest-setup";
+import { isNarrow } from "./drawer";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
@@ -902,13 +903,15 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   syncActiveRoom();
 }
 
-/** Canal à l’écran, transmis au moteur : pas de notification pour lui. */
-let sentActiveRoom: string | null | undefined;
+/** Canal et fil à l’écran, transmis au moteur : pas de notification pour eux. Le fil peut être d’un autre canal (#1841). */
+let sentOnScreen: string | undefined;
 function syncActiveRoom() {
   const active = state.view === "channel" ? state.channelId : null;
-  if (active === sentActiveRoom) return;
-  sentActiveRoom = active;
-  void backend.setActiveRoom(active).catch(() => {});
+  const thread = state.rhs?.kind === "thread" ? { roomId: state.rhs.roomId, rootId: state.rhs.rootId } : null;
+  const onScreen = JSON.stringify([active, thread]);
+  if (onScreen === sentOnScreen) return;
+  sentOnScreen = onScreen;
+  void backend.setActiveRoom(active, thread).catch(() => {});
 }
 
 export function useStore<T>(selector: (s: State) => T): T {
@@ -1621,6 +1624,7 @@ function forgetAccount() {
   digestSaving = null;
   digestActivating = false;
   pendingOpen = null;
+  lastRhs = null;
   placeUsed = false;
   window.clearTimeout(placeTimer);
   pendingTeam = null;
@@ -1642,22 +1646,25 @@ const leaving = new Set<string>();
  * depuis un autre appareil, ou retiré par un administrateur. Sans un mot, l’app semblait sauter
  * d’elle-même à un autre canal.
  */
-function sayIfGone(before: Channel | undefined, update: RoomsUpdate) {
+function sayIfGone(shown: (Channel | undefined)[], update: RoomsUpdate) {
   const present = (id: string) => [...update.channels, ...(update.replaced ?? [])].some((c) => c.id === id);
-  const expected = !!before && leaving.has(before.id);
+  const gone = shown.find((c) => c && !c.invited && !leaving.has(c.id) && !present(c.id));
   for (const id of leaving) if (!present(id)) leaving.delete(id);
-  if (!before || before.invited || expected || !update.channels.length || present(before.id)) return;
+  if (!gone || !update.channels.length) return;
   notify(
-    isDirect(before)
-      ? `Vous n’êtes plus dans la conversation avec ${channelTitle(before)}.`
-      : `Vous n’êtes plus membre de ${channelTitle(before)}.`,
+    isDirect(gone)
+      ? `Vous n’êtes plus dans la conversation avec ${channelTitle(gone)}.`
+      : `Vous n’êtes plus membre de ${channelTitle(gone)}.`,
   );
 }
 
 function onRooms(update: RoomsUpdate) {
   const open = state.view === "channel" ? state.channels.find((c) => c.id === state.channelId) : undefined;
+  const thread = state.rhs?.kind === "thread" ? channelById(state, state.rhs.roomId) : undefined;
   setState(withPending(update));
-  sayIfGone(open, update);
+  // Le fil ouvert à droite peut être d’un autre canal (#1841) : lui aussi disparaît en le disant.
+  sayIfGone([open, thread], update);
+  closeGoneThread();
   openJoinedTeam();
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
   const listed = [...update.channels, ...(update.replaced ?? [])];
@@ -1928,7 +1935,8 @@ async function bind() {
     // dans le moteur, et rien ne relirait les mentions au retour. Affiché après une ouverture
     // refusée, il peut manquer à `openInEngine`.
     rightsChanged: (roomId) => {
-      if (state.channelId !== roomId && !openInEngine.has(roomId)) return;
+      const thread = state.rhs?.kind === "thread" && state.rhs.roomId === roomId;
+      if (state.channelId !== roomId && !openInEngine.has(roomId) && !thread) return;
       void loadRights(roomId);
       setState((s) => ({ membersVersion: s.membersVersion + 1 }));
     },
@@ -3114,7 +3122,7 @@ function switchBackend(next: Backend) {
   unbind?.();
   unbind = null;
   backend = next;
-  sentActiveRoom = undefined;
+  sentOnScreen = undefined;
   forgetAccount();
   setState({ mode: next.mode, session: { kind: "loading" }, ...emptyAccount() });
 }
@@ -3309,7 +3317,10 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   const teamId = channel && !inTeam(channel, s.teamId) ? (channel.teamIds[0] ?? OTHER_TEAM) : s.teamId;
   const previous = s.channelId;
   if (heldUnread !== roomId) heldUnread = null;
-  const staleThread = s.rhs?.kind === "thread" && s.rhs.roomId !== roomId ? s.rhs : null;
+  // Au bureau, le fil ouvert à droite reste, comme dans Mattermost (#1841). Il se ferme là où il
+  // cacherait le canal choisi : au téléphone, et dans une fenêtre très étroite ou zoomée.
+  const covers = IS_MOBILE || isNarrow();
+  const staleThread = covers && s.rhs?.kind === "thread" && s.rhs.roomId !== roomId ? s.rhs : null;
   if (staleThread) void backend.timelineClose(staleThread.roomId, staleThread.rootId).catch(() => {});
   setState((st) => ({
     teamId,
@@ -3361,14 +3372,15 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
 }
 
 export async function openThread(roomId: string, rootId: string) {
-  const previous = state.rhs;
-  if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
-    void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
-  }
   if (state.channelId !== roomId) {
     await openChannel(roomId, true, true);
     // Canal quitté avant de s’ouvrir : son fil ne s’affiche pas à côté du nouveau (#1555).
     if (state.channelId !== roomId) return;
+  }
+  // Seulement maintenant : jusqu’ici, le fil d’avant était encore à l’écran (#1841).
+  const previous = state.rhs;
+  if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
+    void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   }
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
@@ -3388,6 +3400,15 @@ export function closeRhs() {
   if (previous) lastRhs = previous;
   if (previous?.kind === "thread") void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   setState({ rhs: null });
+}
+
+/** Ferme le fil ouvert à droite si son canal n’est plus à nous : quitté, supprimé, ou redevenu une invitation (#1841). */
+function closeGoneThread() {
+  const rhs = state.rhs;
+  // Liste vide : elle se recharge.
+  if (rhs?.kind !== "thread" || !state.channels.length) return;
+  const channel = channelById(state, rhs.roomId);
+  if (!channel || channel.invited) closeRhs();
 }
 
 /** Le dernier panneau de droite fermé, que ⌘. rouvre (#740). */
@@ -4712,6 +4733,11 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   // par-dessus le canal : on les referme, sinon le message s’ouvre dessous, sans rien montrer
   // (#1538). Vers un fil, il prend leur place. Au bureau, le panneau reste ouvert.
   if (IS_MOBILE && !threadRoot && state.rhs && state.rhs.kind !== "search") closeRhs();
+  // Le fil est déjà ouvert à droite (la citation d’une de ses réponses) : on y va sans changer le
+  // canal affiché, qui peut être un autre (#1841).
+  const rhs = state.rhs;
+  const inPanel = !IS_MOBILE && rhs?.kind === "thread" && rhs.roomId === roomId && rhs.rootId === threadRoot;
+  if (inPanel) return showMessage(eventId, true);
   if (threadRoot) await openThread(roomId, threadRoot);
   else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!threadRoot && !(await answered(roomId))) return;
@@ -5168,6 +5194,8 @@ export async function leaveChannel(roomId: string): Promise<string | null> {
     return errorText(e);
   }
   setState({ modal: null, modalRoom: null });
+  // Un de ses fils ouvert à côté d’un autre canal (#1841) : il part avec lui.
+  if (state.rhs?.kind === "thread" && state.rhs.roomId === roomId) closeRhs();
   if (state.channelId === roomId) {
     closeChannel();
     const rest = state.channels.filter((c) => c.id !== roomId);
@@ -5788,14 +5816,16 @@ export async function messagePerson(person: Person): Promise<string | null> {
   }
   keepDirectDraft(person, userId);
   const rhs = state.rhs;
-  if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
+  // Le fil ouvert à droite reste, comme en changeant de canal (#1841).
+  const staleThread = (IS_MOBILE || isNarrow()) && rhs?.kind === "thread" ? rhs : null;
+  if (staleThread) void backend.timelineClose(staleThread.roomId, staleThread.rootId).catch(() => {});
   setState({
     view: "direct",
     directDraft: person,
     modal: null,
     modalRoom: null,
-    // Le panneau d’un canal (fil, membres) ne concerne pas ce brouillon.
-    rhs: rhs?.kind === "thread" || rhs?.kind === "members" ? null : rhs,
+    // Les membres d’un canal ne concernent pas ce brouillon.
+    rhs: staleThread || rhs?.kind === "members" ? null : rhs,
   });
   return null;
 }
@@ -5888,10 +5918,11 @@ export function setAutoOpen(value: boolean) {
   autoOpen = value;
 }
 
-/** Mobile : retour à la liste des canaux. */
+/** Mobile : retour à la liste des canaux. Bureau : le canal ouvert vient d’être quitté. */
 export function closeChannel() {
   const s = state;
-  if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
+  const thread = s.rhs?.kind === "thread" && (IS_MOBILE || s.rhs.roomId === s.channelId);
+  if (thread || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
   const left = s.channelId;
   if (left) {
     void closeInEngine(left).catch(() => {});
