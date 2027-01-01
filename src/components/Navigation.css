@@ -87,7 +87,9 @@
 
 /* Barre latérale */
 .side {
-  width: 264px;
+  position: relative;
+  /* Largeur choisie (#1677, PanelResizer.tsx) ; sans elle, celle du départ. */
+  width: var(--side-width, 264px);
   flex: none;
   background: var(--side);
   border-left: 1px solid var(--side-line);
@@ -267,6 +269,13 @@
   margin-right: 6px;
   border-radius: 50%;
   background: currentColor;
+}
+/* Réponses dans un fil où l'on n'a pas participé (#1740) : plus petit, sur une rangée qui
+   reste en retrait. Même axe que le point d'un non-lu. */
+.srow-dot.replies {
+  width: 6px;
+  height: 6px;
+  margin-right: 7px;
 }
 .srow.active {
   position: relative;

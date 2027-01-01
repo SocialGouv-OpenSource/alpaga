@@ -1,6 +1,17 @@
 // Liste de messages : regroupement par auteur, séparateurs de jour, réactions, fils.
 
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { arrivedBelow, lastSeen, type Seen } from "../lib/arrived";
 import { captionOf } from "../lib/attachments";
 import { jumboEmoji } from "../lib/emoji";
@@ -18,8 +29,9 @@ import {
   stripReplyFallback,
 } from "../lib/format";
 import { focusIsLost } from "../lib/focus";
-import { RichBody, type MessageLink } from "../lib/markdown";
+import { RichBody, type MessageLink, type MessageTarget } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
+import { reducedMotion } from "../lib/motion";
 import {
   channelById,
   askDelete,
@@ -48,12 +60,13 @@ import {
   useStore,
 } from "../lib/store";
 import { openExternal } from "../lib/links";
-import { PINNABLE, type Message, type ReplyTo, type SharedLocation } from "../lib/types";
+import { PINNABLE, type DeviceWarning, type Message, type ReplyTo, type SharedLocation } from "../lib/types";
 import { buildRows, byDay } from "../lib/rows";
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import { MessageAttachment } from "./Attachments";
 import { Composer } from "./Composer";
+import { LinkedMessages } from "./LinkedMessages";
 import { LinkPreviews } from "./LinkPreviews";
 import { PollCard } from "./Polls";
 import {
@@ -77,6 +90,7 @@ import {
   IconTrash,
   IconUnread,
 } from "./icons";
+import { useReaderFall } from "./readerFall";
 import { QuickReactions, ReactButton, ReactionChip } from "./Reactions";
 import { LinkCards } from "./Suite";
 import { usePersonCard } from "./PersonCard";
@@ -107,9 +121,11 @@ const FILE_LABEL: Record<string, string> = { image: "Image", file: "Fichier", vi
 const cards = (links: MessageLink[]) => <LinkCards links={links} />;
 
 function MessageContent({ m, roomId, threadRoot }: { m: Message; roomId: string; threadRoot: string | null }) {
-  // Sous le texte : les cartes de la Suite numérique, puis les aperçus joints par l’expéditeur (#16).
-  const after = (links: MessageLink[]) => (
+  // Sous le texte : les messages visés par ses liens (#1814), les cartes de la Suite numérique, puis
+  // les aperçus joints par l’expéditeur (#16).
+  const after = (links: MessageLink[], targets: MessageTarget[]) => (
     <>
+      <LinkedMessages targets={targets} />
       {cards(links)}
       <LinkPreviews eventId={m.eventId} previews={m.linkPreviews} />
     </>
@@ -330,10 +346,12 @@ function ReplyQuote({ reply, roomId, threadRoot }: { reply: ReplyTo; roomId: str
   );
 }
 
+/** Pastilles « Lu par » montrées. Sur téléphone, une seule et « +N » : la place gardée à droite du texte reste petite. */
+const SHOWN_READERS = IS_MOBILE ? 1 : 3;
+
 /** Personnes arrêtées sur ce message : trois pastilles, les autres comptées. */
 function Readers({ m }: { m: Message }) {
-  // Sur téléphone, un seul avatar et « +N » : la place gardée à droite du texte reste petite.
-  const shown = m.readers.slice(0, IS_MOBILE ? 1 : 3);
+  const shown = m.readers.slice(0, SHOWN_READERS);
   const more = m.readersCount - shown.length;
   const unnamed = m.readersCount - m.readers.length;
   // Une infobulle ne peut pas isoler un nom : on y retire ce qui force le sens d’écriture (#333).
@@ -536,9 +554,31 @@ interface ItemProps {
   threadRoot: string | null;
   avatarSize: number;
   onOpenThread?: (m: Message) => void;
+  /** Depuis quand date la dernière réponse du fil : « il y a 5 min ». */
+  threadSince?: string;
 }
 
-export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpenThread }: ItemProps) {
+/** L’appareil qui a chiffré le message (#1730), avec les mots d’Element. */
+const DEVICE_WARNINGS: Record<DeviceWarning, string> = {
+  unsignedDevice: "Chiffré par un appareil non vérifié par son propriétaire.",
+  unknownDevice: "Chiffré par un appareil inconnu ou supprimé.",
+  mismatchedSender: "L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message.",
+};
+
+/**
+ * Une ligne de la conversation. Refaite seulement si ses entrées changent (#1489) : `m` garde son
+ * objet tant que le message est le même (`keepUnchanged`). Ce qui dépend d’autre chose, de l’heure
+ * qu’il est par exemple, se lit donc par `useStore` ou arrive en entrée, comme `threadSince`.
+ */
+export const MessageItem = memo(function MessageItem({
+  m,
+  grouped,
+  roomId,
+  threadRoot,
+  avatarSize,
+  onOpenThread,
+  threadSince,
+}: ItemProps) {
   // Réponses non lues dans le fil de ce message (accusés de lecture du fil).
   const threadUnread = useStore(
     (s) => !threadRoot && !!m.eventId && !!channelById(s, roomId)?.unreadThreads.includes(m.eventId),
@@ -608,7 +648,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
         <span className="thread-count">{plural(m.thread.count, "réponse", "réponses")}</span>
         {threadUnread && <span className="card-new">Nouvelles réponses</span>}
         <span className="thread-last">
-          {m.thread.latestTs ? `Dernière réponse ${formatRelative(m.thread.latestTs)}` : ""}
+          {threadSince ? `Dernière réponse ${threadSince}` : ""}
           {m.thread.latestSender ? sentence` · ${m.thread.latestSender}` : ""}
         </span>
       </button>
@@ -621,11 +661,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
   const keyboard = !IS_MOBILE;
   // Message regroupé : ni nom ni heure au-dessus de lui, « (modifié) » suit alors son texte (#975).
   const editedBelow = grouped && m.edited;
-  const label = grouped
+  const head = grouped
     ? `${id}-who ${id}-when ${editedBelow ? `${id}-edited ` : ""}${id}-text`
     : compact
       ? `${id}-meta ${id}-when ${id}-text`
       : `${id}-meta ${id}-text`;
+  const label = m.deviceWarning ? `${head} ${id}-device` : head;
   return (
     <div
       ref={row}
@@ -722,6 +763,12 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
             apparaît puis disparaît fait bouger le message (#765). Les lecteurs
             d’écran gardent l’état, sans place prise à l’écran. */}
         {m.sendState === "sending" && <span className="sr-only">Envoi…</span>}
+        {m.deviceWarning && (
+          <div id={`${id}-device`} className={`msg-state device${m.deviceWarning === "mismatchedSender" ? " mismatched" : ""}`}>
+            <IconAlert size={12} />
+            {DEVICE_WARNINGS[m.deviceWarning]}
+          </div>
+        )}
         {m.sendState === "failed" && <div className="msg-state failed">Échec de l’envoi</div>}
         {threadLink && reactions}
         {(threadLink || reactions || readers) && (
@@ -803,7 +850,7 @@ export function MessageItem({ m, grouped, roomId, threadRoot, avatarSize, onOpen
       )}
     </div>
   );
-}
+});
 
 interface ListProps {
   roomId: string;
@@ -827,14 +874,20 @@ function NewMessagesLine() {
 
 export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after, onOpenThread, newFrom }: ListProps) {
   const jumps = !threadRoot && !IS_MOBILE;
+  // La même fonction d’un rendu à l’autre : une nouvelle referait toutes les lignes.
+  const latestOpen = useRef(onOpenThread);
+  latestOpen.current = onOpenThread;
+  const openStable = useCallback((m: Message) => latestOpen.current?.(m), []);
+  const firstDay = useRef<HTMLDivElement>(null);
+  useReaderFall(firstDay, `${roomId} ${threadRoot ?? ""}`, items, SHOWN_READERS);
   // Une liste par jour, après son séparateur (RGAA 9.3) : un lecteur d'écran annonce
   // le nombre de messages du jour, et passe de l'un à l'autre.
   return (
     <>
-      {byDay(buildRows(items, after)).map(({ key, day, rows }) => (
+      {byDay(buildRows(items, after)).map(({ key, day, rows }, i) => (
         // Un bloc par jour : son séparateur reste collé en haut de la liste le temps de ses
         // messages, puis le jour suivant le pousse (#954).
-        <div key={key} className="day-group">
+        <div key={key} ref={i === 0 ? firstDay : undefined} className="day-group">
           {day && (
             // Dans un canal, au bureau, un clic sur le jour mène au choix d’une date (#968), comme
             // dans Element. Il reste un séparateur (RGAA 9.3, #954) : à la souris seulement, comme
@@ -866,7 +919,8 @@ export function MessageRows({ roomId, threadRoot, items, avatarSize = 36, after,
                         roomId={roomId}
                         threadRoot={threadRoot}
                         avatarSize={avatarSize}
-                        onOpenThread={onOpenThread}
+                        onOpenThread={onOpenThread && openStable}
+                        threadSince={row.m.thread?.latestTs ? formatRelative(row.m.thread.latestTs) : undefined}
                       />
                     )}
                   </div>
@@ -997,7 +1051,7 @@ export function useArrivedBelow(items: Message[]) {
 
 /** Bonne vitesse pour ramener la conversation en bas : sans glissement si le système le demande. */
 export const scrollBehavior = (): ScrollBehavior =>
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  reducedMotion() ? "auto" : "smooth";
 
 /**
  * Canal ouvert sur un ancien message (#614) : les nouveaux messages n’y arrivent pas. Ce bouton,

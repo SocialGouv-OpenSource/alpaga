@@ -65,7 +65,7 @@ function video() {
   async function open(kind: Kind) {
     opened.push(kind);
     await devices.pass();
-    if (refused.has(kind)) throw new Error("NotAllowedError");
+    if (refused.has(kind)) throw Object.assign(new Error("refus"), { name: "NotAllowedError" });
     const made = track(kind);
     tracks.push(made);
     return made;
@@ -158,9 +158,12 @@ function fake() {
   return { state, rooms, deps, call, told, next };
 }
 
+/** Les deux appareils à l'entrée : ce que la plupart de ces essais suivent. */
+const BOTH = { microphone: true, camera: true };
+
 async function joined() {
   const all = fake();
-  await all.call.join();
+  await all.call.join(BOTH);
   return all;
 }
 
@@ -170,7 +173,7 @@ afterEach(() => vi.useRealTimers());
 it("rien n'est publié avant notre clé et notre présence", async () => {
   const { state, rooms, call, told } = fake();
   state.key = state.inside = false;
-  const joining = call.join();
+  const joining = call.join(BOTH);
   await vi.advanceTimersByTimeAsync(2_000);
   expect(call.phase.name).toBe("joining");
   expect(rooms[0].opened).toEqual([]);
@@ -189,7 +192,7 @@ it("l'entrée dit la durée de chaque étape : salle vidéo, présence, notre cl
   const { state, deps, call } = fake();
   state.key = state.inside = false;
   deps.presence.departed.mockReturnValueOnce(new Promise((resolve) => setTimeout(resolve, 1_000)));
-  const joining = call.join();
+  const joining = call.join(BOTH);
   await vi.advanceTimersByTimeAsync(1_400);
   state.inside = true;
   await vi.advanceTimersByTimeAsync(600);
@@ -203,7 +206,7 @@ it("l'entrée dit la durée de chaque étape : salle vidéo, présence, notre cl
 it("une entrée refusée s'arrête, sans rien publier ni réessayer", async () => {
   const { state, rooms, deps, call, told } = fake();
   state.inside = false;
-  const joining = call.join();
+  const joining = call.join(BOTH);
   await vi.advanceTimersByTimeAsync(400);
   await call.end({ name: "refused", why: "Alpaga refuse." });
   await vi.advanceTimersByTimeAsync(60_000);
@@ -219,7 +222,7 @@ it("une entrée refusée s'arrête, sans rien publier ni réessayer", async () =
 it("une entrée sans réponse finit par être abandonnée", async () => {
   const { state, deps, call } = fake();
   state.inside = false;
-  const joining = call.join();
+  const joining = call.join(BOTH);
   await vi.advanceTimersByTimeAsync(30_000);
   await joining;
   expect(call.phase.name).toBe("lost");
@@ -285,7 +288,7 @@ it("rejoindre attend la fin du départ en cours : rien de lui ne suit la nouvell
   deps.presence.leave.mockImplementation(() => departure);
   deps.presence.departed.mockImplementation(() => departure);
   const left = call.end();
-  const again = call.join();
+  const again = call.join(BOTH);
   await vi.advanceTimersByTimeAsync(2_000);
   expect(call.phase.name).toBe("joining");
   expect(deps.presence.enter).toHaveBeenCalledTimes(1);
@@ -300,7 +303,7 @@ it("un départ qui n'aboutit jamais n'est pas doublé par une entrée : elle le 
   const { deps, call } = await joined();
   await call.end();
   deps.presence.departed.mockImplementation(() => new Promise<void>(() => {}));
-  const again = call.join();
+  const again = call.join(BOTH);
   await vi.advanceTimersByTimeAsync(30_000);
   await again;
   expect(call.phase.name).toBe("lost");
@@ -358,7 +361,7 @@ it("parti pendant qu'il revient, il ne revient pas", async () => {
 it("quitter pendant que le micro s'ouvre : il est arrêté, et la caméra n'est pas demandée", async () => {
   const { rooms, call, next } = fake();
   next((room) => void room.devices.hold());
-  void call.join();
+  void call.join(BOTH);
   await vi.advanceTimersByTimeAsync(400);
   expect(rooms[0].opened).toEqual(["audio"]);
   await call.end();
@@ -371,7 +374,7 @@ it("quitter pendant que le micro s'ouvre : il est arrêté, et la caméra n'est 
 it("quitter pendant la publication : l'appareil est lâché sans attendre le serveur", async () => {
   const { rooms, deps, call, next } = fake();
   next((room) => void room.publishing.hold());
-  void call.join();
+  void call.join(BOTH);
   await vi.advanceTimersByTimeAsync(400);
   expect(rooms[0].live()).toEqual(["audio"]);
   deps.presence.leave.mockImplementation(() => new Promise<void>(() => {}));
@@ -389,7 +392,7 @@ it("quitter : micro et caméra lâchés avant même que le salon ait répondu", 
 it("quitter pendant qu'un appareil rouvert à la main s'ouvre : il est arrêté", async () => {
   const { rooms, call, next } = fake();
   next((room) => room.refused.add("audio"));
-  await call.join();
+  await call.join(BOTH);
   rooms[0].refused.clear();
   rooms[0].devices.hold();
   void call.toggle("microphone");
@@ -416,7 +419,7 @@ it("quitter pendant le retour après une coupure : rien ne reste ouvert ni ne s'
 it("couper le micro pendant qu'il s'ouvre : il n'est pas envoyé", async () => {
   const { rooms, deps, call, next } = fake();
   next((room) => void room.devices.hold());
-  const joining = call.join();
+  const joining = call.join(BOTH);
   await vi.advanceTimersByTimeAsync(400);
   const toggled = call.toggle("microphone");
   rooms[0].devices.release();
@@ -478,7 +481,7 @@ const NO_ENCRYPTION = { name: "lost", why: "Le chiffrement de l’appel ne fonct
 it("le chiffrement ne démarre pas : rien n'est publié ni réessayé, et la page le dit", async () => {
   const { rooms, deps, call, told } = fake();
   deps.connect.mockImplementation(() => Promise.reject(new EncryptionFailed()));
-  await call.join();
+  await call.join(BOTH);
   expect(call.phase).toEqual(NO_ENCRYPTION);
   expect(deps.presence.enter).not.toHaveBeenCalled();
   expect(deps.connect).toHaveBeenCalledTimes(1);
@@ -510,7 +513,7 @@ it("au retour d'une coupure, un chiffrement qui ne démarre pas arrête l'appel 
 it("la panne d'un fil d'avant ne finit pas l'appel suivant", async () => {
   const { deps, call } = await joined();
   await call.end();
-  await call.join();
+  await call.join(BOTH);
   deps.connect.mock.calls[0][0]();
   expect(call.phase.name).toBe("inside");
 });
@@ -518,7 +521,7 @@ it("la panne d'un fil d'avant ne finit pas l'appel suivant", async () => {
 it("notre piste annoncée en clair : tout est coupé et l'appel finit", async () => {
   const { rooms, deps, call, next } = fake();
   next((room) => void (room.announced.encrypted = false));
-  await call.join();
+  await call.join(BOTH);
   await vi.advanceTimersByTimeAsync(100);
   expect(call.phase).toEqual(NO_ENCRYPTION);
   expect(rooms[0].opened).toEqual(["audio"]);
@@ -540,4 +543,31 @@ it("un chiffrement qui change chez un autre est montré aussitôt, sans attendre
   deps.changed.mockClear();
   rooms[0].emit(RoomEvent.ParticipantEncryptionStatusChanged);
   expect(deps.changed).toHaveBeenCalled();
+});
+
+it("à l'entrée, le micro s'ouvre et la caméra reste éteinte", async () => {
+  const { rooms, call } = fake();
+  await call.join();
+  expect(rooms[0].opened).toEqual(["audio"]);
+  expect(call.sending).toEqual({ microphone: true, camera: false });
+});
+
+it("les deux cases décochées : on entre sans rien ouvrir", async () => {
+  const { rooms, call } = fake();
+  await call.join({ microphone: false, camera: false });
+  expect([call.phase.name, rooms[0].opened]).toEqual(["inside", []]);
+});
+
+it("le micro refusé par le système : on entre quand même pour écouter, et la page dit quoi faire", async () => {
+  const { rooms, deps, call, next } = fake();
+  next((room) => room.refused.add("audio"));
+  await call.join();
+  expect(call.phase.name).toBe("inside");
+  expect(call.sending.microphone).toBe(false);
+  expect(call.problem).toContain("Alpaga n’a pas accès au micro\u00a0: on ne vous entend pas.");
+  expect(deps.tell).toHaveBeenLastCalledWith("micro", { ouvert: false });
+  // Le système l'accorde ensuite : « Ouvrir le micro » suffit.
+  rooms[0].refused.clear();
+  await call.toggle("microphone");
+  expect([call.sending.microphone, call.problem]).toEqual([true, ""]);
 });

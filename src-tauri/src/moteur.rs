@@ -15,6 +15,8 @@
 // Le moteur est écrit pour l'app : une partie ne sert pas à la TUI.
 #![allow(dead_code, unused_imports, unused_variables)]
 
+mod heure_locale;
+pub mod heures;
 pub mod identite;
 #[cfg(desktop)]
 pub mod logs;
@@ -23,6 +25,7 @@ pub mod model;
 pub mod notifications;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub mod open_files;
+pub mod rapports;
 pub mod sections;
 pub mod sound;
 pub mod storage;
@@ -41,7 +44,7 @@ mod sans_tauri {
 
     use matrix_sdk::{Room, sync::Notification};
 
-    use crate::{model::RoomsUpdate, notifications::DoNotDisturb};
+    use crate::model::RoomsUpdate;
 
     /// Les alertes de l'app (bannières, pastille, icône de la barre) : sans
     /// valeur possible. Le champ `alerts` du moteur reste `None`, et ses appels
@@ -73,8 +76,8 @@ mod sans_tauri {
             match *self {}
         }
 
-        /// Rappels (#667) : jamais en « Ne pas déranger », jamais de bannière.
-        pub fn do_not_disturb(&self) -> Option<DoNotDisturb> {
+        /// Rappels (#667) : jamais de silence, jamais de bannière.
+        pub fn quiet(&self) -> bool {
             match *self {}
         }
 

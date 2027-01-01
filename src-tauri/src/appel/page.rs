@@ -22,6 +22,10 @@ pub fn files(token_service: &str) -> Vec<Generated> {
     vec![Generated { path: CONFIG, body: config.to_string().into_bytes() }]
 }
 
+/// Une clé d'appel écartée, dite par le moteur à la page : le compte, l'appareil et un motif
+/// fermé ([`crate::matrix::appel::appareils::Discarded::told`]).
+pub const DISCARDED: &str = "fr.gouv.social.alpaga.cle_ecartee";
+
 /// Raccrocher, demandé par l'app à la page.
 pub const HANGUP: &str = "fr.gouv.social.alpaga.raccroche";
 

@@ -40,7 +40,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function shown(kind: "emote" | "notice", body: string): Promise<string> {
+async function shown(kind: "text" | "emote" | "notice", body: string, more: Partial<Message> = {}): Promise<string> {
   const m = {
     id: `${kind}1`,
     eventId: `$${kind}1`,
@@ -54,6 +54,7 @@ async function shown(kind: "emote" | "notice", body: string): Promise<string> {
     reactions: [],
     readers: [],
     readersCount: 0,
+    ...more,
   } as unknown as Message;
   await act(async () => root.render(<MessageItem m={m} grouped={false} roomId="general" threadRoot={null} avatarSize={36} />));
   return container.textContent ?? "";
@@ -67,3 +68,22 @@ for (const kind of ["emote", "notice"] as const) {
     expect(await shown(kind, "> <3 merci\n\nÀ tous")).toContain("<3 merci");
   });
 }
+
+it("l’appareil non vérifié d’un auteur est dit sous le message, et lu avec lui (#1730)", async () => {
+  const warning = "Chiffré par un appareil non vérifié par son propriétaire.";
+  expect(await shown("text", "Bonjour", { deviceWarning: "unsignedDevice" })).toContain(warning);
+  const message = container.querySelector(".msg")!;
+  const read = message.getAttribute("aria-labelledby")!.split(" ");
+  expect(document.getElementById(read[read.length - 1])?.textContent).toBe(warning);
+  // En gris : beaucoup d’agents peuvent ne pas avoir vérifié leur appareil. Le rouge est pour
+  // l’appareil d’un autre compte que l’auteur affiché.
+  const red = () => container.querySelector(".msg-state.device")!.classList.contains("mismatched");
+  expect(red()).toBe(false);
+  await shown("text", "Bonjour", { deviceWarning: "unknownDevice" });
+  expect(red()).toBe(false);
+  await shown("text", "Bonjour", { deviceWarning: "mismatchedSender" });
+  expect(red()).toBe(true);
+  // Vérifié depuis : plus rien, ni à l’écran ni pour le lecteur d’écran.
+  expect(await shown("text", "Bonjour")).not.toContain("appareil");
+  expect(message.getAttribute("aria-labelledby")!.split(" ")).toHaveLength(read.length - 1);
+});

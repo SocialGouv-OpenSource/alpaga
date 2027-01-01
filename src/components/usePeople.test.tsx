@@ -7,7 +7,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enterDemo, getState, loadKnownPeople, onSession, openModal, setUserIgnored } from "../lib/store";
+import { enterDemo, getState, loadKnownPeople, loadMembers, onSession, openChannel, openModal, setUserIgnored } from "../lib/store";
 import type { Person } from "../lib/types";
 import { InviteDialog, NewMessageDialog, QuickSwitcher } from "./Dialogs";
 
@@ -21,6 +21,9 @@ const faux = vi.hoisted(() => {
     membres: [] as unknown[],
     lectures: 0,
     recherches: 0,
+    refuses: [] as string[],
+    /** Ce que répond le rangement dans les messages directs ; null : la démo. */
+    rangement: null as Promise<void> | null,
   };
 });
 
@@ -42,6 +45,13 @@ vi.mock("../lib/demo", async (original) => {
         await pause(faux.attenteMembres);
         return [...(faux.membres as Person[])];
       };
+      const invite = backend.invite;
+      backend.invite = async (salon, p) => {
+        if (faux.refuses.includes(p.userId ?? "")) throw new Error("Tchap a refusé l’invitation.");
+        return invite(salon, p);
+      };
+      const markGroup = backend.markGroup;
+      backend.markGroup = (salon, ids) => faux.rangement ?? markGroup(salon, ids);
       return backend;
     },
   };
@@ -75,7 +85,7 @@ describe("recherches de personnes", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     Element.prototype.scrollIntoView ??= () => {};
     vi.useFakeTimers();
-    Object.assign(faux, { annuaire: [], panne: false, attenteMembres: 0, membres: [ZOE, ALAIN], lectures: 0, recherches: 0 });
+    Object.assign(faux, { annuaire: [], panne: false, attenteMembres: 0, membres: [ZOE, ALAIN], lectures: 0, recherches: 0, refuses: [], rangement: null });
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
@@ -155,6 +165,136 @@ describe("recherches de personnes", () => {
     await attendre(700);
     expect(lignes()).toEqual(["Alain Martin", "Zoé Martin"]);
     expect(titres()).toEqual(["Personnes que vous connaissez", "Annuaire Tchap"]);
+  });
+
+  describe("à plusieurs (#1777)", () => {
+    const bouton = (nom: string) =>
+      [...container.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === nom);
+    const cliquer = (nom: string) => act(async () => bouton(nom)!.click());
+    const nom = () => container.querySelector<HTMLInputElement>("#group-name");
+    const choisies = () => [...container.querySelectorAll(".picked li")].map((l) => l.textContent?.replace(/[\u2066-\u2069]/g, ""));
+    const envoyer = () =>
+      act(async () => void nom()!.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+
+    it("une seule personne : rien ne change, la conversation directe s’ouvre", async () => {
+      await ouvrir(<NewMessageDialog />);
+      await cliquer("Ajouter Karim Benali");
+      expect(nom()).toBeNull();
+      const canaux = getState().channels.length;
+      await cliquer("Ouvrir");
+      await attendre(1_000);
+      const s = getState();
+      expect(s.channels.find((c) => c.id === s.channelId)?.peer).toBe("@kb:demo");
+      expect(s.channels).toHaveLength(canaux);
+    });
+
+    it("deux personnes : la fenêtre le dit, propose les prénoms, puis crée le canal et invite", async () => {
+      await ouvrir(<NewMessageDialog />);
+      await cliquer("Ajouter Karim Benali");
+      await cliquer("Ajouter Marie Lefèvre");
+      expect(choisies()).toEqual(["Karim Benali", "Marie Lefèvre"]);
+      expect(nom()!.value).toMatch(/^Karim, Marie et \S+$/);
+      expect(container.textContent).toMatch(/canal chiffré, sur invitation, avec ces 2 personnes/);
+      expect(container.querySelector(".note.warn")).toBeNull();
+      const propose = nom()!.value;
+      await envoyer();
+      await attendre(3_000);
+      const cree = getState().channels.find((c) => c.name === propose)!;
+      expect(cree).toMatchObject({ kind: "group", encrypted: true, teamIds: [], external: false });
+      expect(getState().channelId).toBe(cree.id);
+      const membres = (await act(async () => {
+        const lus = loadMembers(cree.id);
+        await vi.advanceTimersByTimeAsync(1_000);
+        return lus;
+      })).members;
+      expect(membres.filter((m) => m.invited).map((m) => m.userId)).toEqual(["@kb:demo", "@ml:demo"]);
+      expect(getState().toast ?? "").not.toContain("Le canal est créé");
+    });
+
+    it("les mêmes personnes, dans un autre ordre : la conversation se rouvre ; une de plus, c’est une autre", async () => {
+      await ouvrir(<NewMessageDialog />);
+      await cliquer("Ajouter Karim Benali");
+      await cliquer("Ajouter Marie Lefèvre");
+      await envoyer();
+      await attendre(3_000);
+      const { channelId, channels } = getState();
+      await act(() => openChannel("general", true));
+      await act(async () => root.unmount());
+      root = createRoot(container);
+
+      await ouvrir(<NewMessageDialog />);
+      await cliquer("Ajouter Marie Lefèvre");
+      await cliquer("Ajouter Karim Benali");
+      await attendre(0);
+      expect(nom()).toBeNull();
+      expect(container.textContent).toMatch(/déjà une conversation avec exactement ces 2 personnes/);
+      await cliquer("Ajouter Nadia Haddad");
+      await attendre(0);
+      expect(nom()).not.toBeNull();
+      await cliquer("Retirer Nadia Haddad");
+      await attendre(0);
+      await cliquer("Ouvrir la conversation");
+      await attendre(1_000);
+      expect(getState().channelId).toBe(channelId);
+      expect(getState().channels).toHaveLength(channels.length);
+    });
+
+    it("un externe : l’ouverture définitive se dit ; un nom saisi ne change plus", async () => {
+      faux.annuaire = [{ ...YVES, external: true }];
+      await ouvrir(<NewMessageDialog />);
+      await cliquer("Ajouter Karim Benali");
+      await taper("yves");
+      await attendre(700);
+      await cliquer("Ajouter Yves Martin");
+      // Le champ se vide et reprend le focus, pour la personne suivante.
+      expect(container.querySelector<HTMLInputElement>("#message-q")!.value).toBe("");
+      expect(document.activeElement?.id).toBe("message-q");
+      expect(container.querySelector(".note.warn")?.textContent).toMatch(/ouvert aux externes.*Yves Martin.*définitif/);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(nom(), "Question budget");
+        nom()!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await cliquer("Ajouter Marie Lefèvre");
+      expect(nom()!.value).toBe("Question budget");
+      await cliquer("Retirer Yves Martin");
+      expect(container.querySelector(".note.warn")).toBeNull();
+      expect(document.activeElement?.id).toBe("message-q");
+    });
+
+    it("le rangement tarde : tout le monde est invité sans l’attendre ; refusé, il se dit", async () => {
+      let refuser = (_: Error) => {};
+      faux.rangement = new Promise((_, non) => (refuser = non));
+      await ouvrir(<NewMessageDialog />);
+      await cliquer("Ajouter Karim Benali");
+      await cliquer("Ajouter Marie Lefèvre");
+      await envoyer();
+      await attendre(3_000);
+      const membres = (await act(async () => {
+        const lus = loadMembers(getState().channelId!);
+        await vi.advanceTimersByTimeAsync(1_000);
+        return lus;
+      })).members;
+      expect(membres.filter((m) => m.invited).map((m) => m.userId)).toEqual(["@kb:demo", "@ml:demo"]);
+      expect(getState().toast ?? "").not.toContain("rangé");
+      refuser(new Error("erreur 503"));
+      await attendre(0);
+      expect(getState().toast).toContain("n’a pas pu être rangé");
+    });
+
+    it("une invitation refusée se dit, et le canal n’est pas créé deux fois", async () => {
+      faux.refuses = ["@ml:demo"];
+      await ouvrir(<NewMessageDialog />);
+      await cliquer("Ajouter Karim Benali");
+      await cliquer("Ajouter Marie Lefèvre");
+      const propose = nom()!.value;
+      await envoyer();
+      await envoyer();
+      await attendre(3_000);
+      expect(getState().channels.filter((c) => c.name === propose)).toHaveLength(1);
+      expect(getState().toast).toBe(
+        "Le canal est créé, mais sans Marie Lefèvre : Tchap a refusé l’invitation. Réessayez depuis la liste des membres, par « Inviter ».",
+      );
+    });
   });
 
   it("« Inviter » propose, sans rien taper, les personnes connues qui ne sont pas dans le canal", async () => {
