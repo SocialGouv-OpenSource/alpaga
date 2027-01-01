@@ -268,7 +268,8 @@ const DEMO_UPDATE = "9.9.0";
 /**
  * `?rapports` dans l'adresse (essais, maquettes) : la démo se dit construite avec une adresse de
  * serveur, pour voir l'information et la fenêtre des rapports d'erreur (#1695). Rien ne part sans
- * accord ; avec `?rapports=actifs`, ils partent sauf refus, et un rapport est déjà parti.
+ * accord ; avec `?rapports=actifs`, ils partent sauf refus, et un rapport est déjà parti ; avec
+ * `?rapports=disque-plein`, aucun choix ne s'enregistre.
  */
 function demoReports(): ErrorReports {
   const asked = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("rapports");
@@ -282,11 +283,11 @@ const DEMO_EVENT = JSON.stringify({
   platform: "other",
   level: "fatal",
   release: "alpaga@9.9.0",
-  contexts: { os: { name: "macos", version: "26.2.0" }, device: { arch: "aarch64" } },
+  contexts: { os: { name: "macos", version: "26.2.0" }, device: { arch: "arm64" } },
   exception: {
-    values: [{ type: "panic", stacktrace: { frames: [{ filename: "src/matrix.rs", lineno: 120, colno: 9 }] } }],
+    values: [{ type: "panic", stacktrace: { frames: [{ filename: "src-tauri/src/matrix.rs", lineno: 120, colno: 9 }] } }],
   },
-  fingerprint: ["panic", "src/matrix.rs", "120"],
+  fingerprint: ["panic", "src-tauri/src/matrix.rs", "120"],
 });
 const DEMO_REPORT = `{"event_id":"0123456789abcdef0123456789abcdef"}
 {"length":${DEMO_EVENT.length},"type":"event"}
@@ -2586,6 +2587,7 @@ export function createDemoBackend(): Backend {
     pushers: async () => [],
     errorReports: async () => ({ ...reports }),
     setErrorReports: async (send) => {
+      if (new URLSearchParams(location.search).get("rapports") === "disque-plein") throw new Error("disque plein");
       // Couper efface aussi le dernier rapport parti, comme le moteur.
       reports = { ...reports, choice: send, on: send, last: send ? reports.last : null };
       return { ...reports };

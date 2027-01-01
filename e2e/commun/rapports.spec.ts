@@ -63,6 +63,19 @@ test("après accord seulement : « Non merci » ferme l'information sans perdre 
   await expect(envoyer(page)).not.toBeChecked();
 });
 
+test("un choix qui ne s'enregistre pas se dit, dans l'information et dans la fenêtre", async ({ page, depart }) => {
+  await ouvrirDemo(page, avec(depart, "rapports=disque-plein"));
+  const refus = /Votre choix n’a pas été enregistré\s: disque plein/;
+  await information(page).getByRole("button", { name: "Non merci" }).click();
+  // L'information reste, dans sa zone d'annonce : on peut recommencer.
+  await expect(page.getByRole("status").filter({ hasText: refus })).toBeVisible();
+  await information(page).getByRole("button", { name: "Voir et choisir" }).click();
+  await expect(fenetre(page).getByRole("alert")).toHaveCount(0);
+  await envoyer(page).click();
+  await expect(fenetre(page).getByRole("alert")).toHaveText(refus);
+  await expect(envoyer(page)).not.toBeChecked();
+});
+
 test("envoyés sauf refus : dit une fois, le dernier rapport tel quel, couper l'efface", async ({ page, depart, isMobile }) => {
   await ouvrirDemo(page, avec(depart, "rapports=actifs"));
   await expect(information(page)).toContainText("il envoie un rapport pour aider");
