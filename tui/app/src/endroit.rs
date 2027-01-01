@@ -35,7 +35,7 @@ pub struct Endroit {
 pub(crate) struct Reprise {
     /// L'endroit gardé a servi, ou l'agent a déjà fait autre chose.
     pub(crate) faite: bool,
-    /// Quand un canal a été rouvert.
+    /// Quand un canal a été rouvert, jusqu'à ce que l'endroit puisse se garder de nouveau.
     rouvert: Option<Instant>,
 }
 
@@ -94,8 +94,18 @@ impl Appli {
         self.ouvrir_canal()
     }
 
+    /// Quand l'endroit rouvert pourra se garder, même si rien d'autre n'arrive (#1821).
+    pub fn echeance_de_l_endroit(&self) -> Option<Instant> {
+        self.reprise.rouvert.map(|quand| quand + DELAI)
+    }
+
     /// Met `endroit` à jour, pour que la boucle le garde. `fin` : on quitte.
     pub fn noter_l_endroit(&mut self, maintenant: Instant, fin: bool) {
+        // D'abord, quel que soit l'état de la session : une échéance passée
+        // réveillerait la boucle sans fin.
+        if self.echeance_de_l_endroit().is_some_and(|echeance| maintenant >= echeance) {
+            self.reprise.rouvert = None;
+        }
         let compte = match &self.session {
             Session::LoggedOut { kept: false, .. } => {
                 self.endroit = None;
@@ -104,7 +114,7 @@ impl Appli {
             Session::Ready { user_id, .. } if self.reprise.faite && !self.salons.channels.is_empty() => user_id,
             _ => return,
         };
-        if !fin && self.reprise.rouvert.is_some_and(|quand| maintenant.saturating_duration_since(quand) < DELAI) {
+        if !fin && self.reprise.rouvert.is_some() {
             return;
         }
         let Some(equipe) = self.equipe.clone() else { return };
@@ -253,8 +263,27 @@ mod tests {
         let (mut appli, _) = lancer(endroit("!b", "!projet", true), &liste(&tous(), &[]));
         appli.noter_l_endroit(Instant::now(), false);
         assert_eq!(appli.endroit, None);
-        appli.noter_l_endroit(Instant::now() + DELAI, false);
+        // La boucle s'y réveille seule, et une seule fois.
+        let echeance = appli.echeance_de_l_endroit().expect("une échéance");
+        appli.noter_l_endroit(echeance, false);
         assert_eq!(appli.endroit, endroit("!b", "!projet", true));
+        assert_eq!(appli.echeance_de_l_endroit(), None);
+    }
+
+    /// La session perdue avant l'échéance ne laisse pas la boucle tourner à vide.
+    /// Rien de rouvert : aucune échéance.
+    #[test]
+    fn echeance_sans_session() {
+        let rooms = liste(&tous(), &[]);
+        let (mut appli, _) = lancer(endroit("!b", "!projet", true), &rooms);
+        let echeance = appli.echeance_de_l_endroit().expect("une échéance");
+        appli.recevoir("session", r#"{"kind":"loggedOut","error":"trousseau","kept":true}"#);
+        appli.noter_l_endroit(echeance, false);
+        assert_eq!(appli.echeance_de_l_endroit(), None);
+
+        for garde in [None, endroit("!b", "!projet", false)] {
+            assert_eq!(lancer(garde, &rooms).0.echeance_de_l_endroit(), None);
+        }
     }
 
     /// Une touche avant la liste : l'agent a la main, rien ne s'ouvre sous ses
