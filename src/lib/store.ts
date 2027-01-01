@@ -204,6 +204,8 @@ export type Modal =
   | "bookmark"
   /** Confirmation de la suppression du message `deleting`. */
   | "delete-message"
+  /** Confirmation avant de prévenir tout un grand canal avec « @room » : `roomNotice` (#1827). */
+  | "notify-room"
   /** Créer un sondage dans le canal `modalRoom` (#637). */
   | "poll-create"
   /** La liste des raccourcis clavier (#651), ⌘/ ou Ctrl+/. */
@@ -265,6 +267,16 @@ export interface Editing {
   text: string;
   /** Mentions du message et celles ajoutées : elles redeviennent des liens à l’enregistrement. */
   mentions: MentionRef[];
+}
+
+/** Message qui préviendrait tout un grand canal : il attend une confirmation (#1827). */
+export interface RoomNotice {
+  roomId: string;
+  threadRoot: string | null;
+  /** Texte prêt à partir ; null pour une modification, dont le texte est dans `editing`. */
+  body: string | null;
+  /** Membres prévenus. */
+  count: number;
 }
 
 /**
@@ -419,6 +431,8 @@ export interface State {
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
   replying: Record<string, Replying>;
   deleting: Deleting | null;
+  /** Message ou modification avec « @room », à confirmer (#1827). */
+  roomNotice: RoomNotice | null;
   /** Personnes ignorées par le compte (#783) : leurs identifiants. Lue à l’ouverture d’une fiche ou de « Mon compte ». */
   ignoredUsers: string[];
   /** `ignoredUsers` a été lue, sur le serveur ou sur l’appareil : avant, elle est vide sans que l’on sache (#1582). */
@@ -848,6 +862,7 @@ let state: State = {
   editing: {},
   replying: {},
   deleting: null,
+  roomNotice: null,
   ignoredUsers: [],
   ignoredKnown: false,
   ignoring: null,
@@ -1749,6 +1764,7 @@ function emptyAccount(): Partial<State> {
     editing: {},
     replying: {},
     deleting: null,
+    roomNotice: null,
     ignoredUsers: [],
     ignoredKnown: false,
     ignoring: null,
@@ -4133,7 +4149,36 @@ function writtenText(parsed: ReturnType<typeof parseCommand>): string | null {
   return parsed.arg ? `${parsed.arg} ${SHRUG}` : SHRUG;
 }
 
-export async function send(roomId: string, threadRoot: string | null, body: string) {
+/** À partir de ce nombre de membres, « @room » demande une confirmation (#1827). */
+export const ROOM_NOTICE_MIN = 20;
+
+/** « @room » dans ce texte, hors du code. */
+const saysRoom = (text: string) => !!withMentions(text, []).mentions?.room;
+
+/**
+ * Ce texte préviendrait tout un grand canal : la fenêtre de confirmation s’ouvre, et rien ne part.
+ * Sans le droit de le faire, le serveur ne prévient personne : rien à demander. Droit pas encore
+ * lu : on demande, plutôt que de déranger deux cents personnes par erreur.
+ */
+function asksRoomNotice(roomId: string, threadRoot: string | null, text: string, body: string | null): boolean {
+  const count = channelById(state, roomId)?.memberCount ?? 0;
+  if (count < ROOM_NOTICE_MIN || !saysRoom(text) || state.mentionable[roomId]?.canMentionRoom === false) return false;
+  setState({ roomNotice: { roomId, threadRoot, body, count }, modal: "notify-room", modalRoom: roomId });
+  return true;
+}
+
+/** « Envoyer » dans la confirmation de « @room » (#1827) : le message part, ou la modification s’enregistre. */
+export function confirmRoomNotice() {
+  const notice = state.roomNotice;
+  setState({ roomNotice: null, modal: null, modalRoom: null });
+  if (!notice) return;
+  const { roomId, threadRoot, body } = notice;
+  if (body === null) void saveEdit(tlKey(roomId, threadRoot), true);
+  else void send(roomId, threadRoot, body, true);
+}
+
+/** Envoie le texte et les fichiers joints ; `confirmed` : « @room » a déjà été confirmé. */
+export async function send(roomId: string, threadRoot: string | null, body: string, confirmed = false) {
   const author = account();
   // Ce qui se garde et revient en cas de refus : le texte tapé, avec son « / » ou son « // ».
   const typed = body.trim();
@@ -4146,7 +4191,11 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   if (parsed.kind === "unknown") return notify(unknownCommand(parsed.name));
   const written = writtenText(parsed);
   if (written !== null) text = written;
-  else if (parsed.kind === "command") {
+  // Avant de vider la zone de saisie : « Annuler » laisse le texte et les fichiers. « /me » compte
+  // aussi, le seul autre texte qu’une commande envoie dans ce canal.
+  const shown = written === null && parsed.kind === "command" ? (parsed.command.name === "me" ? parsed.arg : "") : text;
+  if (!confirmed && asksRoomNotice(roomId, threadRoot, shown, body)) return;
+  if (written === null && parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
     // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
     const release = holdText(key, body, refs);
@@ -4776,11 +4825,16 @@ export function cancelEdit(key: string) {
   });
 }
 
-/** Un texte vide ne supprime pas le message : la suppression passe par sa confirmation. */
-export async function saveEdit(key: string) {
+/**
+ * Un texte vide ne supprime pas le message : la suppression passe par sa confirmation. Un « @room »
+ * ajouté demande la sienne (#1827), et la modification reste ouverte ; déjà là, il ne prévient pas
+ * de nouveau.
+ */
+export async function saveEdit(key: string, confirmed = false) {
   const edit = state.editing[key];
   const text = edit?.text.trim();
   if (!edit || !text) return;
+  if (!confirmed && !saysRoom(edit.original) && asksRoomNotice(edit.roomId, edit.threadRoot, text, null)) return;
   cancelEdit(key);
   if (text === edit.original.trim()) return;
   const { markdown, mentions } = withMentions(text, edit.mentions);

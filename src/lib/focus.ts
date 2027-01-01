@@ -219,6 +219,12 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: ()
   }, [ref]);
 }
 
+/** Fin d'une modification sur place : le focus revient à la zone de saisie du bas. */
+export const backToComposer = (key: string) =>
+  requestAnimationFrame(() =>
+    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
+  );
+
 /**
  * Panneau de droite : à l'ouverture, le focus y entre (champ qui le prend de
  * lui-même, sinon le titre) ; à la fermeture, il revient à ce qui l'avait avant.
