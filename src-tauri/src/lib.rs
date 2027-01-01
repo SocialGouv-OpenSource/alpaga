@@ -812,10 +812,11 @@ fn test_notification(alerts: Notifications<'_>) {
     alerts.test();
 }
 
-/// Canal affiché à l'écran (aucun hors de la vue des canaux).
+/// Canal affiché à l'écran (aucun hors de la vue des canaux), et fil ouvert à côté.
 #[tauri::command]
-fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
+fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>, thread: Option<notifications::OpenThread>) {
     alerts.set_active_room(room_id);
+    alerts.set_active_thread(thread);
 }
 
 /// La fenêtre qui appelle suit le thème choisi dans Alpaga (`None` : celui

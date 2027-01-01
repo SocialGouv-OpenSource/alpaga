@@ -446,6 +446,14 @@ pub(crate) struct TestDesk {
     pub in_front: AtomicBool,
 }
 
+/// Le fil ouvert à droite : son canal et le message qui l'a lancé.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenThread {
+    pub room_id: String,
+    pub root_id: String,
+}
+
 #[cfg(not(sans_tauri))]
 pub struct Alerts {
     desk: Desk,
@@ -454,6 +462,8 @@ pub struct Alerts {
     session: Mutex<Option<Session>>,
     /// Canal affiché : pas de bannière pour lui tant que la fenêtre a le focus.
     active_room: Mutex<Option<String>>,
+    /// Le fil ouvert à droite, qui peut être d'un autre canal que celui affiché (#1841).
+    active_thread: Mutex<Option<OpenThread>>,
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
     /// Non-lus d'après la dernière liste des salons, pastille montrée et
@@ -506,6 +516,7 @@ impl Alerts {
             saved: Mutex::new(saved),
             session: Mutex::new(None),
             active_room: Mutex::new(None),
+            active_thread: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
             badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
@@ -649,6 +660,10 @@ impl Alerts {
         *self.active_room.lock().unwrap() = room_id;
     }
 
+    pub fn set_active_thread(&self, thread: Option<OpenThread>) {
+        *self.active_thread.lock().unwrap() = thread;
+    }
+
     /// Début d'une synchronisation : ce qui la précède n'est pas signalé.
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
@@ -710,6 +725,7 @@ impl Alerts {
     pub fn session_ended(&self) {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
+        *self.active_thread.lock().unwrap() = None;
         self.seen.lock().unwrap().clear();
         // Verrou tenu jusqu'à l'envoi, comme dans `set_badge` : la remise à
         // zéro part la dernière, et un compte encore en route n'y change plus
@@ -817,7 +833,9 @@ impl Alerts {
                 if !wants_banner(&notification.actions, &room, raw).await {
                     return false;
                 }
-                if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
+                if self.on_screen(&room_id, thread_root(&event).as_deref())
+                    || !self.first_time(event.event_id().as_str())
+                {
                     return false;
                 }
                 // Réveil en arrière-plan : rien pour un canal déjà lu ailleurs.
@@ -876,11 +894,14 @@ impl Alerts {
             .is_some_and(|s| s.started.elapsed() >= INVITE_GRACE && !s.known.contains(room_id))
     }
 
-    /// Le canal est sous les yeux de la personne.
-    fn on_screen(&self, room_id: &str) -> bool {
-        if self.active_room.lock().unwrap().as_deref() != Some(room_id) {
+    /// Le canal est sous les yeux de la personne, ou le fil où arrive ce message.
+    fn on_screen(&self, room_id: &str, thread: Option<&str>) -> bool {
+        let channel = self.active_room.lock().unwrap().as_deref() == Some(room_id);
+        let open = self.active_thread.lock().unwrap();
+        if !channel && !open.as_ref().is_some_and(|open| open.room_id == room_id && thread == Some(&*open.root_id)) {
             return false;
         }
+        drop(open);
         #[cfg(test)]
         if let Desk::Test(desk) = &self.desk {
             return desk.in_front.load(Ordering::Relaxed);

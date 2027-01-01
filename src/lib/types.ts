@@ -1141,7 +1141,8 @@ export interface Backend {
   removeAvatar(): Promise<void>;
   setRedList(hidden: boolean): Promise<void>;
   /** Canal à l’écran : pas de notification pour lui tant que la fenêtre a le focus. */
-  setActiveRoom(roomId: string | null): Promise<void>;
+  /** Le canal et le fil à l’écran. Le fil peut être d’un autre canal (#1841). */
+  setActiveRoom(roomId: string | null, thread: { roomId: string; rootId: string } | null): Promise<void>;
   /** Création de canal (absente d’un moteur qui ne la gère pas). */
   createChannel?(input: NewChannel): Promise<string>;
   /** Conversation directe déjà ouverte avec cette personne (à deux), s’il y en a une. */

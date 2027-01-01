@@ -3552,11 +3552,16 @@ impl MatrixService {
             place.insert(TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
             self.spawn_in_session(self.clone().load_names(timeline, thread_root.clone()));
         }
+        // Abonnement au salon ouvert, comme dans Element X : la
+        // synchronisation y envoie plus de messages récents et l'état
+        // affiché à l'écran, dont la liste des messages épinglés. Le salon
+        // d'un fil resté ouvert à côté d'un autre canal garde le sien (#1841).
+        if thread_root.is_none() || !active.timelines.contains_key(&room_id) {
+            let shown = Self::rooms_to_follow(active, room.room_id());
+            let shown: Vec<&RoomId> = shown.iter().map(|id| &**id).collect();
+            active.sync.room_list_service().set_room_subscriptions(&shown).await;
+        }
         if thread_root.is_none() {
-            // Abonnement au salon ouvert, comme dans Element X : la
-            // synchronisation y envoie plus de messages récents et l'état
-            // affiché à l'écran, dont la liste des messages épinglés.
-            active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             self.spawn_in_session(self.clone().refresh_threads(room.clone()));
             self.spawn_in_session(self.clone().open_pins(room.clone()));
             if !self.on_other_server()
@@ -3626,7 +3631,8 @@ impl MatrixService {
             for handle in [main, pins].into_iter().flatten() {
                 handle.abort();
             }
-            if thread_root.is_none()
+            // Le canal ou l'un de ses fils reste ouvert : l'abonnement aussi (#1841).
+            if !Self::room_is_open(active, &room_id)
                 && let Ok(id) = RoomId::parse(&room_id)
             {
                 active.sync.room_list_service().remove_room_subscriptions(&[&id]);
@@ -3726,6 +3732,13 @@ impl MatrixService {
                 }
             }
         }
+    }
+
+    /// Les salons à suivre de près quand `opened` s'ouvre : lui, et ceux des fils ouverts.
+    fn rooms_to_follow(active: &Active, opened: &RoomId) -> Vec<OwnedRoomId> {
+        let threads = active.timelines.iter().filter(|(key, _)| key.contains('|'));
+        let others = threads.map(|(_, handle)| handle.timeline.room().room_id()).filter(|id| *id != opened);
+        std::iter::once(opened).chain(others).map(ToOwned::to_owned).collect()
     }
 
     /// Le salon a une timeline ouverte, ou en train de s'ouvrir (#1549) : le canal, autour d'un
