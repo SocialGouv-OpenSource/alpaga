@@ -192,6 +192,31 @@ describe("brouillons gardés par le moteur", () => {
       expect(direct()).toEqual([]);
       expect(store.draftList(store.getState())).toEqual([]);
     });
+
+    it("la conversation créée entre-temps : rangé dans le canal tout de suite, puis effacé d'ici", async () => {
+      let store = await freshPage();
+      const { id, peer } = store.getState().channels.find((c) => c.kind === "dm" && c.peer && !c.invited)!;
+      const person = { ...lea, userId: peer! };
+      const key = store.directKey(person.userId);
+      sessionStorage.setItem("alpaga.demo.directDrafts", JSON.stringify([{ person, text: "Premier message" }]));
+      store = await freshPage();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState().drafts[key]).toBe("Premier message");
+      const order: string[] = [];
+      const write = Storage.prototype.setItem;
+      const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+        order.push(name);
+        write.call(this, name, value);
+      });
+      expect(await store.messagePerson(person)).toBe(id);
+      // Sans attendre la fin de la frappe : l'arrêt de l'app ne perd rien.
+      await vi.advanceTimersByTimeAsync(0);
+      spy.mockRestore();
+      expect(kept()[id]?.text).toBe("Premier message");
+      expect(store.getState().drafts[key]).toBe("");
+      expect(direct()).toEqual([]);
+      expect(order.filter((name) => name.endsWith("rafts"))).toEqual([KEY, "alpaga.demo.directDrafts"]);
+    });
   });
 });
 

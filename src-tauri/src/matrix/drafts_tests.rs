@@ -8,7 +8,7 @@ use std::{fs, path::Path};
 use crate::model::Person;
 
 use super::{
-    drafts::{DirectDraft, Draft},
+    drafts::{DIRECT_KEY, DirectDraft, Draft},
     messages_tests::{ROOM, session_with_room},
 };
 
@@ -88,6 +88,13 @@ async fn un_premier_message_se_garde_avec_la_personne() {
     save(&paul, None).await.unwrap();
     save(&lea, Some(" \n")).await.unwrap();
     assert_eq!(service.clone().direct_drafts().await.unwrap(), []);
+
+    // Une liste illisible n'empêche pas de garder la suite.
+    let client = service.client().await.unwrap();
+    client.state_store().set_custom_value_no_read(DIRECT_KEY, b"illisible".to_vec()).await.unwrap();
+    assert!(service.clone().direct_drafts().await.is_err());
+    save(&lea, Some("De nouveau")).await.unwrap();
+    assert_eq!(service.clone().direct_drafts().await.unwrap(), [kept(&lea, "De nouveau")]);
 
     // Une adresse sans compte, ou un identifiant qui n'en est pas un : refusés.
     assert!(save(&person(None), Some("Bonjour")).await.is_err());

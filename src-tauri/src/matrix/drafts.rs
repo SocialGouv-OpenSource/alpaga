@@ -17,7 +17,7 @@ use super::{Arc, Context, EventId, MatrixService, OwnedEventId, Result, RoomId, 
 use crate::model::Person;
 
 /// Brouillons des conversations directes pas encore créées, chiffrés.
-const DIRECT_KEY: &[u8] = b"alpaga.direct_drafts";
+pub(super) const DIRECT_KEY: &[u8] = b"alpaga.direct_drafts";
 
 /// Le brouillon d'une zone de saisie, tel que l'interface le garde.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -85,7 +85,11 @@ impl MatrixService {
     pub async fn direct_draft_save(self: Arc<Self>, person: Person, text: Option<String>) -> Result<()> {
         UserId::parse(person.user_id.as_deref().context("personne sans compte")?)?;
         let store = self.saved_store().await?;
-        let mut list: Vec<DirectDraft> = store.read_value(DIRECT_KEY).await?;
+        // Illisible, la liste repart de rien : sinon plus aucun premier message ne se garderait.
+        let mut list: Vec<DirectDraft> = store.read_value(DIRECT_KEY).await.unwrap_or_else(|e| {
+            tracing::warn!("premiers messages illisibles, remplacés : {e:#}");
+            Vec::new()
+        });
         list.retain(|kept| kept.person.user_id != person.user_id);
         if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
             list.push(DirectDraft { person, text });

@@ -5630,6 +5630,8 @@ export async function messagePerson(person: Person): Promise<string | null> {
     const started = state.drafts[directKey(userId)];
     if (started?.trim()) {
       await appendDraft(roomId, started);
+      // Rangé dans le canal avant d’être effacé d’ici : Alpaga peut se fermer entre les deux.
+      writeDraft(tlKey(roomId, null));
       setDraft(directKey(userId), "");
     }
     return roomId;
