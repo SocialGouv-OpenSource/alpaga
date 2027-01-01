@@ -5,8 +5,10 @@
 use crate::matrix::session_tests::mock_server;
 use std::{fs, path::Path};
 
+use crate::model::Person;
+
 use super::{
-    drafts::Draft,
+    drafts::{DirectDraft, Draft},
     messages_tests::{ROOM, session_with_room},
 };
 
@@ -52,6 +54,46 @@ async fn un_brouillon_par_canal_et_par_fil() {
     assert!(load(Some("pas-un-evenement")).await.is_err());
 }
 
+fn person(user_id: Option<&str>) -> Person {
+    Person {
+        user_id: user_id.map(str::to_owned),
+        name: "Léa Exemple".to_owned(),
+        avatar: None,
+        email: None,
+        external: false,
+    }
+}
+
+/// Conversation directe pas encore créée (#1655) : pas de salon, le brouillon est gardé
+/// avec la personne.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_premier_message_se_garde_avec_la_personne() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let service = &bench.service;
+    let (lea, paul) = (person(Some("@lea:localhost")), person(Some("@paul:localhost")));
+    let kept = |person: &Person, text: &str| DirectDraft { person: person.clone(), text: text.to_owned() };
+    let save = |person: &Person, text: Option<&str>| {
+        service.clone().direct_draft_save(person.clone(), text.map(str::to_owned))
+    };
+    assert_eq!(service.clone().direct_drafts().await.unwrap(), []);
+
+    // Un par personne : le dernier texte remplace le précédent.
+    save(&lea, Some("Bonj")).await.unwrap();
+    save(&paul, Some("Salut")).await.unwrap();
+    save(&lea, Some("Bonjour")).await.unwrap();
+    assert_eq!(service.clone().direct_drafts().await.unwrap(), [kept(&paul, "Salut"), kept(&lea, "Bonjour")]);
+
+    // Envoyé, ou vidé : effacé.
+    save(&paul, None).await.unwrap();
+    save(&lea, Some(" \n")).await.unwrap();
+    assert_eq!(service.clone().direct_drafts().await.unwrap(), []);
+
+    // Une adresse sans compte, ou un identifiant qui n'en est pas un : refusés.
+    assert!(save(&person(None), Some("Bonjour")).await.is_err());
+    assert!(save(&person(Some("lea")), Some("Bonjour")).await.is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_brouillon_est_chiffre_dans_la_base() {
     let server = mock_server().await;
@@ -59,6 +101,8 @@ async fn le_brouillon_est_chiffre_dans_la_base() {
     let text = "Brouillon confidentiel du ticket 317";
     bench.service.clone().draft_save(ROOM.to_owned(), None, Some(draft(text, None))).await.unwrap();
     assert_eq!(bench.service.clone().draft_load(ROOM.to_owned(), None).await.unwrap(), Some(draft(text, None)));
+    // Celui d'une conversation pas encore créée (#1655), que la base ne chiffre pas d'elle-même.
+    bench.service.clone().direct_draft_save(person(Some("@lea:localhost")), Some(text.to_owned())).await.unwrap();
 
     // Aucun fichier de la base, journal et index de recherche compris, ne
     // contient le texte en clair. L'index (#677) écrit et retire des fichiers
