@@ -144,6 +144,7 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { usePeople } from "./usePeople";
@@ -2561,7 +2562,29 @@ function IgnoredPeople() {
   );
 }
 
+/**
+ * La fenêtre ouverte. Si elle ne s’affiche pas, une autre le dit à sa place et se ferme comme elle
+ * (#1694) : sans cela elle emporterait l’app, et reviendrait à chaque « Réessayer ».
+ */
 export function Modals() {
+  const modal = useStore((s) => s.modal);
+  return (
+    <Protection
+      subject="Cette fenêtre"
+      watch={modal}
+      close={{ label: "Fermer", run: closeModal }}
+      frame={(content) => (
+        <Overlay label="Fenêtre en erreur">
+          <div className="dialog">{content}</div>
+        </Overlay>
+      )}
+    >
+      <OpenModal />
+    </Protection>
+  );
+}
+
+function OpenModal() {
   const modal = useStore((s) => s.modal);
   if (modal === "switcher") return <QuickSwitcher />;
   if (modal === "browse") return <BrowseDialog />;

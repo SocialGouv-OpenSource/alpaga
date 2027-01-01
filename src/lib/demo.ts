@@ -202,6 +202,12 @@ const SOUND_GONE = typeof location !== "undefined" && new URLSearchParams(locati
 const MARKED_UNREAD = typeof location !== "undefined" && new URLSearchParams(location.search).has("marque-non-lu");
 
 /**
+ * `?reponse-fil` dans l'adresse (essais, maquettes) : #café a une nouvelle réponse dans un fil où
+ * l'on n'a pas participé, pour voir son point (#1740).
+ */
+const THREAD_REPLY = typeof location !== "undefined" && new URLSearchParams(location.search).has("reponse-fil");
+
+/**
  * `?envoi-lent` dans l'adresse (essais, maquettes) : un message met deux secondes à entrer dans
  * la conversation, comme derrière un autre qui attend son aperçu (#1631). `?refus-envoi` : après
  * ces deux secondes, il est refusé. Avec `=signal`, pour un essai qui ne dépende pas de la
@@ -1302,6 +1308,8 @@ export function createDemoBackend(): Backend {
   const upgrade = REPLACED ? replacedChannels() : null;
   if (upgrade) channels.push(upgrade[0]);
   if (MARKED_UNREAD) for (const c of channels) if (c.id === "dm-kb") c.unread = true;
+  const cafe = channels.find((c) => c.id === "cafe");
+  if (THREAD_REPLY && cafe) Object.assign(cafe, { unreadThreads: ["$fil-cafe"], unreadThreadTs: { "$fil-cafe": Date.now() } });
   const browseOnly = browseOnlyChannels();
   if (upgrade) browseOnly.push(upgrade[1]);
   /** Personnes ignorées par le compte de démo (#783). */

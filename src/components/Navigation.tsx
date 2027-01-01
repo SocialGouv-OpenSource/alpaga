@@ -12,6 +12,7 @@ import {
   byName,
   byRecency,
   hasDraft,
+  hasOtherReplies,
   inTeam,
   isDirect,
   isExternal,
@@ -656,6 +657,10 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
   const count = quiet || c.invited ? 0 : (c.unreadCount ?? 0);
   // Appel de groupe en cours (#1160) : visible même en sourdine, et jamais un non-lu.
   const call = c.invited ? 0 : (c.callParticipants ?? 0);
+  // Réponses dans un fil où l'on n'a pas participé (#1740) : un point plus petit, sans gras. Une
+  // pastille ou le point d'un non-lu passe avant.
+  const otherReplies = useStore((s) => hasOtherReplies(s, c));
+  const replies = otherReplies && !unread && mentions === 0 && count === 0;
   // Salon lu : en retrait, pour que les non-lus ressortent d'un coup d'œil (#358).
   const classes = [
     "srow",
@@ -684,7 +689,7 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         type="button"
         className={classes}
         aria-current={active ? "page" : undefined}
-        aria-label={channelRowLabel(c, external, draft, call)}
+        aria-label={channelRowLabel(c, external, draft, call, replies)}
         onClick={() => openChannel(c.id, true)}
         // Glisser vers une section (#743), comme dans Mattermost. Au clavier : « Ranger dans »,
         // dans le menu « … » de la rangée.
@@ -732,7 +737,11 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         ) : (
           // Non lu sans nombre (réponses de fil seules d'un canal, salon ou conversation
           // privée marqués non lus) : un point. Le nom de la rangée dit déjà « non lu ».
-          unread && <span className="srow-dot" aria-hidden="true" />
+          unread ? (
+            <span className="srow-dot" aria-hidden="true" />
+          ) : (
+            replies && <span className="srow-dot replies" aria-hidden="true" title="Nouvelles réponses dans un fil" />
+          )
         )}
       </button>
       {!c.invited && (
@@ -760,6 +769,8 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
 /** Où ranger un canal : Favoris, une section, Canaux, Basse priorité. Une seule place à la fois. */
 function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
   const c = useStore((s) => channelById(s, menu.channelId));
+  // Un non-lu, une mention, ou le point des réponses de fil (#1740) : il y a de quoi marquer lu.
+  const toRead = useStore((s) => !!c && (c.unread || c.mentions > 0 || hasOtherReplies(s, c)));
   const sections = useStore((s) => s.sections);
   const order = useStore(sectionOrderOf);
   const ref = useRef<HTMLDivElement>(null);
@@ -906,11 +917,11 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
             className="menu-item"
             onClick={() => {
               onClose();
-              void setChannelUnread(c.id, !(c.unread || c.mentions > 0));
+              void setChannelUnread(c.id, !toRead);
             }}
           >
             <span className="menu-check" />
-            {c.unread || c.mentions > 0 ? "Marquer comme lu" : "Marquer comme non lu"}
+            {toRead ? "Marquer comme lu" : "Marquer comme non lu"}
           </button>
         </>
       )}
