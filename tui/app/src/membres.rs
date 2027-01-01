@@ -11,6 +11,7 @@ use serde::Deserialize;
 use crate::{
     canaux::plier,
     etat::{Action, Appli, Direct, Personne, Session},
+    inviter::Droits,
     mentionner::Mentionnables,
     vue::{fenetre, groupes, nom_du_canal},
 };
@@ -53,6 +54,11 @@ struct Recus {
     /// Droit de prévenir tout le canal par `@room`.
     #[serde(default)]
     can_mention_room: bool,
+    /// Droit d'inviter, et canal ouvert aux externes (#1625).
+    #[serde(default)]
+    can_invite: bool,
+    #[serde(default)]
+    external_allowed: bool,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +90,12 @@ impl Appli {
                 tout_le_canal: recus.can_mention_room,
             });
         }
+        let droits = recus.members.clone().map(|membres| Droits {
+            membres,
+            inviter: recus.can_invite,
+            externes: recus.external_allowed,
+        });
+        self.droits_d_inviter(&recus.room_id, droits);
         self.membres_du_depart(&recus.room_id, recus.members.as_deref());
         let Some(membres) = self.membres.as_mut().filter(|m| m.room_id == recus.room_id) else { return };
         membres.erreur = recus.members.is_none();
@@ -114,6 +126,10 @@ impl Appli {
                 membres.texte.push(c);
                 membres.choisi = 0;
             }
+            KeyCode::Tab => {
+                let room_id = self.membres.take()?.room_id;
+                return self.ouvrir_l_invitation(room_id);
+            }
             // Écrire à cette personne : la conversation directe (#934).
             KeyCode::Enter => {
                 let membre = (*membres.visibles().get(membres.choisi)?).clone();
@@ -122,8 +138,12 @@ impl Appli {
                 }
                 self.membres = None;
                 let user_id = membre.user_id.clone();
-                let personne =
-                    Personne { user_id: Some(membre.user_id), name: membre.name.clone(), external: membre.external };
+                let personne = Personne {
+                    user_id: Some(membre.user_id),
+                    name: membre.name.clone(),
+                    external: membre.external,
+                    email: None,
+                };
                 self.direct = Some(Direct {
                     texte: membre.name.clone(),
                     cherche: Some(membre.name),
@@ -187,7 +207,9 @@ pub(crate) fn dessiner(frame: &mut Frame, appli: &Appli, membres: &Membres) {
         Some(liste) => format!("Membres : {} ({})", nom_du_canal(appli, &membres.room_id), liste.len()),
         None => format!("Membres : {}", nom_du_canal(appli, &membres.room_id)),
     };
-    let consigne = Line::from(groupes(&["Entrée : lui écrire", "↑ ↓ : choisir", "Échap : fermer"]).dim());
+    let consigne = Line::from(
+        groupes(&["Entrée : lui écrire", "Tab : inviter quelqu’un", "↑ ↓ : choisir", "Échap : fermer"]).dim(),
+    );
     fenetre(frame, &titre, lignes, consigne);
 }
 

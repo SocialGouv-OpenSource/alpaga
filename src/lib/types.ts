@@ -34,7 +34,8 @@ export type SessionState =
    * de la personne, sans ouvrir la session. Aucun autre champ : l’écran ne dépend de rien du compte.
    */
   | { kind: "rescue" }
-  | { kind: "needsRecovery"; userId: string; error?: string | null }
+  /** `otherServer` : comme pour `ready`, l’écran ne parle pas de Tchap (#1726). */
+  | { kind: "needsRecovery"; userId: string; error?: string | null; otherServer?: boolean }
   /**
    * `keysMissing` : le compte a une sauvegarde des clés que cet appareil ne sait pas ouvrir (#551) ;
    * même vérifié, il ne déchiffre pas l’ancien historique sans la clé de récupération.
@@ -212,6 +213,9 @@ export type MessageKind =
   | "poll"
   | "other";
 
+/** Messages qu’on peut épingler : du texte ou un fichier, pas un message supprimé ou illisible. */
+export const PINNABLE = new Set<MessageKind>(["text", "notice", "emote", "image", "file", "video", "audio"]);
+
 /** Position partagée (`m.location`, #782), lue par le moteur dans son adresse `geo:`. */
 export interface SharedLocation {
   latitude: number;
@@ -274,8 +278,11 @@ export interface Attachment {
   height: number | null;
 }
 
-/** Verdict de l’antivirus de Tchap sur une pièce jointe. */
-export type MediaVerdict = "clean" | "blocked";
+/**
+ * Verdict de l’antivirus de Tchap sur une pièce jointe. Un serveur hors Tchap n’en a pas
+ * (#1724) : « unscanned » avant le clic de la personne, « accepted » après.
+ */
+export type MediaVerdict = "clean" | "blocked" | "unscanned" | "accepted";
 
 /** Personne dont le dernier accusé de lecture porte sur un message. */
 export interface Reader {
@@ -374,6 +381,8 @@ export interface PinsUpdate {
   items: Message[];
   /** L’utilisateur peut épingler (sur Tchap, par défaut : les administrateurs du canal). */
   canPin: boolean;
+  /** La lecture est finie : chaque épinglé du canal est dans `items`. Faux tant qu’il en manque un (#1382). */
+  complete: boolean;
 }
 
 /** Droits de suppression dans un canal, d’après ses niveaux de pouvoir Matrix. */
@@ -501,6 +510,8 @@ export interface SasEmoji {
 
 /** Étape de la vérification de cette session depuis un autre appareil. */
 export type VerificationUpdate =
+  /** Demande d’un autre appareil du compte (#1725), sous le nom qu’il se donne. */
+  | { stage: "received"; device: string }
   | { stage: "requested" }
   | { stage: "accepted" }
   | { stage: "emojis"; emojis: SasEmoji[] }
@@ -550,6 +561,8 @@ export interface BackendEvents {
   timeline(update: TimelineUpdate): void;
   /** Messages épinglés du canal ouvert. */
   pins(update: PinsUpdate): void;
+  /** Les droits d’un salon ouvert ont changé (#1681) : un rôle donné ou retiré pendant la visite. */
+  rightsChanged(roomId: string): void;
   roomMeta(meta: RoomMeta): void;
   verification(update: VerificationUpdate): void;
   /** Clic sur une notification système : ouvrir ce canal. */
@@ -570,6 +583,8 @@ export interface BackendEvents {
   notificationSound(cue: SoundCue): void;
   /** Synthèse (#1018) : son état a changé (exécution lancée ou finie, synthèse écrite, réglage). */
   digest(state: DigestState): void;
+  /** Moteur de synthèse (#1023) : avancée de son téléchargement. */
+  iterionProgress(progress: EngineProgress): void;
   /** Message du moteur pour un bandeau : un refus tardif du serveur, par exemple. */
   notice(message: string): void;
   /** Avancée de l’envoi d’un fichier joint. */
@@ -683,12 +698,36 @@ export interface Reminder {
 /** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
 export interface DigestService {
   baseUrl: string;
+  /** Vide tant qu’aucun n’est choisi : le moteur le choisit à la confirmation de la clé (#1670). */
   model: string;
   effort: string | null;
 }
 
-/** Canaux que la synthèse a le droit de lire : ceux choisis, ou tous, ceux à venir compris. */
-export type DigestScope = { kind: "selected"; rooms: string[] } | { kind: "all"; includeDirect: boolean };
+/** Un modèle que le service propose (#1670). */
+export interface DigestModel {
+  id: string;
+  /** Il sait appeler un outil, ce que la synthèse lui demande ; `null` : le service ne le dit pas. */
+  tools: boolean | null;
+}
+
+/** Les modèles que le service propose, et le DeepSeek à préférer à celui choisi ; `null` : aucun. */
+export interface DigestModels {
+  models: DigestModel[];
+  suggested: string | null;
+}
+
+/**
+ * Canaux que la synthèse a le droit de lire : ceux choisis, ou « Tous ». En « Tous », `rooms` sont
+ * les canaux admis au moment du choix, rangés par le moteur ; un canal rejoint ensuite attend
+ * d’être ajouté, ou écarté (`dismissed`).
+ */
+export type DigestScope = { kind: "selected"; rooms: string[] } | { kind: "all"; rooms: string[]; dismissed: string[] };
+
+/**
+ * Les canaux envoyés au moteur : au passage à « Tous », les canaux admis que la fenêtre a montrés,
+ * que le moteur vérifie un à un ; ensuite, les réglages reçus, tels quels.
+ */
+export type DigestScopeSent = DigestScope | { kind: "all"; rooms: string[] };
 
 /** Quand le moteur écrit une synthèse : à la demande, toutes les `hours` heures, ou chaque jour à l’heure `at`. */
 export type DigestSchedule = { kind: "manual" } | { kind: "every"; hours: number } | { kind: "daily"; at: string };
@@ -714,6 +753,9 @@ export interface DigestConfig {
   /** Une bannière à chaque synthèse. */
   banner: boolean;
 }
+
+/** Les réglages tels que la page les envoie au moteur (`digestConfigure`, `digestPreview`). */
+export type DigestConfigSent = Omit<DigestConfig, "scope"> & { scope: DigestScopeSent };
 
 /** Message d’où vient un point d’une synthèse : de quoi l’afficher et l’ouvrir. */
 export interface DigestSource {
@@ -748,7 +790,7 @@ export interface DigestEntry {
   /** Combien de canaux et de messages ont été lus. */
   rooms: number;
   messages: number;
-  /** Des messages ont été laissés de côté, faute de place. */
+  /** Des messages sont restés hors de la synthèse : faute de place, ou la lecture d’un canal arrêtée avant son repère. */
   truncated: boolean;
 }
 
@@ -759,20 +801,66 @@ export interface DigestRun {
   found: boolean;
 }
 
-/** La Synthèse (#1018), telle que le moteur la connaît. */
+/**
+ * Pourquoi la synthèse ne lit pas un salon : le compte ne l’a pas rejoint, c’est un espace, un
+ * message direct, un salon ouvert aux externes, ou sa règle d’accès n’est pas connue.
+ */
+export type DigestExclusion = "notJoined" | "space" | "direct" | "external" | "unknownRule";
+
+/** Un salon rejoint, et ce qui empêche la synthèse de le lire : `null` si elle le peut. */
+export interface DigestJoinedRoom {
+  roomId: string;
+  exclusion: DigestExclusion | null;
+}
+
+/** Un canal des réglages que la synthèse ne lit pas, et pourquoi. */
+export interface DigestExcludedRoom {
+  roomId: string;
+  reason: DigestExclusion;
+}
+
+/** La Synthèse (#1018), telle que le moteur la connaît. La clé du service n’y est jamais. */
 export interface DigestState {
   /** Le compte dont c’est l’état : un événement d’un autre compte que celui de la session est laissé. */
   userId: string;
   available: boolean;
   enabled: boolean;
+  /** Une clé sert l’adresse des réglages, et cette adresse est confirmée. */
   hasKey: boolean;
+  /**
+   * L’adresse qui attend la fenêtre de confirmation, où l’agent confirme l’adresse et saisit la
+   * clé : à confirmer, ou déjà confirmée et en attente d’une nouvelle clé.
+   */
+  pendingAddress: string | null;
   config: DigestConfig | null;
+  /** Les salons rejoints, hors espaces, et si la synthèse peut les lire : la page ne refait pas ce jugement. */
+  joinedRooms: DigestJoinedRoom[];
+  /** « Tous » : les canaux admis rejoints depuis, ni ajoutés ni écartés. */
+  pendingRooms: string[];
+  /** Les canaux des réglages que la synthèse ne lit pas, à cette lecture. */
+  excludedRooms: DigestExcludedRoom[];
   /** De la plus ancienne à la plus récente. */
   entries: DigestEntry[];
   running: boolean;
   lastRun: DigestRun | null;
   /** Date (ms) jusqu’à laquelle l’agent a vu les synthèses : non lue si `entry.ts > seen`. */
   seen: number;
+}
+
+/** Le moteur de synthèse, un programme à part que l’app télécharge (#1018). */
+export interface Engine {
+  /** Faux sur le téléphone, et sur un système sans moteur. */
+  supported: boolean;
+  version: string;
+  /** Taille du téléchargement, en octets. */
+  size: number;
+  installed: boolean;
+}
+
+/** Avancée du téléchargement du moteur de synthèse, en octets. */
+export interface EngineProgress {
+  downloaded: number;
+  total: number;
 }
 
 /** Avancée de l’envoi d’un fichier joint, de 0 à 100. */
@@ -795,6 +883,8 @@ export interface Backend {
   previewSrc(eventId: string, index: number): string | null;
   /** Verdict de l’antivirus de Tchap sur la pièce jointe d’un message affiché. */
   mediaScan(eventId: string): Promise<MediaVerdict>;
+  /** Hors Tchap (#1724) : la personne a cliqué pour avoir cette pièce jointe, non analysée. Refusé sur Tchap. */
+  mediaAccept(eventId: string): Promise<MediaVerdict>;
   /** Image entière d’un message, après le feu vert de l’antivirus (copie). */
   mediaImage(eventId: string): Promise<ArrayBuffer>;
   /** Son ou vidéo d’un message, après le feu vert de l’antivirus, à lire en mémoire (#779). */
@@ -832,6 +922,8 @@ export interface Backend {
   openAnyway(): Promise<void>;
   /** Vérification depuis un autre appareil, par comparaison d'emojis. */
   verificationStart(): Promise<void>;
+  /** « Accepter » une demande reçue d’un autre appareil (#1725). */
+  verificationAccept(): Promise<void>;
   verificationConfirm(): Promise<void>;
   verificationMismatch(): Promise<void>;
   verificationCancel(): Promise<void>;
@@ -919,6 +1011,31 @@ export interface Backend {
   digestSeen(ts: number): Promise<DigestState>;
   /** Écrit une synthèse maintenant ; rend l’état une fois l’exécution finie. */
   digestRunNow(): Promise<DigestState>;
+  /**
+   * Enregistre les réglages et active la Synthèse (#1023) ; rend l’état. Le moteur valide tout
+   * et refuse par une phrase. La clé n’y passe pas : une adresse qui n’est pas la confirmée
+   * attend la fenêtre de confirmation, que le moteur ouvre (`pendingAddress`).
+   */
+  digestConfigure(config: DigestConfigSent): Promise<DigestState>;
+  /** Ouvre la fenêtre de confirmation, pour saisir la clé de l’adresse des réglages ; rend l’état. */
+  digestRequestKey(): Promise<DigestState>;
+  /** Désactive la Synthèse et efface réglages, clé et synthèses ; rend l’état. */
+  digestDisable(): Promise<DigestState>;
+  /** « Tous » : un canal rejoint depuis est ajouté à ceux que la synthèse lit ; rend l’état. */
+  digestRoomInclude(roomId: string): Promise<DigestState>;
+  /** « Tous » : un canal rejoint depuis est écarté, ou un canal lu est retiré ; rend l’état. */
+  digestRoomDismiss(roomId: string): Promise<DigestState>;
+  /**
+   * Les modèles que propose le service à cette adresse, avec la clé confirmée pour elle, et celui
+   * que le moteur conseille à la place de `model` (vide : aucun choisi).
+   */
+  digestModels(baseUrl: string, model: string): Promise<DigestModels>;
+  /** Une synthèse d’essai des dernières 24 heures, non enregistrée, avec la clé confirmée ; `null` : rien à signaler. */
+  digestPreview(config: DigestConfigSent): Promise<DigestEntry | null>;
+  /** Le moteur de synthèse : pris en charge ici, déjà téléchargé ? */
+  iterionState(): Promise<Engine>;
+  /** Télécharge le moteur de synthèse (événement `iterionProgress`) ; rend son état. */
+  iterionInstall(): Promise<Engine>;
   /** Enregistre un message envoyé, en tête de liste ; rend la liste. */
   savedAdd(message: SavedMessage): Promise<SavedMessage[]>;
   /** Retire un message de la liste, sur tous les appareils ; rend la liste. */

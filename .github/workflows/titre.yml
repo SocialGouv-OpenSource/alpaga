@@ -1,0 +1,55 @@
+# Titre d'une PR (ADR 0009, #1381) : « type(zone): phrase (#N) ». La file fusionne en écrasant les
+# commits : le titre de la PR devient celui du commit dans main, et c'est là que RELEASE compte les
+# fonctions, les correctifs et les ruptures.
+# - Il signale, il n'est pas exigé pour fusionner : une vérification exigée qui ne tourne pas dans
+#   la file y bloquerait la PR.
+# - Il se relance quand on corrige le titre (`edited`), sans relancer checks.yml. `edited` couvre
+#   aussi la description : le contrôle rejoue alors le même titre. Le sauter remplacerait un
+#   rouge par « ignoré ».
+# - Le script est celui de main, jamais celui de la PR. Ses essais sont dans essais-publication.yml.
+# Mêmes règles que checks.yml : aucun droit par défaut, la seule lecture du dépôt, jeton non gardé
+# dans la copie, action épinglée par SHA. Le titre vient de n'importe qui : il passe par une
+# variable, jamais par le texte d'une commande.
+name: Titre de la PR
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+concurrency:
+  group: titre-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  titre:
+    name: Titre de la PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # le script, dans la copie de main
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: outils/titre-pr.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Forme du titre
+        env:
+          TITRE: ${{ github.event.pull_request.title }}
+          OUVERTE: ${{ github.event.pull_request.created_at }}
+        run: |
+          set -euo pipefail
+          if [ ! -f outils/titre-pr.sh ]; then
+            echo "::notice title=Contrôle absent de main::outils/titre-pr.sh n'est pas encore dans main : ce contrôle vaudra après sa fusion."
+            exit 0
+          fi
+          if ! outils/titre-pr.sh "$TITRE" "$OUVERTE" > "$RUNNER_TEMP/titre.txt"; then
+            cat "$RUNNER_TEMP/titre.txt"
+            echo "::error title=Titre de la PR::Le titre n'a pas la forme « type(zone): phrase (#N) ». Le journal de l'étape dit ce qui manque. Corriger le titre relance ce contrôle."
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/titre.txt"

@@ -294,7 +294,7 @@ mod tests {
     /// Ce que le moteur écrit se lit : un champ renommé casse cet essai.
     #[test]
     fn epingles_du_moteur() {
-        let envoye = model::PinsUpdate { room_id: "!s".into(), items: Vec::new(), can_pin: true };
+        let envoye = model::PinsUpdate { room_id: "!s".into(), items: Vec::new(), can_pin: true, complete: true };
         let lu: Epingles = serde_json::from_value(serde_json::to_value(&envoye).unwrap()).unwrap();
         assert_eq!(lu, Epingles { room_id: "!s".into(), items: Vec::new(), can_pin: true });
     }

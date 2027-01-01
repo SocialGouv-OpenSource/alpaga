@@ -57,6 +57,8 @@ pub struct Canal {
     /// invitation à une équipe.
     pub kind: String,
     pub topic: String,
+    /// L'autre personne d'une conversation privée.
+    pub peer: Option<String>,
     /// Qui invite dans une équipe, si l'invitation le dit.
     pub inviter: Option<String>,
     pub unread: bool,

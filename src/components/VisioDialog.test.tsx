@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+// Fenêtre « Réunion Visio » ouverte avant que les messages épinglés du canal n'arrivent (#1337,
+// #1382) : tant qu'on ne sait pas, rien ne propose de lancer une salle et le focus est au champ du
+// lien ; la salle arrive, il n'en bouge pas — jamais vers « Fermer ».
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import type { Message } from "../lib/types";
+
+window.matchMedia ??= ((media: string) => ({
+  media,
+  matches: false,
+  addEventListener() {},
+  removeEventListener() {},
+})) as unknown as typeof window.matchMedia;
+
+const { VisioDialog } = await import("./Dialogs");
+const { setState } = await import("../lib/store");
+
+const CANAL = "!canal:exemple.fr";
+const EPINGLE = {
+  id: "m1",
+  eventId: "$1",
+  body: "Réunion Visio du canal : https://visio.numerique.gouv.fr/abc-defg-hij",
+  html: '<a href="https://visio.numerique.gouv.fr/abc-defg-hij">Réunion Visio du canal</a>',
+} as Message;
+
+let root: Root;
+const bouton = (texte: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === texte);
+const epingles = (items: Message[]) =>
+  act(async () => setState({ pins: { [CANAL]: { items, canPin: true, complete: true } } }));
+const champ = () => document.getElementById("visio-link");
+
+beforeEach(async () => {
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  document.body.innerHTML = "<div></div>";
+  root = createRoot(document.body.firstElementChild!);
+  setState({ modalRoom: CANAL, pins: {} });
+  await act(async () => root.render(<VisioDialog />));
+});
+afterEach(() => act(async () => root.unmount()));
+
+it("ouverte avant les épinglés : rien ne propose de lancer, le focus est au champ du lien et y reste", async () => {
+  expect(bouton("Lancer une réunion Visio")).toBeUndefined();
+  expect(document.activeElement).toBe(champ());
+  await epingles([EPINGLE]);
+  expect(document.body.textContent).toContain("Salle abc-defg-hij");
+  expect(document.activeElement).toBe(champ());
+});
+
+it("la salle arrive quand le focus est ailleurs dans la fenêtre : il n'y bouge pas", async () => {
+  await act(async () => bouton("Annuler")!.focus());
+  await epingles([EPINGLE]);
+  expect(document.activeElement).toBe(bouton("Annuler"));
+});
+
+it("un message s’épingle pendant que « Lancer » a le focus : il ne disparaît pas, et le focus ne bouge pas", async () => {
+  // Lecture finie et aucune salle à l’ouverture : « Lancer » a le focus.
+  await act(async () => root.unmount());
+  root = createRoot(document.body.firstElementChild!);
+  setState({ modalRoom: CANAL, pins: { [CANAL]: { items: [], canPin: true, complete: true } } });
+  await act(async () => root.render(<VisioDialog />));
+  expect(document.activeElement).toBe(bouton("Lancer une réunion Visio"));
+  // Un message s’épingle : sa lecture se dit un instant inachevée.
+  await act(async () => setState({ pins: { [CANAL]: { items: [], canPin: true, complete: false } } }));
+  expect(bouton("Lancer une réunion Visio")).toBeDefined();
+  expect(document.activeElement).toBe(bouton("Lancer une réunion Visio"));
+  // C’est une salle : « Lancer » cède la place, « Rejoindre » prend le focus.
+  await epingles([EPINGLE]);
+  expect(document.activeElement).toBe(bouton("Rejoindre"));
+});

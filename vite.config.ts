@@ -20,14 +20,22 @@ const LOOKBEHIND = /\(\?<[=!]/g;
 /** Hors des scripts : un texte « @media » suivi d'une flèche `=>` y passerait pour une règle. */
 const MEDIA_RANGE = /@media[^{;]*[<>]/g;
 
-const oldEngines: Plugin = {
+export const oldEngines = (unused?: RegExp): Plugin => ({
   name: "alpaga-moteurs-anciens",
   apply: "build",
   generateBundle: {
     order: "post",
     handler(_options, bundle) {
       const found = Object.values(bundle).flatMap((file) => {
-        const text = file.type === "chunk" ? file.code : typeof file.source === "string" ? file.source : "";
+        // `unused` : des modules dont le code cherché n'est jamais appelé, et qui sont donc laissés de côté.
+        const code = () =>
+          unused && file.type === "chunk"
+            ? Object.entries(file.modules)
+                .filter(([id]) => !unused.test(id.replaceAll("\\", "/")))
+                .map(([, module]) => module.code ?? "")
+                .join("\n")
+            : "";
+        const text = file.type === "chunk" ? (unused ? code() : file.code) : typeof file.source === "string" ? file.source : "";
         const ranges = file.type === "chunk" ? [] : [...text.matchAll(MEDIA_RANGE)];
         return [...text.matchAll(LOOKBEHIND), ...ranges].map(
           ({ index }) => `${file.fileName} : ${text.slice(Math.max(0, index - 40), index + 40)}`,
@@ -37,11 +45,11 @@ const oldEngines: Plugin = {
         this.error(`Illisible avant macOS 13.3 et iOS 16.4 :\n${found.join("\n")}`);
     },
   },
-};
+});
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), oldEngines],
+  plugins: [react(), oldEngines()],
 
   // Deux pages : l'app, et la fenêtre de confirmation de l'adresse du service
   // de synthèse (#1033, src-tauri/src/digest_confirm.rs).
