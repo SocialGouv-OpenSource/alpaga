@@ -344,3 +344,73 @@ async fn de_la_synchronisation_a_la_banniere() {
         ]
     );
 }
+
+/// « Me prévenir seulement à ces heures » (#1813) : hors de ces heures, ni
+/// bannière ni rappel ; le premier message de la reprise prévient, sans rien
+/// toucher. Un message arrivé hors des heures pendant une veille se tait aussi
+/// au réveil.
+#[cfg(not(sans_tauri))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hors_des_heures_choisies_ni_banniere_ni_rappel() {
+    use std::time::SystemTime;
+
+    use matrix_sdk::{deserialized_responses::RawAnySyncOrStrippedTimelineEvent, sync::Notification};
+
+    use crate::notifications::NotificationPrefs;
+
+    const DAY: u64 = 86_400_000;
+
+    let server = mock_server().await;
+    let (bench, desk) = Bench::with_alerts();
+    let bench = open_with_rooms(&server, bench).await;
+    let client = bench.service.client().await.unwrap();
+    let room = client.get_room(&RoomId::parse(DIRECT).unwrap()).unwrap();
+    let alerts = bench.service.alerts.as_ref().unwrap();
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis() as u64;
+
+    // Le jour de la semaine, du lundi (1) au dimanche (7), `shift` jours après
+    // aujourd'hui en UTC : à l'heure du poste, c'est ce jour-là ou un voisin.
+    let day = |shift: u64| (now / DAY + shift + 3) % 7 + 1;
+    let choose = |enabled: bool, days: &[u64]| {
+        let hours = json!({ "enabled": true, "days": days, "from": "00:00", "to": "00:00" });
+        alerts.set_prefs(NotificationPrefs {
+            enabled,
+            hours: Some(serde_json::from_value(hours).unwrap()),
+            ..NotificationPrefs::default()
+        });
+    };
+    let receive = async |id: &str, ts: u64| {
+        let event: Raw<AnySyncTimelineEvent> = serde_json::from_value(json!({
+            "type": "m.room.message", "sender": OTHER, "event_id": id, "origin_server_ts": ts,
+            "content": { "msgtype": "m.text", "body": id },
+        }))
+        .unwrap();
+        let rules = client.account().push_rules().await.unwrap();
+        let context = room.push_condition_room_ctx().await.unwrap().unwrap();
+        let actions = rules.get_actions(&event, &context).await.to_vec();
+        let notification = Notification { actions, event: RawAnySyncOrStrippedTimelineEvent::Sync(event) };
+        alerts.on_notification(notification, room.clone()).await
+    };
+
+    // Aujourd'hui n'est pas choisi.
+    choose(true, &[day(3)]);
+    assert!(!receive("$hors-des-heures", now).await);
+    assert!(!alerts.remind("Rappel", "hors des heures", DIRECT));
+    assert!(desk.banners.lock().unwrap().is_empty());
+    // Notifications coupées : les heures ne retiennent plus le rappel demandé.
+    choose(false, &[day(3)]);
+    assert!(alerts.remind("Rappel", "demandé", DIRECT));
+
+    // La reprise : hier, aujourd'hui et demain sont choisis.
+    choose(true, &[day(6), day(0), day(1)]);
+    assert!(receive("$a-la-reprise", now).await);
+    // Sortie de veille : ce qui est arrivé il y a trois jours était hors des heures.
+    alerts.catch_up_since(now - 4 * DAY);
+    assert!(!receive("$pendant-la-veille", now - 3 * DAY).await);
+    // Témoin : tous les jours choisis, un message du même âge prévient.
+    choose(true, &[1, 2, 3, 4, 5, 6, 7]);
+    assert!(receive("$de-la-veille", now - 3 * DAY).await);
+
+    let shown: Vec<String> = desk.banners.lock().unwrap().iter().map(|banner| banner.body.clone()).collect();
+    assert_eq!(shown, ["demandé", "$a-la-reprise", "$de-la-veille"]);
+}

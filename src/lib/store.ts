@@ -35,6 +35,7 @@ import { isNarrow } from "./drawer";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
+import { quietAt, type Quiet } from "./notifyhours";
 import {
   checkPlayable,
   forgetChosenSound,
@@ -96,6 +97,7 @@ import type {
   NewChannel,
   NewPoll,
   NotificationPrefs,
+  NotifyHours,
   NotifyMode,
   PagePreview,
   ParticipatedThread,
@@ -476,6 +478,8 @@ export interface State {
   toast: string | null;
   /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
   doNotDisturb: DoNotDisturb | null;
+  /** Ni bannière ni son en ce moment, par « Ne pas déranger » ou hors des heures choisies (#1813), et jusqu’à quand. */
+  quiet: Quiet | null;
   /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563), et sa cause : un bandeau le dit. */
   syncDown: SyncDown | false;
   /** Bureau (#700) : mise à jour après la veille ou un changement de réseau, jusqu’à la réponse du serveur. */
@@ -864,6 +868,7 @@ let state: State = {
   syncDown: false,
   syncResuming: null,
   doNotDisturb: null,
+  quiet: null,
   spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
@@ -1545,6 +1550,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") loadThreadReplies();
   if (session.kind === "ready") void loadDoNotDisturb();
+  if (session.kind === "ready") void loadNotifyHours();
   if (session.kind === "ready") maybeWelcome();
   // Canal rouvert pendant l’écran de chargement (#1483) : c’est maintenant qu’on le voit.
   if (session.kind === "ready" && onScreen()) markCurrentRead();
@@ -5004,17 +5010,49 @@ function loadMentionLog() {
 // ---------------------------------------------------------------- ne pas déranger (#645)
 
 let doNotDisturbEnd: number | undefined;
+const MINUTE_MS = 60_000;
 
 /** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. Rend ce qui est en cours. */
 function showDoNotDisturb(quiet: DoNotDisturb | null) {
   window.clearTimeout(doNotDisturbEnd);
   setState({ doNotDisturb: quiet });
+  refreshQuiet();
   if (quiet?.until != null) {
     // setTimeout ne va pas au-delà de 24 jours : on revérifie alors.
     const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
     doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
   }
   return quiet;
+}
+
+/** Les heures choisies (#1813) ; null aussi quand les notifications sont coupées : rien ne reprendra. */
+let notifyHours: NotifyHours | null = null;
+let quietCheck: number | undefined;
+
+/**
+ * Ce que le menu du compte dit du silence en cours (#1813). Revu chaque minute tant qu’il dépend de
+ * l’heure : une minuterie posée jusqu’à la reprise prendrait le retard d’une mise en veille.
+ */
+function refreshQuiet() {
+  window.clearTimeout(quietCheck);
+  const now = Date.now();
+  const quiet = quietAt(state.doNotDisturb, notifyHours, now);
+  if (quiet?.until !== state.quiet?.until || quiet?.scheduled !== state.quiet?.scheduled) setState({ quiet });
+  if (notifyHours?.enabled || quiet?.until != null)
+    quietCheck = window.setTimeout(refreshQuiet, Math.min(MINUTE_MS, Math.max(0, (quiet?.until ?? Infinity) - now)));
+}
+
+function loadNotifyHours() {
+  const target = backend;
+  return Promise.resolve()
+    .then(() => target.notificationPrefs())
+    .then((prefs) => {
+      if (target !== backend) return;
+      notifyHours = (prefs.enabled && prefs.hours) || null;
+      refreshQuiet();
+    })
+    // Une réponse illisible compte aussi comme un échec : le menu n’annonce rien.
+    .catch((e) => console.warn("heures des notifications indisponibles\u00a0:", errorText(e)));
 }
 
 function loadDoNotDisturb() {
@@ -5372,7 +5410,11 @@ export async function removeMember(roomId: string, userId: string): Promise<stri
 export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backend.roomSettings(roomId);
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
-export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+export async function saveNotificationPrefs(prefs: NotificationPrefs): Promise<void> {
+  await backend.setNotificationPrefs(prefs);
+  notifyHours = (prefs.enabled && prefs.hours) || null;
+  refreshQuiet();
+}
 
 /** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
 function onNotificationSound(cue: SoundCue) {

@@ -103,6 +103,7 @@ import {
 } from "../lib/store";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
+import { DEFAULT_HOURS, overnight, WEEK } from "../lib/notifyhours";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE, namedAfter } from "../lib/people";
 import { PINS_WAIT_MS } from "../lib/pinned";
@@ -123,6 +124,7 @@ import type {
   Members,
   MessageVersion,
   NotificationPrefs,
+  NotifyHours,
   NotifyMode,
   Person,
   PusherInfo,
@@ -1798,6 +1800,81 @@ function SoundSettings({
   );
 }
 
+/** « Me prévenir seulement à ces heures » (#1813) : les jours, et deux heures. */
+function HoursSetting({
+  hours,
+  disabled,
+  onChange,
+}: {
+  hours: NotifyHours;
+  disabled: boolean;
+  onChange: (hours: NotifyHours) => void;
+}) {
+  const id = useId();
+  const toggle = (day: number) => {
+    const days = hours.days.includes(day) ? hours.days.filter((d) => d !== day) : [...hours.days, day].sort((a, b) => a - b);
+    // Il en reste toujours un : pour ne plus rien recevoir, la première case coupe tout.
+    if (days.length) onChange({ ...hours, days });
+  };
+  const clock = (side: "from" | "to", label: string) => (
+    <label>
+      <span className="label">{label}</span>
+      <input
+        className="field"
+        type="time"
+        required
+        autoComplete="off"
+        value={hours[side]}
+        // Vidée pendant la frappe : l’heure d’avant reste réglée.
+        onChange={(e) => e.target.value && onChange({ ...hours, [side]: e.target.value })}
+      />
+    </label>
+  );
+  return (
+    <>
+      <label className={`choice plain${disabled ? " off" : ""}`}>
+        <input
+          type="checkbox"
+          checked={hours.enabled}
+          disabled={disabled}
+          onChange={(e) => onChange({ ...hours, enabled: e.target.checked })}
+        />
+        <span>
+          <span className="choice-title">Me prévenir seulement à ces heures</span>
+          <span className="choice-desc">
+            Le reste du temps, ni bannière ni son. Les pastilles et la liste des canaux restent à jour.
+          </span>
+        </span>
+      </label>
+      {hours.enabled && !disabled && (
+        <div className="notify-hours">
+          <fieldset aria-describedby={id}>
+            <legend className="label">Jours</legend>
+            {WEEK.map((name, index) => (
+              <label key={name}>
+                <input
+                  type="checkbox"
+                  checked={hours.days.includes(index + 1)}
+                  onChange={() => toggle(index + 1)}
+                />
+                {name}
+              </label>
+            ))}
+          </fieldset>
+          <p className="field-hint" id={id}>
+            Au moins un jour reste choisi.
+          </p>
+          <div className="notify-hours-range">
+            {clock("from", "De")}
+            {clock("to", "À")}
+            {overnight(hours) && <span className="field-hint">le lendemain</span>}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 export function NotificationsDialog() {
   const mode = useStore((s) => s.mode);
@@ -1903,6 +1980,7 @@ export function NotificationsDialog() {
               <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
             </span>
           </label>
+          {prefs && <HoursSetting hours={prefs.hours ?? DEFAULT_HOURS} disabled={off} onChange={(hours) => change({ hours })} />}
           {/* Pastille de l'icône (#358) : sur l'ordinateur, quand le moteur connaît ce réglage. */}
           {!IS_MOBILE && prefs && prefs.badge !== undefined && (
             <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>

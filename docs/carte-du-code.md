@@ -29,6 +29,7 @@ Pour un bug, partez de ce que la personne voit :
 | `storage.rs` | La session dans le trousseau du système |
 | `identite.rs` | L’identifiant de cette compilation, donné par `build.rs` : l’entrée du trousseau et le lien de retour en dépendent. Une version d’essai (`tauri.essai.conf.json`) a le sien, et vit à côté de l’app publiée |
 | `notifications.rs`, `toast.rs`, `icons.rs` | Bannières, pastille de l’icône, icône de la barre des menus |
+| `heures.rs`, `heure_locale.rs` | Les heures où l’agent veut être prévenu (#1813) ; le décalage de l’heure locale de l’appareil |
 | `sound.rs` | Linux : le son choisi pour les bannières, gardé dans les réglages ; la page joue le son (`lib/notifySound.ts`), sauf si le bureau supprime la bannière. Mac et Windows gardent le son du système |
 | `updates.rs` | Mise à jour automatique de l’app de bureau |
 | `launches.rs` | Écran de secours : la note de chaque lancement, et le moteur qui attend le choix de l’agent |
@@ -84,7 +85,7 @@ Dans `matrix/`, un module par domaine :
 | `digest/collect.rs` | Les messages récents des canaux admis, lus sur le serveur ; les noms envoyés au modèle |
 | `digest/recipe.rs`, `digest/digest.bot` | Ce qu’iterion reçoit : la recette d’un lot, et le workflow avec son prompt |
 | `digest/output.rs` | La sortie du modèle, revalidée avant d’être rangée |
-| `digest/schedule.rs` | Quand une exécution est due ; l’heure locale du poste |
+| `digest/schedule.rs` | Quand une exécution est due, à l’heure locale du poste (`heure_locale.rs`) |
 | `digest/secret.rs`, `digest/model.rs` | La clé du service et son adresse, seul lecteur de la clé rangée ; les types du lot, des repères et de la synthèse validée |
 | `room_mentions.rs`, `pushers.rs` | Ignorer @room dans un canal ; diagnostic du push |
 | `startup.rs`, `memory.rs` | Mesures du démarrage et de la mémoire (moteur et page), dans le journal |
@@ -184,8 +185,8 @@ Les essais du moteur parlent à un faux serveur (`MatrixMockServer`, banc d’es
 | Synthèse, le modèle (#1670) : le DeepSeek le plus récent, les modèles écartés ou signalés ; son rangement avec la clé, les décisions refusées, l’absence de modèle | `digest/choice_tests.rs` (les noms), `digest/run_tests.rs` (la confirmation, sur un faux service) | `ModelField.test.tsx` (le champ), `digest-setup.test.ts`, `store.digest-setup.test.ts` | `bureau/synthese-assistant.spec.ts` |
 | Synthèse, ce qui est lu : périmètre, genres de messages, modifications, plafonds, repères, noms sans identifiant | `digest/collect_tests.rs`, avec `/messages` simulé | | |
 | Synthèse, ce qu’iterion reçoit et ce qu’il rend : recette, variables du workflow ; validation de la sortie du modèle | `digest/recipe_tests.rs`, `digest/output_tests.rs` | | |
-| Synthèse, le rythme : échéances, heure locale | `digest/schedule_tests.rs` | | |
-| Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré), les essais de `notifications.rs` (la pastille : #372, #1550) | | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts` |
+| Synthèse, le rythme : échéances, heure locale | `digest/schedule_tests.rs` ; `heure_locale_tests.rs`, dans `src-tauri/src/` | | |
+| Notifications | `alerts_tests.rs` (de la synchronisation à la bannière demandée au système), `notify_tests.rs`, `room_mention_tests.rs`, `reel_tests.rs` (message chiffré), les essais de `notifications.rs` (la pastille : #372, #1550) et de `heures.rs` (#1813) | `notifyhours.test.ts` | `bureau/notifications-canal.spec.ts`, `bureau/reglages-notifications.spec.ts`, `bureau/heures-notifications.spec.ts` |
 | Son des notifications (#993) | les essais de `sound.rs` et de `notifications.rs`, dans `src-tauri/src/` | `notifySound.test.ts`, `store.notificationSound.test.ts` | `bureau/son-notifications.spec.ts` |
 | Canaux : rejoindre, créer, quitter, gérer | `rooms_tests.rs` | `store.rights.test.ts` et `components/RightPanel.droits.test.tsx` (les droits du canal ouvert suivent un rôle changé ailleurs : « Supprimer », le panneau « Membres » et son focus, « @room », #1681 ; un refus tardif du serveur se lit en bandeau quand sa ligne a disparu, #1688) | `bureau/rejoindre-creer.spec.ts`, `bureau/invitation-equipe.spec.ts`, `telephone/invitation-equipe.spec.ts`, `telephone/noms-canal-entiers.spec.ts`, `telephone/tiroir-equipes.spec.ts`, `bureau/quitter.spec.ts`, `bureau/membres.spec.ts`, `bureau/parametres-canal.spec.ts`, `bureau/fichiers-canal.spec.ts`, `bureau/signets.spec.ts`, `telephone/options-canal.spec.ts` |
 | Messages épinglés : épingler, retirer, leur liste (#780, #957) | | `mobile/Sheets.epingles.test.tsx` (au téléphone : les actions des feuilles) | `bureau/epingles.spec.ts`, `telephone/actions-message.spec.ts`, `telephone/options-canal.spec.ts` |
