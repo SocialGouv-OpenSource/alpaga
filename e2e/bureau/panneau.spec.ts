@@ -121,7 +121,7 @@ test("la largeur est retenue : après un rechargement, et pour les autres pannea
   expect(await largeur(membres)).toBe(520);
 });
 
-test("fenêtre réduite : un clic sur la poignée, sans glisser, ne remplace pas la largeur choisie (#1805)", async ({ page, depart }) => {
+test("fenêtre réduite : ni un clic sur la poignée, ni ← ou Fin à la borne, ne remplacent la largeur choisie (#1805)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const fil = await ouvrirFil(page);
   await glisser(page, poigneeDe(fil), -80);
@@ -130,6 +130,9 @@ test("fenêtre réduite : un clic sur la poignée, sans glisser, ne remplace pas
   await expect.poll(() => largeur(fil)).toBeLessThan(520);
   const reduite = await largeur(fil);
   await glisser(page, poigneeDe(fil), 0);
+  expect(await largeur(fil)).toBe(reduite);
+  await poigneeDe(fil).focus();
+  for (const touche of ["ArrowLeft", "End"]) await page.keyboard.press(touche);
   expect(await largeur(fil)).toBe(reduite);
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => largeur(fil)).toBe(520);

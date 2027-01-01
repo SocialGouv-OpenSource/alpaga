@@ -123,7 +123,9 @@ function Resizer({ panel, controls, width, max, onChange, edge, property, min, i
               : null;
     if (next === null) return;
     e.preventDefault();
-    onChange(next);
+    // Déjà à la borne : rien n'est choisi, comme pour un clic sans glisser (`end`).
+    const fitted = Math.min(Math.max(next, min), max);
+    if (fitted !== width) onChange(fitted);
   };
 
   const end = () => {

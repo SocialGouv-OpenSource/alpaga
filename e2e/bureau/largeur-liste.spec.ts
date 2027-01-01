@@ -117,6 +117,10 @@ test("la largeur est retenue, et ramenée dans les bornes quand la fenêtre rét
   // Un clic sur la poignée, sans glisser, ne retient pas cette largeur réduite.
   await glisser(page, 0);
   expect(await largeur(liste(page))).toBe(336);
+  // Au clavier non plus : déjà à la borne, → et Fin ne changent rien (#1805).
+  await poigneeDe(page).focus();
+  for (const touche of ["ArrowRight", "End"]) await page.keyboard.press(touche);
+  await expect(poigneeDe(page)).toHaveAttribute("aria-valuenow", "336");
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => largeur(liste(page))).toBe(464);
   // Fenêtre très étroite : le tiroir garde sa largeur, sans poignée.
