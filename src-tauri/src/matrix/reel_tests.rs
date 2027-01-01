@@ -44,6 +44,7 @@ use matrix_sdk::{
     ruma::{
         EventId, OwnedEventId, OwnedTransactionId, RoomId, RoomVersionId,
         api::client::{
+            directory::get_public_rooms_filtered::v3::Request as Annuaire,
             membership::{joined_rooms, leave_room},
             room::{
                 create_room::v3::{Request as NewRoom, RoomPreset},
@@ -1282,7 +1283,8 @@ async fn reel_forum_cree_dans_une_equipe() {
     let avant = avant.response.event_id;
 
     // Synapse crée le salon même quand il refuse de le publier : c'est l'annuaire qui le dit.
-    let annuaire = bob.public_rooms(None, None, None).await.expect("annuaire lu par bob");
+    // Par la recherche, comme Tchap web : la simple lecture part sans connexion, et Synapse la refuse.
+    let annuaire = bob.public_rooms_filtered(Annuaire::new()).await.expect("annuaire lu par bob");
     let publie = annuaire.chunk.iter().find(|salon| salon.room_id == salon_id).expect("forum dans l'annuaire");
     assert_eq!(publie.name.as_deref(), Some(nom.as_str()));
 
