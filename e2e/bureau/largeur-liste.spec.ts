@@ -114,6 +114,11 @@ test("la largeur est retenue, et ramenée dans les bornes quand la fenêtre rét
   await page.setViewportSize({ width: 800, height: 720 });
   await expect.poll(() => largeur(liste(page))).toBe(336);
   expect(await largeur(page.getByRole("main"))).toBe(400);
+  // Un clic sur la poignée, sans glisser, ne retient pas cette largeur réduite.
+  await glisser(page, 0);
+  expect(await largeur(liste(page))).toBe(336);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(() => largeur(liste(page))).toBe(464);
   // Fenêtre très étroite : le tiroir garde sa largeur, sans poignée.
   await page.setViewportSize({ width: 560, height: 720 });
   await page.getByRole("button", { name: "Liste des canaux" }).click();

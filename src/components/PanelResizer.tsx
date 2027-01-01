@@ -131,7 +131,9 @@ function Resizer({ panel, controls, width, max, onChange, edge, property, min, i
     if (!done) return;
     drag.current = null;
     document.documentElement.classList.remove("panel-resizing");
-    onChange(done.to);
+    // Un clic sans glisser ne choisit rien : la largeur affichée peut n'être que la borne
+    // d'une fenêtre étroite, et prendrait la place de celle que l'on avait choisie.
+    if (done.to !== done.from) onChange(done.to);
   };
 
   return (
