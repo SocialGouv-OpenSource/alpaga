@@ -3910,8 +3910,9 @@ function personArg(arg: string, refs: MentionRef[]): { person: Person; rest: str
     email: null,
     external: !onOtherServer(state) && isExternalUser(userId),
   });
-  const ref = refs.find((r) => arg.startsWith(r.label));
-  if (ref) return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
+  const ref = refs.find((r) => r.userId !== undefined && arg.startsWith(r.label));
+  if (ref?.userId !== undefined)
+    return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
   const match = /^(@[^\s:]+:\S+)\s*([\s\S]*)$/.exec(arg);
   return match ? { person: person(match[1], personName(state, match[1])), rest: match[2].trim() } : null;
 }
@@ -3998,7 +3999,8 @@ async function runCommand(
       return messageCommand(target.person, target.rest, refs);
     }
     case "join":
-      return joinCommand(arg);
+      // Choisi dans la liste de « # » (#1812) : ce canal-là, même dans une autre équipe.
+      return joinCommand(refs.find((r) => r.label === arg)?.href ?? arg);
     case "leave":
       if (!channel || channel.invited) return "Ce canal ne peut pas être quitté d’ici.";
       openModal("leave-channel", roomId);
@@ -5913,6 +5915,13 @@ export const linkServers = (roomId: string) =>
     channelById(state, roomId),
     state.session.kind === "ready" ? state.session.userId : null,
   );
+
+/**
+ * Lien d’un canal cité avec « # » (#1812). La démo n’a pas de vrais identifiants : son adresse les
+ * remplace, et la pastille s’ouvre.
+ */
+export const channelLink = (c: Channel) =>
+  roomPermalink(c.id.startsWith("!") ? c.id : (c.aliases[0] ?? c.id), linkServers(c.id));
 
 /** Copie le lien de partage d’un canal : il ouvre le canal dans Tchap, ou dans Alpaga. */
 export async function copyChannelLink(roomId: string) {
