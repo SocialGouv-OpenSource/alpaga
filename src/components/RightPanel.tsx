@@ -860,7 +860,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
 }
 
 /** Change avec le contenu du panneau : le focus y entre à chaque fois. */
-function panelKey(rhs: State["rhs"]): string | null {
+export function panelKey(rhs: State["rhs"]): string | null {
   if (!rhs) return null;
   if (rhs.kind === "thread") return `thread:${rhs.rootId}`;
   if (rhs.kind === "members") return `members:${rhs.scope}`;
