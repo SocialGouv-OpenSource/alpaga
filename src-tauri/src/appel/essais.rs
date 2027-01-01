@@ -1,6 +1,14 @@
 //! Essais de l'onglet d'appel (`appel.rs`), sans fenêtre ni réseau : ce que sa
 //! déclaration ouvre, où vont les messages de la page, et comment l'appel finit.
 
+use matrix_sdk::{
+    ToDeviceMessage,
+    deserialized_responses::{AlgorithmInfo, EncryptionInfo, VerificationLevel, VerificationState},
+    ruma::{UserId, serde::Raw},
+};
+
+use futures_util::StreamExt as _;
+
 use super::*;
 use crate::coque::{
     commandes,
@@ -8,7 +16,7 @@ use crate::coque::{
     registre,
     regles::{Asked, Rules},
 };
-use crate::matrix::appel::essais as banc;
+use crate::matrix::appel::{Seen, essais as banc};
 
 fn rules() -> Rules {
     let hosts = hosts(&token_service("https://jetons.exemple.fr").unwrap(), "wss://appels.exemple.fr").unwrap();
@@ -158,6 +166,9 @@ fn un_message_va_a_l_app_au_pilote_ou_nulle_part() {
     assert_eq!(route("w", &reply), Route::HungUp);
     reply["requestId"] = json!("pilote-1");
     assert_eq!(route("w", &reply), Route::Driver(Written::Other));
+    // La réponse à la présence que le moteur a remise lui-même : le pilote n'en sait rien.
+    reply["requestId"] = json!(BACK_REQUEST);
+    assert_eq!(route("w", &reply), Route::Dropped);
 
     // Un autre widget, un message qui n'est pas de la page, un message incomplet.
     assert_eq!(route("autre", &request("fr.gouv.social.alpaga.entre", json!({}))), Route::Dropped);
@@ -213,13 +224,25 @@ fn les_messages_de_la_page_restent_dans_l_ordre() {
 // ------------------------------------------------------ on rejoint, on ne lance pas
 
 /// Ce que le serveur dit de l'appel. `others` : quelqu'un d'autre y est. `ours` : il
-/// montre encore notre présence, sous la clé des essais.
+/// montre encore notre présence, sous la clé des essais. Sa réponse a des événements.
 fn call(others: bool, ours: bool) -> CallNow {
-    CallNow { others, ours: ours.then(|| "cle".to_owned()).into_iter().collect() }
+    let ours = ours.then(|| "cle".to_owned()).into_iter().collect();
+    CallNow { others, ours, seen: Seen { events: 1, ..Seen::default() } }
 }
 
 fn arrive(progress: &mut Progress, presence: &Presence, others: bool, ours: bool) -> bool {
     progress.writes(presence, &call(others, ours))
+}
+
+/// Un événement d'état ne disparaît pas, il se vide, et l'onglet ne s'ouvre que sur un
+/// appel montré : une réponse sans aucun événement est une lecture ratée, dès la première
+/// entrée, et l'entrée attend au lieu de fermer.
+#[test]
+fn une_reponse_sans_aucun_evenement_est_une_lecture_ratee() {
+    let mut progress = Progress::default();
+    let entry = || Written::Presence(seat("r1", true));
+    assert_eq!(progress.gate(entry(), &CallNow::default()), Gate::Refuse(UNREAD));
+    assert_eq!(progress.gate(entry(), &call(false, false)), Gate::Launches);
 }
 
 /// L'erreur que le pilote rend quand le serveur répond `status`.
@@ -248,6 +271,41 @@ fn entered() -> Progress {
     assert!(arrive(&mut progress, &seat("r1", true), true, false));
     answer(&mut progress, &seat("r1", true), true);
     progress
+}
+
+/// Notre présence, portée à la page sous l'événement `event`, avec les messages du salon
+/// ou avec son état.
+fn carried(action: &str, event: &str) -> Value {
+    let presence = json!({ "type": CALL_MEMBER, "state_key": "cle", "event_id": event });
+    let data = if action == UPDATE_STATE { json!({ "state": [presence] }) } else { presence };
+    json!({ "api": "toWidget", "action": action, "data": data })
+}
+
+/// Seul l'état du salon dit à la page qu'elle est entrée : une entrée acceptée reste à
+/// lui remettre tant qu'elle ne l'y a pas reçue, que la réponse arrive avant ou après.
+#[test]
+fn une_entree_acceptee_reste_a_remettre_tant_que_l_etat_ne_l_a_pas_portee() {
+    let presence = seat("r1", true);
+    let mut progress = Progress::default();
+    progress.awaits("r1".to_owned(), "cle".to_owned());
+    assert_eq!(progress.missing(), None, "sans réponse, rien n'est accepté");
+    progress.driver_says(&carried(SEND_EVENT, "$presence"));
+    progress.driver_says(&carried(UPDATE_STATE, "$ancienne"));
+    answer(&mut progress, &presence, true);
+    assert_eq!(progress.missing(), Some(("cle".to_owned(), "$presence".to_owned())));
+    progress.driver_says(&carried(UPDATE_STATE, "$presence"));
+    assert_eq!(progress.missing(), None);
+
+    // Portée par l'état avant la réponse.
+    progress.awaits("r1".to_owned(), "cle".to_owned());
+    progress.driver_says(&carried(UPDATE_STATE, "$presence"));
+    answer(&mut progress, &presence, true);
+    assert_eq!(progress.missing(), None);
+
+    // Refusée : il n'y a rien à remettre.
+    progress.awaits("r1".to_owned(), "cle".to_owned());
+    answer(&mut progress, &presence, false);
+    assert_eq!(progress.missing(), None);
 }
 
 /// L'appel s'est fini pendant que la page attendait : la présence qu'elle écrirait
@@ -556,9 +614,20 @@ struct Line<S, G> {
     _session: G,
 }
 
+/// Les patiences de l'app, avec une seconde lecture sans attendre.
+const QUICK: Patience = Patience { again: Duration::from_millis(50), ..PATIENCE };
+
+/// Le serveur dit deux fois de suite qu'il n'y a personne d'autre : la première lecture, et
+/// celle qui la confirme.
+async fn call_stays_empty(server: &MatrixMockServer, ours: bool) {
+    for _ in 0..2 {
+        banc::call_says(server, false, ours, Duration::ZERO).await;
+    }
+}
+
 /// Branche la file sur le pilote, et le pilote sur la page, comme à l'ouverture.
 async fn line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
-    line_with(PATIENCE).await
+    line_with(QUICK).await
 }
 
 async fn line_with(patience: Patience) -> Line<impl Deref<Target = MatrixMockServer>, impl Sized> {
@@ -574,10 +643,9 @@ async fn line_with(patience: Patience) -> Line<impl Deref<Target = MatrixMockSer
     let pump = window.clone();
     tokio::spawn(async move {
         while let Some(raw) = pump.handle.recv().await {
-            let message: Value = serde_json::from_str(&raw).unwrap();
-            if message.get("response").is_some() {
-                pump.progress.lock().unwrap().answered(&message);
-            }
+            let mut message: Value = serde_json::from_str(&raw).unwrap();
+            pump.progress.lock().unwrap().add_unread(&mut message);
+            pump.progress.lock().unwrap().driver_says(&message);
             pump.posted.lock().unwrap().push(message);
         }
     });
@@ -619,6 +687,12 @@ impl<S: Deref<Target = MatrixMockServer>, G> Line<S, G> {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         panic!("pas de réponse à {id}");
+    }
+
+    /// La page apprend que l'appel est terminé, et son onglet reste.
+    async fn told_over(&self, id: &str) {
+        assert_eq!(self.answer(id).await["error"]["message"], OVER);
+        assert_eq!(self.window.closed.load(Ordering::SeqCst), 0);
     }
 
     async fn closes(&self) {
@@ -663,11 +737,11 @@ async fn joined_line() -> Line<impl Deref<Target = MatrixMockServer>, impl Sized
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_entree_qui_suit_un_depart_sans_reponse_ne_relance_pas_l_appel() {
     let mut line = joined_line().await;
-    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    call_stays_empty(&line.server, true).await;
     banc::slow_write(&line.server, Duration::from_millis(600)).await;
     let departure = line.leave();
-    line.enter();
-    line.closes().await;
+    let entry = line.enter();
+    line.told_over(&entry).await;
     line.answer(&departure).await;
     assert_eq!(line.presences_written().await, 2, "l'entrée et le départ, rien de plus");
 }
@@ -705,7 +779,7 @@ async fn rien_ne_suit_une_entree_avant_sa_reponse() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn des_presences_illisibles_font_attendre_l_entree_sans_la_refuser() {
     for cut in [false, true] {
-        let mut line = line_with(Patience { read: Duration::from_millis(500), ..PATIENCE }).await;
+        let mut line = line_with(Patience { read: Duration::from_millis(500), ..QUICK }).await;
         if cut {
             banc::call_cut(&line.server).await;
         } else {
@@ -727,7 +801,7 @@ async fn des_presences_illisibles_font_attendre_l_entree_sans_la_refuser() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_demande_sans_reponse_fait_refuser_l_entree_suivante() {
     let mut line =
-        line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_secs(5), ..PATIENCE }).await;
+        line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_secs(5), ..QUICK }).await;
     banc::slow_write(&line.server, Duration::from_millis(900)).await;
     line.leave();
     let entry = line.enter();
@@ -739,25 +813,115 @@ async fn une_demande_sans_reponse_fait_refuser_l_entree_suivante() {
 }
 
 /// La réponse à une entrée tarde : le serveur a pu l'appliquer après le départ des
-/// autres. Elle est relue, et l'appel se ferme s'il ne reste personne.
+/// autres. S'il ne reste personne, la présence est retirée, et l'onglet reste.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn une_entree_tardive_dans_un_appel_vide_ferme_l_onglet() {
-    // Réponse en retard, puis réponse qui ne vient pas à temps.
-    for answer in [Duration::from_secs(5), Duration::from_millis(300)] {
-        let mut line = line_with(Patience { answer, late: Duration::from_millis(100), ..PATIENCE }).await;
-        banc::call_says(&line.server, true, false, Duration::ZERO).await;
-        banc::call_says(&line.server, false, true, Duration::ZERO).await;
-        banc::slow_write(&line.server, Duration::from_millis(600)).await;
-        line.enter();
-        line.closes().await;
-    }
+async fn une_entree_tardive_dans_un_appel_vide_retire_la_presence() {
+    let mut line =
+        line_with(Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100), ..QUICK }).await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    call_stays_empty(&line.server, true).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    // La demande suivante n'est jugée qu'après le retrait.
+    let next = line.leave();
+    line.answer(&next).await;
+    assert_eq!(line.presences_written().await, 3, "l'entrée, son retrait, puis le départ");
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+    assert!(line.window.progress.lock().unwrap().held.is_empty());
+}
+
+/// La réponse ne vient pas : l'entrée peut encore partir, et seul l'arrêt du pilote, avec
+/// l'onglet, l'en empêche.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_sans_reponse_dans_un_appel_vide_ferme_l_onglet() {
+    let mut line =
+        line_with(Patience { answer: Duration::from_millis(300), late: Duration::from_millis(100), ..QUICK }).await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    call_stays_empty(&line.server, true).await;
+    banc::slow_write(&line.server, Duration::from_millis(600)).await;
+    line.enter();
+    line.closes().await;
+}
+
+/// La relecture d'une entrée tardive ne dit rien de l'appel : il ne se ferme pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_tardive_ne_ferme_pas_sur_une_relecture_vide() {
+    let mut line =
+        line_with(Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100), ..QUICK }).await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::call_says_nothing(&line.server).await;
+    banc::slow_write(&line.server, Duration::from_millis(300)).await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    let next = line.leave();
+    line.answer(&next).await;
+    assert_eq!(banc::call_reads(&line.server).await.len(), 2);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+/// La présence revenue entre les deux lectures fait un appel : il ne se ferme pas.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_entree_tardive_ne_ferme_pas_si_la_presence_revient() {
+    let mut line =
+        line_with(Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100), ..QUICK }).await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::call_says(&line.server, false, true, Duration::ZERO).await;
+    banc::call_says(&line.server, true, true, Duration::ZERO).await;
+    banc::slow_write(&line.server, Duration::from_millis(300)).await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    let next = line.leave();
+    line.answer(&next).await;
+    assert_eq!(banc::call_reads(&line.server).await.len(), 3);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+/// Une présence retirée par son départ programmé se remet aussitôt : la seconde lecture la
+/// voit, et l'entrée part.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_presence_revenue_a_la_seconde_lecture_laisse_entrer() {
+    let mut line = line().await;
+    banc::call_says(&line.server, false, false, Duration::ZERO).await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    let entry = line.enter();
+    assert_eq!(line.answer(&entry).await["event_id"], banc::SENT);
+    assert_eq!(banc::call_reads(&line.server).await.len(), 2);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+/// Au premier « Rejoindre » aussi, une réponse sans aucun événement d'appel fait attendre
+/// l'entrée : rien ne part, et l'appel n'est pas dit terminé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_premiere_entree_attend_sur_une_reponse_sans_evenement() {
+    let mut line = line().await;
+    banc::call_says_nothing(&line.server).await;
+    banc::call_says_nothing(&line.server).await;
+    let entry = line.enter();
+    let answer = line.answer(&entry).await;
+    assert_eq!(answer["error"]["message"], UNREAD);
+    assert_eq!(line.presences_written().await, 0);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+/// La seconde lecture ne répond rien du salon : on ne conclut pas, et l'entrée attend.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_seconde_lecture_ratee_ne_conclut_pas() {
+    let mut line = line().await;
+    banc::call_says(&line.server, false, false, Duration::ZERO).await;
+    let entry = line.enter();
+    let answer = line.answer(&entry).await;
+    let why = answer["error"]["message"].as_str().expect("la raison");
+    assert!(!why.starts_with("Alpaga "), "{why}");
+    assert_eq!(line.presences_written().await, 0);
+    assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
 }
 
 /// Tardive, mais quelqu'un d'autre est là : l'appel continue. Et la page restée
 /// seule, qui redit sa présence, n'est pas fermée pour une réponse lente.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_entree_tardive_ne_ferme_pas_un_appel_qui_continue() {
-    let late = Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100), ..PATIENCE };
+    let late = Patience { answer: Duration::from_secs(5), late: Duration::from_millis(100), ..QUICK };
     let mut line = line_with(late).await;
     banc::call_says(&line.server, true, false, Duration::ZERO).await;
     banc::call_says(&line.server, true, true, Duration::ZERO).await;
@@ -772,6 +936,48 @@ async fn une_entree_tardive_ne_ferme_pas_un_appel_qui_continue() {
     let next = line.leave();
     line.answer(&next).await;
     assert_eq!(line.window.closed.load(Ordering::SeqCst), 0);
+}
+
+impl<S: Deref<Target = MatrixMockServer>, G> Line<S, G> {
+    /// Les présences que la page a reçues du moteur, dans un état mis à jour.
+    fn shown(&self) -> Vec<Value> {
+        let posted = self.window.posted.lock().unwrap();
+        let states = posted.iter().filter(|m| m["action"] == "update_state");
+        states.flat_map(|m| m["data"]["state"].as_array().cloned().unwrap_or_default()).collect()
+    }
+}
+
+/// La synchronisation de l'app n'a pas rendu notre présence : le moteur la relit et la
+/// remet à la page, telle que le serveur la tient.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notre_presence_acceptee_est_remise_a_la_page() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::read_back_says(&line.server, banc::SENT).await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    let next = line.leave();
+    line.answer(&next).await;
+    let shown = line.shown();
+    let ours: Vec<_> = shown.iter().filter(|event| event["state_key"] == line.key.as_str()).collect();
+    assert_eq!(ours.len(), 1, "{shown:?}");
+    assert_eq!(ours[0]["event_id"], banc::SENT);
+    assert_eq!(ours[0]["type"], CALL_MEMBER);
+    assert!(ours[0]["room_id"].is_string() && ours[0]["content"]["application"] == "m.call");
+}
+
+/// Le serveur montre sous notre clé un autre événement que celui qu'il vient d'accepter :
+/// il n'est pas remis.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_presence_que_le_serveur_n_a_pas_acceptee_n_est_pas_remise() {
+    let mut line = line().await;
+    banc::call_says(&line.server, true, false, Duration::ZERO).await;
+    banc::read_back_says(&line.server, "$ancienne").await;
+    let entry = line.enter();
+    line.answer(&entry).await;
+    let next = line.leave();
+    line.answer(&next).await;
+    assert_eq!(line.shown().iter().filter(|event| event["state_key"] == line.key.as_str()).count(), 0);
 }
 
 const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
@@ -802,18 +1008,19 @@ async fn envoyer_tout_de_suite_un_depart_programme_est_un_depart() {
     }
     assert_eq!(banc::delayed_updates(&line.server).await.len(), 2);
     // Le serveur ne montre pas encore le départ : la page ne redit pas pour autant sa présence.
-    banc::call_says(&line.server, false, true, Duration::ZERO).await;
-    line.enter();
-    line.closes().await;
+    call_stays_empty(&line.server, true).await;
+    let entry = line.enter();
+    line.told_over(&entry).await;
 }
 
-/// Personne d'autre : la page lancerait un appel. Rien ne part, et l'onglet se ferme.
+/// Personne d'autre : la page lancerait un appel. Rien ne part, elle apprend qu'il est
+/// terminé, et son onglet reste.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn une_entree_dans_un_appel_vide_ferme_l_onglet_sans_rien_envoyer() {
+async fn une_entree_dans_un_appel_vide_est_dite_terminee_sans_rien_envoyer() {
     let mut line = line().await;
-    banc::call_says(&line.server, false, false, Duration::ZERO).await;
-    line.enter();
-    line.closes().await;
+    call_stays_empty(&line.server, false).await;
+    let entry = line.enter();
+    line.told_over(&entry).await;
     assert_eq!(line.presences_written().await, 0);
 }
 
@@ -876,6 +1083,210 @@ fn la_deconnexion_raccroche_d_abord() {
     let logout = &lib[lib.find("async fn logout(").unwrap()..];
     let logout = &logout[..logout.find("\n}").unwrap()];
     let places = [logout.find("appel::hang_up("), logout.find(".logout()")];
+    assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{places:?}");
+}
+
+// ------------------------------------------------------ les clés d'appel et les appareils
+
+const KEYS_KIND: &str = "io.element.call.encryption_keys";
+
+/// Un pilote qui a ces messages à dire, et note ce qu'on lui répond à la place de la page.
+#[derive(Clone, Default)]
+struct Said {
+    messages: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
+    answers: Arc<std::sync::Mutex<Vec<Value>>>,
+}
+
+impl Source for Said {
+    async fn next(&self) -> Option<String> {
+        self.messages.lock().unwrap().pop_front()
+    }
+
+    fn answer(&self, message: String) {
+        self.answers.lock().unwrap().push(serde_json::from_str(&message).unwrap());
+    }
+}
+
+fn key_content() -> Value {
+    json!({ "room_id": "!salon:localhost", "member": { "claimed_device_id": "AUTRE" } })
+}
+
+/// La demande du pilote qui porte une clé, puis la réponse à une demande de la page.
+fn key_then_answer() -> [Value; 2] {
+    let data = json!({ "type": KEYS_KIND, "sender": "@autre:localhost", "content": key_content(), "encrypted": true });
+    [
+        json!({ "api": "toWidget", "widgetId": "w", "requestId": "cle", "action": "send_to_device", "data": data }),
+        json!({ "api": "fromWidget", "widgetId": "w", "requestId": "suite", "action": "send_event", "response": {} }),
+    ]
+}
+
+/// La même clé telle que le moteur la reçoit, chiffrée par un appareil signé ou en clair.
+fn key_heard(encrypted: bool) -> ToDeviceMessage {
+    let raw = json!({ "type": KEYS_KIND, "sender": "@autre:localhost", "content": key_content() });
+    let encryption_info = encrypted.then(|| EncryptionInfo {
+        sender: UserId::parse("@autre:localhost").unwrap(),
+        sender_device: Some("AUTRE".into()),
+        forwarder: None,
+        algorithm_info: AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: "CLE".into() },
+        verification_state: VerificationState::Unverified(VerificationLevel::UnverifiedIdentity),
+    });
+    ToDeviceMessage { raw: Raw::from_json_string(raw.to_string()).unwrap(), encryption_info }
+}
+
+/// Ce que le pilote dit à la page : ces clés, puis la réponse à une demande de la page.
+fn keys_then_answer(keys: u64) -> Vec<Value> {
+    let [key, answer] = key_then_answer();
+    let mut said: Vec<Value> = (0..keys)
+        .map(|rank| {
+            let mut key = key.clone();
+            key["requestId"] = json!(format!("cle{rank}"));
+            key["data"]["content"]["media_key"]["index"] = json!(rank);
+            key
+        })
+        .collect();
+    said.push(answer);
+    said
+}
+
+/// La clé de ce rang telle que le moteur la reçoit, chiffrée par un appareil signé.
+fn key_heard_at(rank: u64) -> ToDeviceMessage {
+    let mut content = key_content();
+    content["media_key"]["index"] = json!(rank);
+    let raw = json!({ "type": KEYS_KIND, "sender": "@autre:localhost", "content": content });
+    let raw = Raw::from_json_string(raw.to_string()).unwrap();
+    ToDeviceMessage { raw, ..key_heard(true) }
+}
+
+/// Les copies du moteur, arrivées dans cet ordre après un moment.
+fn heard_late(ranks: Vec<u64>) -> impl futures_util::Stream<Item = ToDeviceMessage> + Send + 'static {
+    futures_util::stream::once(tokio::time::sleep(Duration::from_millis(300)))
+        .flat_map(move |()| futures_util::stream::iter(ranks.clone().into_iter().map(key_heard_at)))
+}
+
+/// Ce que la page reçoit, et ce qui est répondu au pilote à sa place. Avec chaque
+/// message reçu, le nombre de réponses que le pilote avait déjà.
+async fn relayed(
+    said: Vec<Value>,
+    heard: impl futures_util::Stream<Item = ToDeviceMessage> + Send + 'static,
+) -> (Vec<(String, usize)>, Vec<Value>) {
+    let (_server, _handle, _ids, room, _session) = banc::line_to_the_driver().await;
+    let driver = Said::default();
+    driver.messages.lock().unwrap().extend(said.into_iter().map(|message| message.to_string()));
+    let mut shown = Vec::new();
+    relay(driver.clone(), Inbox::hearing(room, Box::pin(heard)), |raw| {
+        let message: Value = serde_json::from_str(raw).unwrap();
+        let answered = driver.answers.lock().unwrap().len();
+        shown.push((message["requestId"].as_str().unwrap().to_owned(), answered));
+        true
+    })
+    .await;
+    let answers = driver.answers.lock().unwrap().clone();
+    (shown, answers)
+}
+
+fn names(shown: &[(String, usize)]) -> Vec<&str> {
+    shown.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+/// Seules les clés attendent un verdict : le reste passe tout de suite.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_reponse_passe_pendant_qu_une_cle_attend() {
+    let (shown, answers) = relayed(keys_then_answer(1), heard_late(vec![0])).await;
+    assert_eq!(names(&shown), ["suite", "cle0"]);
+    assert_eq!(answers.len(), 1);
+}
+
+/// La première clé attend encore sa copie quand celle de la seconde est là : la page les
+/// reçoit dans leur ordre d'arrivée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deux_cles_gardent_leur_ordre() {
+    let (shown, _) = relayed(keys_then_answer(2), heard_late(vec![1, 0])).await;
+    assert_eq!(names(&shown), ["suite", "cle0", "cle1"]);
+}
+
+/// Le pilote ne garde que quinze demandes sans réponse : il a la sienne dès que la clé
+/// est dans la file, sans attendre le verdict.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plus_de_quinze_cles_en_attente_ne_perdent_rien() {
+    let (shown, answers) = relayed(keys_then_answer(40), heard_late((0..40).collect())).await;
+    let expected: Vec<String> = (0..40).map(|rank| format!("cle{rank}")).collect();
+    assert_eq!(names(&shown)[1..], expected);
+    assert_eq!(shown[1].1, 40, "réponses au pilote avant le premier verdict");
+    assert_eq!(answers.len(), 40);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_ecartee_ne_va_pas_a_la_page_et_le_pilote_a_sa_reponse() {
+    let heard = futures_util::stream::iter([key_heard(false)]);
+    let (shown, answers) = relayed(key_then_answer().to_vec(), heard).await;
+    assert_eq!(names(&shown), ["suite"]);
+    let [mut expected, _] = key_then_answer();
+    expected["response"] = json!({});
+    assert_eq!(answers, [expected]);
+}
+
+/// Personne à qui écrire : la page a sa réponse, et rien ne part. Un appareil qu'on n'a pas
+/// pu relire y figure parmi les manqués, pour qu'elle réessaie.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sans_destinataire_signe_la_page_a_sa_reponse_et_rien_ne_part() {
+    let mut line = line().await;
+    let data = json!({ "type": KEYS_KIND, "messages": { "@autre:localhost": { "AUTRE": {} } } });
+    let id = line.ask("send_to_device", data);
+    assert_eq!(line.answer(&id).await, json!({ "failures": { "@autre:localhost": ["AUTRE"] } }));
+    assert_eq!(banc::written(&line.server, "/sendToDevice/").await.len(), 0);
+}
+
+#[test]
+fn les_destinataires_pas_relus_s_ajoutent_aux_manques_du_pilote() {
+    let unread = || BTreeMap::from([("@autre:exemple.fr".to_owned(), vec!["AUTRE".to_owned()])]);
+    let mut progress = Progress::default();
+    progress.unread.insert("envoi".into(), unread());
+    let mut other = json!({ "requestId": "ailleurs", "response": {} });
+    assert!(!progress.add_unread(&mut other));
+
+    let mut answered = json!({ "requestId": "envoi", "response": { "failures": { "@autre:exemple.fr": ["SEUL"] } } });
+    assert!(progress.add_unread(&mut answered));
+    assert_eq!(answered["response"]["failures"], json!({ "@autre:exemple.fr": ["SEUL", "AUTRE"] }));
+    // Une fois seulement.
+    assert!(!progress.add_unread(&mut answered));
+
+    progress.unread.insert("envoi".into(), unread());
+    let mut clean = json!({ "requestId": "envoi", "response": {} });
+    assert!(progress.add_unread(&mut clean));
+    assert_eq!(clean["response"]["failures"], json!({ "@autre:exemple.fr": ["AUTRE"] }));
+
+    // En erreur, la page renvoie déjà à tous.
+    progress.unread.insert("envoi".into(), unread());
+    let mut failed = json!({ "requestId": "envoi", "response": { "error": { "message": "non" } } });
+    assert!(!progress.add_unread(&mut failed));
+    assert!(progress.unread.is_empty());
+}
+
+/// Le pilote lit aussi un tableau à la place d'un objet : seule la forme prévue passe.
+#[test]
+fn un_envoi_d_appareil_d_une_autre_forme_ne_part_pas() {
+    let expected = json!({ "type": KEYS_KIND, "messages": { "@autre:exemple.fr": { "AUTRE": {} } } });
+    assert_eq!(written(&request("send_to_device", expected)), Written::Keys);
+    for data in [
+        json!([KEYS_KIND, {}]),
+        json!({ "type": KEYS_KIND }),
+        json!({ "type": KEYS_KIND, "messages": [] }),
+        json!({ "type": KEYS_KIND, "messages": { "@autre:exemple.fr": [] } }),
+    ] {
+        assert_eq!(written(&request("send_to_device", data.clone())), Written::Unreadable, "{data}");
+    }
+}
+
+/// L'appareil se juge avant tout onglet et toute demande au réseau ; et les clés
+/// s'écoutent avant que le pilote tourne.
+#[test]
+fn rejoindre_juge_l_appareil_puis_ecoute_les_cles_avant_le_pilote() {
+    let source = include_str!("../appel.rs");
+    let join = &source[source.find("pub async fn join(").unwrap()..];
+    let join = &join[..join.find("\n}").unwrap()];
+    let places =
+        ["call_own_device()", "call_token_service(", "call_page(", "Inbox::new(", "coque::open(", ".driver.run("]
+            .map(|step| join.find(step));
     assert!(places.iter().all(Option::is_some) && places.is_sorted(), "{places:?}");
 }
 

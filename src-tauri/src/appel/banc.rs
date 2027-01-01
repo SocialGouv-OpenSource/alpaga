@@ -25,7 +25,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::{CHECK_DELAY, Gate, Progress, Route, call_state, refusal, route};
+use super::{Gate, OVER, PATIENCE, Progress, Route, Written, refusal, route, settled_state};
 use crate::matrix::appel::{essais::mock_server, page::prepare};
 
 const ROOM: &str = "!salon:example.org";
@@ -346,7 +346,13 @@ async fn banc_des_pages() {
                 let routed = route(&widget_id, &message);
                 // Une entrée attend ce que dit le serveur, avant de prendre le verrou.
                 let read = match &routed {
-                    Route::Driver(written) => Some(runtime.block_on(call_state(&judged, written, CHECK_DELAY))),
+                    Route::Driver(written) => {
+                        let launches = |now: &_| {
+                            let Written::Presence(presence) = written else { return false };
+                            progress.lock().unwrap().launches(presence, now)
+                        };
+                        Some(runtime.block_on(settled_state(&judged, written, PATIENCE, launches)))
+                    }
                     _ => None,
                 };
                 let mut progress = progress.lock().unwrap();
@@ -375,10 +381,9 @@ async fn banc_des_pages() {
                                 println!("REFUSÉ {why}");
                                 Some(refusal(why))
                             }
-                            // Dans l'app, l'onglet se ferme.
                             Gate::Launches => {
                                 println!("LANCERAIT");
-                                None
+                                Some(refusal(OVER))
                             }
                         }
                     }

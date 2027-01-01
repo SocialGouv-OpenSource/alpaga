@@ -4,7 +4,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
 import { focusBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
-import { formatSize } from "../lib/attachments";
+import { formatSize, UNSCANNED } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
@@ -31,6 +31,7 @@ import {
   openDraft,
   openReminder,
   reminderWhen,
+  onOtherServer,
   openViewer,
   saveAttachment,
   send,
@@ -1015,6 +1016,8 @@ function PinsPanel({ roomId }: { roomId: string }) {
 
 /** Un fichier du canal : son nom, sa taille, qui l’a envoyé et quand ; l’ouvrir ou le télécharger. */
 function FileRow({ m }: { m: Message }) {
+  // Hors Tchap (#1724) : pas d’antivirus, et chaque bouton d’ici est un clic de la personne.
+  const other = useStore(onOtherServer);
   const a = m.attachment;
   if (!a || !m.eventId) return null;
   const eventId = m.eventId;
@@ -1030,6 +1033,7 @@ function FileRow({ m }: { m: Message }) {
           {a.size !== null && `${formatSize(a.size)} · `}
           {isolated(m.senderName)} · <MessageTime ts={m.ts}>{formatDay(m.ts)}</MessageTime>
         </span>
+        {other && <span className="file-row-meta full-text">{UNSCANNED}</span>}
       </span>
       {image && (
         <button type="button" className="icon-btn" aria-label={`Voir ${a.name}`} title="Voir en grand" onClick={() => openViewer(m)}>

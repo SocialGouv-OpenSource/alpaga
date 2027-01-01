@@ -185,6 +185,21 @@ it("rien n'est publié avant notre clé et notre présence", async () => {
   expect(told()).toEqual(["entre", "micro"]);
 });
 
+it("l'entrée dit la durée de chaque étape : salle vidéo, présence, notre clé", async () => {
+  const { state, deps, call } = fake();
+  state.key = state.inside = false;
+  deps.presence.departed.mockReturnValueOnce(new Promise((resolve) => setTimeout(resolve, 1_000)));
+  const joining = call.join();
+  await vi.advanceTimersByTimeAsync(1_400);
+  state.inside = true;
+  await vi.advanceTimersByTimeAsync(600);
+  state.key = true;
+  await vi.advanceTimersByTimeAsync(400);
+  await joining;
+  // Relues toutes les 200 ms : la présence et la clé se voient à la relecture qui suit.
+  expect(deps.tell).toHaveBeenCalledWith("entre", { salle_ms: 1_000, presence_ms: 600, cle_ms: 1_200 });
+});
+
 it("une entrée refusée s'arrête, sans rien publier ni réessayer", async () => {
   const { state, rooms, deps, call, told } = fake();
   state.inside = false;

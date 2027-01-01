@@ -21,16 +21,19 @@ use serde_json::{Value, json};
 use super::*;
 /// Le faux serveur partagé, pour le banc de la page (`appel/banc.rs`) aussi.
 pub(crate) use crate::matrix::session_tests::mock_server;
-use crate::matrix::{
-    rooms_tests::{joined, open_session, state as event, sync},
-    session_tests::{Bench, FauxServeur, user_id as own_id},
+use crate::{
+    matrix::{
+        rooms_tests::{joined, open_session, state as event, sync},
+        session_tests::{Bench, FauxServeur, user_id as own_id},
+    },
+    storage::StoredSession,
 };
 
 const PAGE: &str = "alpaga-appel://localhost/index.html";
-const ROOM: &str = "!salon:localhost";
-const OTHER: &str = "@autre:localhost";
+pub(super) const ROOM: &str = "!salon:localhost";
+pub(super) const OTHER: &str = "@autre:localhost";
 /// L'appareil de la session du banc d'essai.
-const DEVICE: &str = "MYD3V1C31D";
+pub(super) const DEVICE: &str = "MYD3V1C31D";
 const OPENID: &str = "JETON-OPENID-A-NE-PAS-ECRIRE";
 const LIVEKIT: &str = "JETON-LIVEKIT-A-NE-PAS-ECRIRE";
 
@@ -40,7 +43,7 @@ fn now() -> u64 {
 
 /// La présence d'appel d'un participant, telle qu'un client Matrix d'aujourd'hui
 /// l'écrit : il publie par le service qu'il déclare.
-fn presence(user: &str, device: &str, service: &str) -> Value {
+pub(super) fn presence(user: &str, device: &str, service: &str) -> Value {
     event(
         CALL_MEMBER,
         &format!("_{user}_{device}_m.call"),
@@ -60,7 +63,7 @@ fn presence(user: &str, device: &str, service: &str) -> Value {
 }
 
 /// Un salon chiffré rejoint, avec ces présences d'appel.
-fn room(presences: Vec<Value>) -> Value {
+pub(super) fn room(presences: Vec<Value>) -> Value {
     let algorithm = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
     let encryption = event("m.room.encryption", "", OTHER, "$chiffrement", 5, algorithm);
     plain_room([vec![encryption], presences].concat())
@@ -68,7 +71,7 @@ fn room(presences: Vec<Value>) -> Value {
 
 /// Le même sans `m.room.encryption` : après une synchronisation classique, le SDK
 /// ne sait pas s'il est chiffré.
-fn plain_room(presences: Vec<Value>) -> Value {
+pub(super) fn plain_room(presences: Vec<Value>) -> Value {
     let me = own_id();
     let mut events = vec![
         event("m.room.create", "", OTHER, "$creation", 1, json!({ "creator": OTHER, "room_version": "10" })),
@@ -372,7 +375,12 @@ pub(crate) struct FakePage {
 }
 
 impl FakePage {
-    async fn next(&mut self) -> Value {
+    /// La session de cette page, pour changer le salon en cours d'essai.
+    pub(super) fn bench(&self) -> &Bench {
+        self._bench.as_ref().expect("la page tient sa session")
+    }
+
+    pub(super) async fn next(&mut self) -> Value {
         let raw =
             tokio::time::timeout(Duration::from_secs(10), self.handle.recv()).await.expect("pilote muet").unwrap();
         self.received.push_str(&raw);
@@ -424,7 +432,14 @@ pub(crate) async fn page_in_call(wanted: &[&str]) -> (FauxServeur, FakePage) {
 pub(crate) async fn page_before_rights() -> (FauxServeur, FakePage) {
     let server = mock_server().await;
     let bench = open_session(&server).await;
-    sync(&bench, &server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
+    let page = page_on(&server, bench).await;
+    (server, page)
+}
+
+/// Une page reliée au pilote sur cette session, avant qu'elle ait dit ses droits.
+pub(super) async fn page_on(server: &MatrixMockServer, bench: Bench) -> FakePage {
+    server.mock_room_state_encryption().plain().mount().await;
+    sync(&bench, server, room(vec![presence(OTHER, "AUTRE", "https://jetons.exemple.fr")])).await;
     server.mock_get_members().ok(Vec::new()).mount().await;
     Mock::given(method("PUT"))
         .and(path_regex("^/_matrix/client/v3/rooms/.+/(send|state|redact)/.+$"))
@@ -442,7 +457,39 @@ pub(crate) async fn page_before_rights() -> (FauxServeur, FakePage) {
     };
     page.ask("content_loaded", json!({})).await;
     page._bench = Some(bench);
-    (server, page)
+    page
+}
+
+/// La session du banc sur un appareil que son compte a signé, face à un faux serveur
+/// qui garde les clés.
+pub(super) async fn signed_session(server: &MatrixMockServer) -> Bench {
+    server.mock_versions().ok().mount().await;
+    server.mock_crypto_endpoints_preset().await;
+    let me = UserId::parse(own_id()).unwrap();
+    // Le faux serveur ne range les clés que d'un jeton qu'il a donné lui-même.
+    let device = server.client_builder_for_crypto_end_to_end(&me, DEVICE.into()).build().await;
+    let session = device.matrix_auth().session().unwrap();
+    let bench = Bench::new();
+    bench.set_stored(StoredSession {
+        homeserver: server.uri(),
+        session,
+        passphrase: crate::storage::random_hex(32).unwrap(),
+        store_id: "base".into(),
+        other_server: false,
+    });
+    bench.add_store("base");
+    bench.service.clone().restore().await;
+    // La première synchronisation publie les clés de l'appareil.
+    sync(&bench, server, json!({ "next_batch": "s0" })).await;
+    let client = bench.service.client().await.unwrap();
+    client.encryption().bootstrap_cross_signing(None).await.expect("clés de signature du compte");
+    server
+        .mock_sync()
+        .ok_and_run(&client, |builder| {
+            builder.add_change_device(&me);
+        })
+        .await;
+    bench
 }
 
 /// Ce qu'il faut pour brancher la file de l'onglet sur le vrai pilote : une page qui a
@@ -463,16 +510,42 @@ pub(crate) async fn line_to_the_driver() -> (FauxServeur, WidgetDriverHandle, [S
 }
 
 /// Ce que le serveur répond désormais à qui lit les présences d'appel, au bout de
-/// `after` : un autre participant, notre présence, ou rien.
+/// `after` : un autre participant ou sa présence vidée, et la nôtre si `ours`.
 pub(crate) async fn call_says(server: &MatrixMockServer, others: bool, ours: bool, after: Duration) {
     let me = own_id().to_string();
-    let mut events = Vec::new();
-    if others {
-        events.push(presence(OTHER, "AUTRE", "https://jetons.exemple.fr"));
+    // Parti, l'autre reste dans le salon : sa présence est vidée, elle ne disparaît pas.
+    let mut other = presence(OTHER, "AUTRE", "https://jetons.exemple.fr");
+    if !others {
+        other["content"] = json!({});
     }
+    let mut events = vec![other];
     if ours {
         events.push(presence(&me, DEVICE, "https://jetons.exemple.fr"));
     }
+    reads(server, events, after).await;
+}
+
+/// Ce que le serveur répond à la relecture qui suit une entrée : notre présence, sous
+/// l'événement `event`.
+pub(crate) async fn read_back_says(server: &MatrixMockServer, event: &str) {
+    let mut ours = presence(&own_id(), DEVICE, "https://jetons.exemple.fr");
+    ours["event_id"] = json!(event);
+    let rooms = json!({ ROOM: { "required_state": [ours] } });
+    Mock::given(method("POST"))
+        .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
+        .and(body_partial_json(json!({ "conn_id": CALL_BACK })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "pos": "1", "rooms": rooms })))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+}
+
+/// La prochaine lecture ne montre aucun événement d'appel : une lecture ratée.
+pub(crate) async fn call_says_nothing(server: &MatrixMockServer) {
+    reads(server, Vec::new(), Duration::ZERO).await;
+}
+
+async fn reads(server: &MatrixMockServer, events: Vec<Value>, after: Duration) {
     let rooms = json!({ ROOM: { "required_state": events } });
     Mock::given(method("POST"))
         .and(path("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"))
@@ -708,12 +781,15 @@ async fn le_serveur_dit_qui_est_dans_l_appel() {
     answer(vec![gone(OTHER, "AUTRE"), presence(&me, DEVICE, "https://jetons.exemple.fr")]).await;
     let now = call_now(&room).await.unwrap();
     assert_eq!((now.others, now.ours), (false, [mine.clone()].into()));
+    assert_eq!(now.seen, Seen { events: 2, empty: 1, ours: 1, ..Seen::default() });
     assert!(room.has_active_room_call(), "la base locale, elle, montre encore l'autre");
 
     // Un autre participant, ou un autre appareil du compte, fait un appel à rejoindre.
     for (user, device) in [(OTHER, "AUTRE"), (me.as_str(), "TELEPHONE")] {
         answer(vec![presence(user, device, "https://jetons.exemple.fr"), gone(&me, DEVICE)]).await;
-        assert_eq!(call_now(&room).await.unwrap(), CallNow { others: true, ours: Default::default() }, "{device}");
+        let now = call_now(&room).await.unwrap();
+        assert_eq!((now.others, now.ours), (true, Default::default()), "{device}");
+        assert_eq!(now.seen, Seen { events: 2, empty: 1, others: 1, ..Seen::default() }, "{device}");
     }
 
     // Une présence périmée ou illisible ne compte pas.
@@ -722,7 +798,8 @@ async fn le_serveur_dit_qui_est_dans_l_appel() {
     let mut unreadable = presence(OTHER, "ENCORE", "https://jetons.exemple.fr");
     unreadable["content"] = json!({ "application": 3 });
     answer(vec![old, unreadable]).await;
-    assert_eq!(call_now(&room).await.unwrap(), CallNow::default());
+    let seen = Seen { events: 2, unreadable: 1, expired: 1, ..Seen::default() };
+    assert_eq!(call_now(&room).await.unwrap(), CallNow { seen, ..CallNow::default() });
     // Personne n'a jamais été en appel ; puis un serveur qui ne dit rien du salon.
     reply(json!({ ROOM: {} })).await;
     assert_eq!(call_now(&room).await.unwrap(), CallNow::default());

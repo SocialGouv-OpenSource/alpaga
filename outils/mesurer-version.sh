@@ -20,9 +20,11 @@ DEPOT=SocialGouv-OpenSource/alpaga
 cd "$(git rev-parse --show-toplevel)"
 git fetch -q origin --tags
 
-tag=${1:-$(git tag -l 'v*' --sort=-v:refname | head -1)}
+# vX.Y.Z seulement : un tag d'essai (v0.4.31-essai.1) n'est pas une version.
+versions() { git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'; }
+tag=${1:-$(versions | sed -n 1p)}
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage : outils/mesurer-version.sh [vX.Y.Z]" >&2; exit 2; }
-precedent=$(git tag -l 'v*' --sort=-v:refname | grep -A1 -x "$tag" | sed -n 2p)
+precedent=$(versions | grep -A1 -x "$tag" | sed -n 2p)
 [ -n "$precedent" ] || { echo "Pas de version avant $tag." >&2; exit 1; }
 
 publie() { gh release view "$1" -R "$DEPOT" --json publishedAt -q .publishedAt 2>/dev/null || true; }

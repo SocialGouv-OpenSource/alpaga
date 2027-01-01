@@ -10,6 +10,13 @@
 //! n'est jamais téléchargé. Une analyse impossible n'est pas un feu vert :
 //! rien n'est téléchargé non plus.
 //!
+//! Un serveur hors de Tchap n'a pas cet antivirus (#1724) : personne n'y rend
+//! de verdict, et le proxy n'est pas interrogé. Un fichier n'y est téléchargé
+//! qu'après un clic de la personne sur ce fichier, retenu ici (`media_accept`)
+//! le temps de la session : jamais tout seul, et jamais une vignette d'aperçu
+//! de lien. Sur Tchap, ce clic est refusé et ne changerait rien : seul
+//! l'antivirus décide.
+//!
 //! Pour un fichier chiffré, le proxy a besoin de ses clés. Elles partent
 //! chiffrées pour lui seul (`PkEncryption` de vodozemac, avec la clé publique
 //! qu'il donne à `public_key`), comme dans les clients Tchap.
@@ -23,6 +30,7 @@
 //! le moteur écrit dans le cache de l'app et efface ensuite (#336).
 
 use std::{
+    collections::HashSet,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -66,6 +74,23 @@ const PREVIEW_HEIGHT: u32 = 480;
 pub enum Verdict {
     Clean,
     Blocked,
+    /// Hors Tchap (#1724) : pas d'antivirus, donc pas de téléchargement avant
+    /// que la personne le demande.
+    Unscanned,
+    /// Hors Tchap : pas analysé, et demandé par la personne.
+    Accepted,
+}
+
+impl Verdict {
+    /// Refuse un fichier qui ne peut pas être téléchargé ; `what` commence la
+    /// phrase d'un refus de l'antivirus (« image bloquée »).
+    fn allow(self, what: &str) -> Result<()> {
+        match self {
+            Self::Clean | Self::Accepted => Ok(()),
+            Self::Blocked => Err(anyhow!("{what} par l'antivirus de Tchap")),
+            Self::Unscanned => Err(anyhow!("fichier non analysé par un antivirus, et pas encore demandé")),
+        }
+    }
 }
 
 /// Fichiers d'une pièce jointe : le fichier lui-même et la vignette jointe
@@ -91,6 +116,9 @@ pub(super) struct Antivirus {
     /// Verdicts déjà rendus (adresse `mxc://` → verdict). Un fichier ne
     /// change pas : il n'est analysé qu'une fois par session.
     verdicts: StdMutex<HashMap<String, Verdict>>,
+    /// Hors Tchap (#1724) : les messages dont la personne a demandé la pièce
+    /// jointe, sans antivirus. Lu seulement hors Tchap.
+    accepted: StdMutex<HashSet<String>>,
     /// Clé publique du proxy.
     public_key: StdMutex<Option<Curve25519PublicKey>>,
     /// Fichiers enregistrés dans Téléchargements (événement → chemin), pour
@@ -122,6 +150,7 @@ impl Antivirus {
     pub(super) fn clear(&self) {
         self.files.lock().unwrap().clear();
         self.verdicts.lock().unwrap().clear();
+        self.accepted.lock().unwrap().clear();
         *self.public_key.lock().unwrap() = None;
         self.saved.lock().unwrap().clear();
         // Déconnexion, session fermée depuis Tchap web, jeton refusé : une
@@ -144,6 +173,12 @@ impl Antivirus {
         let source = MediaSource::Plain(mxc.into());
         let files = MediaFiles { source, thumbnail: None, name: name.to_owned(), image, playable: false };
         self.files.lock().unwrap().insert(event_id.to_owned(), files);
+    }
+
+    /// Essais : aucun clic retenu (#1724).
+    #[cfg(test)]
+    pub(super) fn nothing_accepted(&self) -> bool {
+        self.accepted.lock().unwrap().is_empty()
     }
 
     /// Essais : un son ou une vidéo d'un message (#779).
@@ -210,46 +245,64 @@ impl Antivirus {
 }
 
 impl MatrixService {
-    /// Le verdict de l'antivirus. Un serveur hors Tchap n'en a pas (#1179) :
-    /// sans feu vert, rien n'est téléchargé, et le serveur n'est pas interrogé.
-    async fn verdict(&self, client: &Client, files: &MediaFiles) -> Result<Verdict> {
+    /// Le verdict sur la pièce jointe d'un message. Sur Tchap, celui de
+    /// l'antivirus, et lui seul. Un serveur hors Tchap n'en a pas (#1179) : il
+    /// n'est pas interrogé, et la personne a demandé ce fichier, ou pas (#1724).
+    async fn verdict(&self, client: &Client, event_id: &EventId, files: &MediaFiles) -> Result<Verdict> {
         if self.on_other_server() {
-            return Err(anyhow!("ce serveur n'a pas l'antivirus de Tchap"));
+            let accepted = self.antivirus.accepted.lock().unwrap().contains(event_id.as_str());
+            return Ok(if accepted { Verdict::Accepted } else { Verdict::Unscanned });
         }
         self.antivirus.check(client, files).await
     }
 
     /// Verdict de l'antivirus sur la pièce jointe d'un message affiché.
     pub async fn media_scan(&self, event_id: String) -> Result<Verdict> {
-        let files = self.antivirus.files(EventId::parse(&event_id)?.as_str())?;
+        let event_id = EventId::parse(&event_id)?;
+        let files = self.antivirus.files(event_id.as_str())?;
         let client = self.client().await?;
-        self.verdict(&client, &files).await
+        self.verdict(&client, &event_id, &files).await
     }
 
-    /// Image d'un message, pour la page : sa vignette (sinon l'image
-    /// elle-même), ou l'image entière (`full`, pour la visionneuse et la
-    /// copie). Jamais sans le feu vert de l'antivirus.
+    /// Hors Tchap (#1724) : la personne a cliqué pour avoir cette pièce jointe,
+    /// que personne n'a analysée. Ne télécharge rien. Refusé sur Tchap, où
+    /// l'antivirus décide.
+    pub fn media_accept(&self, event_id: String) -> Result<Verdict> {
+        if !self.on_other_server() {
+            return Err(anyhow!("sur Tchap, l'antivirus décide"));
+        }
+        let event_id = EventId::parse(&event_id)?;
+        self.antivirus.files(event_id.as_str())?;
+        self.antivirus.accepted.lock().unwrap().insert(event_id.to_string());
+        Ok(Verdict::Accepted)
+    }
+
     /// Vignette de l'aperçu de lien `index` d'un message (#16), après le feu
-    /// vert de l'antivirus, comme une image jointe.
+    /// vert de l'antivirus, comme une image jointe. Elle se charge toute seule :
+    /// hors Tchap, sans antivirus, jamais (#1724).
     pub async fn preview_image(&self, event_id: &str, index: usize) -> Result<Vec<u8>> {
         let files = self.antivirus.files(&preview_key(EventId::parse(event_id)?.as_str(), index))?;
-        let client = self.client().await?;
-        if self.verdict(&client, &files).await? != Verdict::Clean {
-            return Err(anyhow!("vignette bloquée par l'antivirus de Tchap"));
+        if self.on_other_server() {
+            return Err(anyhow!("pas de vignette d'aperçu sans antivirus"));
         }
+        let client = self.client().await?;
+        self.antivirus.check(&client, &files).await?.allow("vignette bloquée")?;
         let request = MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File };
         client.media().get_media_content(&request, true).await.context("téléchargement d'une vignette")
     }
 
+    /// Image d'un message, pour la page : sa vignette (sinon l'image
+    /// elle-même), ou l'image entière (`full`, pour la visionneuse et la
+    /// copie). Jamais sans le feu vert de l'antivirus ; hors Tchap, qui n'en a
+    /// pas, jamais avant le clic de la personne.
     pub async fn message_image(&self, event_id: &str, full: bool) -> Result<Vec<u8>> {
-        let files = self.antivirus.files(EventId::parse(event_id)?.as_str())?;
+        let event_id = EventId::parse(event_id)?;
+        let files = self.antivirus.files(event_id.as_str())?;
         if !files.image {
             return Err(anyhow!("cette pièce jointe n'est pas une image"));
         }
         let client = self.client().await?;
-        if self.verdict(&client, &files).await? != Verdict::Clean {
-            return Err(anyhow!("image bloquée par l'antivirus de Tchap"));
-        }
+        self.verdict(&client, &event_id, &files).await?.allow("image bloquée")?;
         let request = if full {
             MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File }
         } else {
@@ -301,13 +354,12 @@ impl MatrixService {
         .await?
     }
 
-    /// Le fichier d'une pièce jointe, déchiffré, après le feu vert de l'antivirus.
+    /// Le fichier d'une pièce jointe, déchiffré, après le feu vert de
+    /// l'antivirus, ou hors Tchap après le clic de la personne.
     async fn clean_file(&self, event_id: &EventId) -> Result<(MediaFiles, Vec<u8>)> {
         let files = self.antivirus.files(event_id.as_str())?;
         let client = self.client().await?;
-        if self.verdict(&client, &files).await? != Verdict::Clean {
-            return Err(anyhow!("fichier bloqué par l'antivirus de Tchap"));
-        }
+        self.verdict(&client, event_id, &files).await?.allow("fichier bloqué")?;
         let request = MediaRequestParameters { source: files.source.clone(), format: MediaFormat::File };
         let bytes = client.media().get_media_content(&request, true).await.context("téléchargement du fichier")?;
         Ok((files, bytes))
