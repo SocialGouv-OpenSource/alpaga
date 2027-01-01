@@ -3174,7 +3174,7 @@ mod tests {
             Session::Syncing { user_id: "@agent:serveur".into() }
         );
         assert_eq!(
-            recu(SessionState::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }),
+            recu(SessionState::NeedsRecovery { user_id: "@agent:serveur".into(), error: None, other_server: false }),
             Session::NeedsRecovery { user_id: "@agent:serveur".into(), error: None }
         );
         assert_eq!(
