@@ -148,7 +148,10 @@ for (const [forme, nom, largeur, hauteur] of [
     await zone.getByRole("textbox", { name: /^Message dans / }).press("Enter");
     await zone.getByRole("button", { name: `Ouvrir ${nom}` }).click();
     const vue = page.getByRole("dialog", { name: nom });
-    const image = vue.locator("img:not([hidden])[alt]").last();
+    // L'image entière a remplacé la vignette, de même taille dans la démo : mesurée avant, la
+    // vignette pouvait disparaître sous la mesure.
+    const image = vue.locator(".viewer-stage img");
+    await expect(image).toHaveCount(1);
     await expect.poll(() => image.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(largeur);
 
     const cadre = await image.boundingBox();
