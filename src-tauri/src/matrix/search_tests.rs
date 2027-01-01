@@ -20,7 +20,7 @@ use matrix_sdk::{
 use serde_json::json;
 
 #[cfg(not(windows))]
-use super::session_tests::Bench;
+use super::session_tests::{Bench, PATIENCE};
 use super::{
     messages_tests::{ROOM, session_with_room},
     search::{MAX_LOST, load_page},
@@ -47,7 +47,7 @@ async fn un_message_recu_se_retrouve_sans_ses_accents() {
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let found = bench.service.clone().search_messages("reunion comite".into(), None).await.unwrap();
         if found.iter().any(|hit| hit.key == "$comite") {
@@ -120,7 +120,7 @@ async fn apres_trop_d_echecs_la_recherche_ne_lit_plus_que_l_appareil() {
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
     drop(sync);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     let known = || async {
         let (cache, _handles) = client.event_cache()?.room(room.room_id()).await.ok()?;
         cache.find_event(&id("$garde".into())).await.ok()?
@@ -196,7 +196,7 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
     drop((sync, client));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while !found(&bench).await {
         assert!(Instant::now() < deadline, "le message n'est pas entré dans l'index");
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -222,7 +222,7 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
     assert!(index.join(REPAIRED).exists() && !index.join(REINDEXED).exists());
     // Le lancement suivant reprend.
     relaunch(&mut bench).await;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while !found(&bench).await {
         assert!(Instant::now() < deadline, "le message n'est pas revenu dans l'index");
         tokio::time::sleep(Duration::from_millis(50)).await;

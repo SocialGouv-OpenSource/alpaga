@@ -4,7 +4,6 @@
 //! banc d'essai de `session_tests` : faux serveur Matrix, sans réseau.
 
 use crate::matrix::session_tests::mock_server;
-use std::time::{Duration, Instant};
 
 use matrix_sdk::{
     config::SyncSettings,
@@ -89,14 +88,11 @@ async fn nom_isole_dans_les_messages_d_etat() {
         // Sans nom lisible : celui tiré de l'identifiant.
         "\u{2068}vide\u{2069} a rejoint le canal",
     ];
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let texts = state_texts(&bench);
-        if texts.len() >= expected.len() {
-            assert_eq!(texts, expected);
-            return;
-        }
-        assert!(Instant::now() < deadline, "messages d'état envoyés : {texts:?}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let texts = bench
+        .until_emitted(|| match state_texts(&bench) {
+            texts if texts.len() >= expected.len() => Ok(texts),
+            texts => Err(format!("messages d'état envoyés : {texts:?}")),
+        })
+        .await;
+    assert_eq!(texts, expected);
 }
