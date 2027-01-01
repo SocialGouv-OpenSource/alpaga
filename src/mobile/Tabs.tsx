@@ -1,7 +1,7 @@
 // Onglets du bas autres que l’accueil : fils, mentions, recherche, compte.
 
 import { useId, useMemo, useState, type ReactNode } from "react";
-import { IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconPen, IconUser } from "../components/icons";
+import { IconAlert, IconBell, IconBellOff, IconBookmark, IconClock, IconContrast, IconInfo, IconKey, IconLogout, IconPen, IconUser } from "../components/icons";
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated } from "../components/ui";
 import { usePeople } from "../components/usePeople";
@@ -215,6 +215,7 @@ export function AccountTab() {
   const reminders = useStore((s) => s.reminders.length);
   const quiet = useStore((s) => s.doNotDisturb);
   const drafts = useStore((s) => draftList(s).length);
+  const reports = useStore((s) => !!s.errorReports?.available);
   if (session.kind !== "ready") return null;
   return (
     <section className="m-screen" aria-label="Compte">
@@ -261,6 +262,7 @@ export function AccountTab() {
           />
         </div>
         <div className="m-group" role="list">
+          {reports && <Item icon={<IconAlert size={20} />} label="Rapports d’erreur" onClick={() => openModal("error-reports")} />}
           <Item icon={<IconInfo size={20} />} label="À propos d’Alpaga" onClick={() => openModal("about")} />
         </div>
         <div className="m-group" role="list">

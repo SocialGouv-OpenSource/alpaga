@@ -668,6 +668,18 @@ export interface DoNotDisturb {
   until: number | null;
 }
 
+/** Rapports d’erreur de l’appareil (#1693, `Status` de `rapports.rs`). */
+export interface ErrorReports {
+  /** Cette version a une adresse où envoyer. Sinon, rien ne s’affiche. */
+  available: boolean;
+  /** Le choix de l’agent ; `null` s’il n’a pas choisi. */
+  choice: boolean | null;
+  /** Les erreurs sont relevées et envoyées en ce moment. */
+  on: boolean;
+  /** Le dernier rapport parti, tel que le serveur l’a reçu. */
+  last: string | null;
+}
+
 /** Un abonnement push du compte (#681), tel que le serveur Tchap le connaît. */
 export interface PusherInfo {
   appId: string;
@@ -1091,6 +1103,10 @@ export interface Backend {
   notificationPrefs(): Promise<NotificationPrefs>;
   /** Diagnostic (#681) : les abonnements push du compte, en lecture seule, sans jeton entier. */
   pushers(): Promise<PusherInfo[]>;
+  /** Rapports d’erreur (#1695) : où en est l’envoi, sur cet appareil. */
+  errorReports(): Promise<ErrorReports>;
+  /** Les accepte, ou les coupe et efface ceux qui attendent. */
+  setErrorReports(send: boolean): Promise<ErrorReports>;
   /** « Ne pas déranger » en cours sur cet appareil (#645), ou null. */
   doNotDisturb(): Promise<DoNotDisturb | null>;
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
