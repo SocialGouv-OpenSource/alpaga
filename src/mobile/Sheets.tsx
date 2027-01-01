@@ -61,6 +61,7 @@ import {
   followsThread,
   followThread,
   getState,
+  hasOtherReplies,
   isDirect,
   launchVisio,
   linkServers,
@@ -571,6 +572,8 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   // (#387) : une feuille est une fenêtre, pas un menu, et VoiceOver et TalkBack pouvaient
   // taire l’état coché d’un menuitemradio hors de son menu.
   const titleId = useId();
+  // Un non-lu, une mention, ou le point des réponses de fil (#1786) : il y a de quoi marquer lu.
+  const toRead = useStore((s) => !!c && (c.unread || c.mentions > 0 || hasOtherReplies(s, c)));
   if (!c) return null;
   const { current, choices } = placeChoices(c, sections, order);
   const label = choices.find((x) => x.id === current)?.label ?? "";
@@ -639,7 +642,7 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
       )}
       {/* Comme au bureau (#498, #537) : le canal entier, comme dans Element et Tchap web. */}
       {!c.invited &&
-        (c.unread || c.mentions > 0 ? (
+        (toRead ? (
           <Action icon={<IconCheck size={20} />} label="Marquer comme lu" onClick={() => void setChannelUnread(c.id, false)} />
         ) : (
           <Action icon={<IconMessage size={20} />} label="Marquer comme non lu" onClick={() => void setChannelUnread(c.id, true)} />

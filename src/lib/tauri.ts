@@ -12,9 +12,11 @@ import type {
   DigestModels,
   DigestState,
   DoNotDisturb,
+  DirectDraft,
   Draft,
   Engine,
   EngineProgress,
+  ErrorReports,
   MediaVerdict,
   Members,
   NotificationPrefs,
@@ -43,6 +45,7 @@ import type {
   UploadProgress,
   VerificationUpdate,
 } from "./types";
+import type { PageErrorReport } from "./pageErrors";
 
 // Essai de démarrage (#816, #817) : l’app est lancée par la CI pour vérifier qu’elle s’ouvre.
 export const startupProbe = () => invoke<boolean>("startup_probe");
@@ -52,6 +55,9 @@ export const startupProbeDone = (channels: number, messages: number) =>
 
 // Mise à jour de l’app de bureau (#10) : dans le contrat `Backend` (#913), et gardée ici pour la
 // démo lancée dans l’app (voir `store.ts`).
+/** Rapports d’erreur (#1695) : hors de `Backend` aussi, pour la démo lancée dans l’app. */
+export const errorReports = () => invoke<ErrorReports>("error_reports");
+export const setErrorReports = (send: boolean) => invoke<ErrorReports>("set_error_reports", { send });
 export const updateCheck = () => invoke<AvailableUpdate | null>("update_check");
 /** Mac et Linux : Alpaga redémarre et la promesse ne se résout jamais. Windows : l’installateur le ferme. */
 export const updateInstall = () => invoke<void>("update_install");
@@ -61,6 +67,8 @@ export const updateMode = () => invoke<UpdateMode>("update_mode");
 // contrat `Backend` (#895), et gardé ici pour la démo lancée dans l’app (voir `store.ts`).
 export const autostartEnabled = () => invoke<boolean>("autostart_enabled");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
+/** Une erreur de la page (#1694, `pageErrors.ts`) ; vrai si le moteur la garde. */
+export const reportPageError = (error: PageErrorReport) => invoke<boolean>("report_page_error", { error });
 export const onUpdateProgress = (handler: (progress: UpdateProgress) => void) =>
   listen<UpdateProgress>("update-progress", (e) => handler(e.payload));
 
@@ -131,6 +139,7 @@ export function createTauriBackend(): Backend {
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
     reportMessage: (roomId, eventId, reason) => invoke("report_message", { roomId, eventId, reason }),
     messageVersions: (roomId, eventId) => invoke("message_versions", { roomId, eventId }),
+    linkedMessage: (roomId, eventId) => invoke("linked_message", { roomId, eventId }),
     forwardMessage: (roomId, threadRoot, eventId, toRoomId) =>
       invoke("forward_message", { roomId, threadRoot, eventId, toRoomId }),
     pollVote: (roomId, threadRoot, pollId, answers) => invoke("poll_vote", { roomId, threadRoot, pollId, answers }),
@@ -173,6 +182,8 @@ export function createTauriBackend(): Backend {
     typing: (roomId, typing) => invoke("typing", { roomId, typing }),
     createChannel: (input) => invoke<string>("create_channel", { input }),
     directRoom: (userId) => invoke<string | null>("direct_room", { userId }),
+    groupRoom: (userIds) => invoke<string | null>("group_room", { userIds }),
+    markGroup: (roomId, userIds) => invoke("mark_group", { roomId, userIds }),
     startDirect: (userId, body) => invoke<string>("start_direct", { userId, body }),
     createSection: (name, teamId, roomIds) => invoke<string>("create_section", { name, teamId, roomIds }),
     renameSection: (id, name) => invoke("rename_section", { id, name }),
@@ -195,6 +206,8 @@ export function createTauriBackend(): Backend {
     updateRoomSettings: (roomId, name, topic) => invoke("update_room_settings", { roomId, name, topic }),
     notificationPrefs: () => invoke<NotificationPrefs>("notification_prefs"),
     pushers: () => invoke<PusherInfo[]>("pushers_list"),
+    errorReports,
+    setErrorReports,
     setNotificationPrefs: (prefs) => invoke("set_notification_prefs", { prefs }),
     notificationSound: () => invoke<ArrayBuffer>("notification_sound"),
     notificationSoundFailed: (reason) => invoke("notification_sound_failed", { reason }),
@@ -219,7 +232,7 @@ export function createTauriBackend(): Backend {
     setAvatar: (data, mime) => invoke<string>("set_avatar", { data: Array.from(data), mime }),
     removeAvatar: () => invoke("remove_avatar"),
     setRedList: (hidden) => invoke("set_red_list", { hidden }),
-    setActiveRoom: (roomId) => invoke("set_active_room", { roomId }),
+    setActiveRoom: (roomId, thread) => invoke("set_active_room", { roomId, thread }),
     threadsParticipated: () => invoke<ParticipatedUpdate>("threads_participated"),
     threadsAll: (roomIds) => invoke<ParticipatedUpdate>("threads_all", { roomIds }),
     threadFollows: () => invoke<ThreadFollow[]>("thread_follows"),
@@ -227,6 +240,8 @@ export function createTauriBackend(): Backend {
     threadsRefresh: (roomId) => invoke("threads_refresh", { roomId }),
     draftLoad: (roomId, threadRoot) => invoke<Draft | null>("draft_load", { roomId, threadRoot }),
     draftSave: (roomId, threadRoot, draft) => invoke("draft_save", { roomId, threadRoot, draft }),
+    directDrafts: () => invoke<DirectDraft[]>("direct_drafts"),
+    directDraftSave: (person, text) => invoke("direct_draft_save", { person, text }),
     async on(handlers) {
       const unlisten = await Promise.all([
         listen<SessionState>("session", (e) => handlers.session(e.payload)),

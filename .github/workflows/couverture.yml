@@ -16,6 +16,8 @@ name: Couverture du moteur
 on:
   workflow_dispatch:
   pull_request:
+    # Pas sur un brouillon (#1807) : à sa sortie, ou avec l'étiquette `verifier-brouillon` (checks.yml).
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths:
       - .github/workflows/couverture.yml
       - outils/couverture.sh
@@ -32,6 +34,7 @@ concurrency:
 jobs:
   couverture:
     name: Couverture du moteur
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'verifier-brouillon')
     runs-on: ubuntu-latest
     permissions:
       contents: read # la copie du dépôt
@@ -54,7 +57,7 @@ jobs:
 
       # Binaire publié par le projet, vérifié par l'action : pas de compilation. La même
       # action que pour cargo-audit, dans checks.yml.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-llvm-cov
 

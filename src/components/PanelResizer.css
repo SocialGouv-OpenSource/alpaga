@@ -1,12 +1,12 @@
-/* Poignée qui élargit le panneau de droite (PanelResizer.tsx). Ordre dans la cascade :
+/* Poignées qui élargissent le panneau de droite et la liste des canaux (PanelResizer.tsx). Ordre dans la cascade :
    src/components/index.css. */
-/* Poignée, à cheval sur le bord gauche du panneau : 9 px de prise, un filet au survol,
+/* Poignée, à cheval sur le bord du panneau : 9 px de prise, un filet au survol,
    un trait de la couleur du focus au clavier. */
-.rhs-resize {
+.rhs-resize,
+.side-resize {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -5px;
   z-index: 3;
   width: 9px;
   padding: 0 3px;
@@ -14,18 +14,37 @@
   cursor: col-resize;
   touch-action: none;
 }
-.rhs-resize:hover,
-.panel-resizing .rhs-resize {
+.rhs-resize {
+  left: -5px;
+}
+/* Plus étroite, et 3 px seulement sur la conversation : au-delà, elle prend les clics du bord
+   des messages ; vers la liste, elle couvrirait sa barre de défilement. */
+.side-resize {
+  right: -3px;
+  width: 7px;
+  padding: 0 2px;
+}
+:is(.rhs-resize, .side-resize):is(:hover, :active) {
   background-color: var(--accent-line);
 }
-.rhs-resize:focus-visible {
+:is(.rhs-resize, .side-resize):focus-visible {
   outline: none;
   padding: 0 2px;
   background-color: var(--focus);
+}
+.side-resize:focus-visible {
+  padding: 0 1px;
 }
 /* Pendant le glissement : le curseur reste celui de la poignée, et rien ne se sélectionne. */
 .panel-resizing,
 .panel-resizing * {
   cursor: col-resize !important;
   user-select: none;
+}
+/* « Largeur de la liste des canaux », dans « Apparence » (#1677). */
+.side-width {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

@@ -39,6 +39,7 @@ import {
   send,
   setSearch,
   teamLabel,
+  inTeam,
   tlKey,
   useStore,
   type SearchFilters,
@@ -250,6 +251,8 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const followed = useStore((s) => followsThread(s, roomId, rootId));
   const follow = followed ? "Ne plus suivre ce fil" : "Suivre ce fil";
   const toggleFollow = () => void followThread(roomId, rootId, !followed);
+  // Le fil d’une autre équipe que celle affichée (#1841) : deux équipes ont souvent un même nom de canal.
+  const team = useStore((s) => (channel && !inTeam(channel, s.teamId) ? teamLabel(s, channel) : null));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -268,7 +271,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   return (
     <Panel
       title={TITLES.thread}
-      sub={channel ? sentence`dans ${channelName(channel)}` : ""}
+      sub={channel ? (team ? sentence`dans ${channelName(channel)} · ${team}` : sentence`dans ${channelName(channel)}`) : ""}
       // Le nom dit l’état : pas d’aria-pressed, comme pour les épinglés (#1462).
       titleAction={
         IS_MOBILE ? (
@@ -558,12 +561,13 @@ function DraftsPanel() {
           <div role="list">
             {list.map((d) => {
               const channel = channelById(getState(), d.roomId);
-              const name = channel ? channelTitle(channel) : "Canal";
+              const name = d.person ? d.person.name : channel ? channelTitle(channel) : "Canal";
               return (
                 <div key={d.key} role="listitem" style={{ position: "relative" }}>
                   <button type="button" className="result" onClick={() => openDraft(d)}>
                     <span className="result-where">
-                      {channel ? channelName(channel) : name}
+                      {channel ? channelName(channel) : isolated(name)}
+                      {d.person ? " · nouvelle conversation" : ""}
                       {d.threadRoot ? " · dans un fil" : ""}
                       {d.at ? ` · ${formatRelative(d.at)}` : ""}
                     </span>
@@ -918,7 +922,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
 }
 
 /** Change avec le contenu du panneau : le focus y entre à chaque fois. */
-function panelKey(rhs: State["rhs"]): string | null {
+export function panelKey(rhs: State["rhs"]): string | null {
   if (!rhs) return null;
   if (rhs.kind === "thread") return `thread:${rhs.rootId}`;
   if (rhs.kind === "members") return `members:${rhs.scope}`;

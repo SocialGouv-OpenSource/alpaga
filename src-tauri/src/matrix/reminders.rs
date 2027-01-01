@@ -104,9 +104,10 @@ impl MatrixService {
     }
 
     /// Montre la bannière des rappels échus à `now`, et les retire de la liste.
-    /// Pendant « Ne pas déranger », rien : ils attendent sa fin. Rend ceux montrés.
+    /// Pendant « Ne pas déranger » ou hors des heures choisies (#1813), rien : ils
+    /// attendent la reprise. Rend ceux montrés.
     pub(super) async fn fire_due_reminders(&self, now: u64) -> Result<Vec<Reminder>> {
-        if self.alerts.as_ref().is_some_and(|alerts| alerts.do_not_disturb().is_some()) {
+        if self.alerts.as_ref().is_some_and(|alerts| alerts.quiet()) {
             return Ok(Vec::new());
         }
         let store = self.saved_store().await?;

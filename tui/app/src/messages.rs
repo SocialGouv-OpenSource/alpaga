@@ -342,6 +342,7 @@ mod tests {
                 }),
                 poll: None,
                 location: None,
+                device_warning: None,
             }],
             at_start: true,
             read_marker: Some("id1".into()),

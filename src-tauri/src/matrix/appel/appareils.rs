@@ -54,6 +54,8 @@ pub(crate) enum Discarded {
     Unsigned,
     /// L'identité du compte a changé depuis sa vérification.
     Changed,
+    /// Ses clés n'ont pas pu être relues : on ne sait pas s'il est signé.
+    Unread,
 }
 
 impl Discarded {
@@ -67,6 +69,17 @@ impl Discarded {
             Self::Stranger => "son expéditeur n'est pas membre du salon",
             Self::Unsigned => "appareil que son propriétaire n'a pas signé",
             Self::Changed => "identité du compte changée depuis sa vérification",
+            Self::Unread => "appareil pas relu",
+        }
+    }
+
+    /// Ce que la page en apprend, par un motif fermé. Rien pour une clé qui ne touche aucune
+    /// vignette de cet appel.
+    pub(crate) fn told(self) -> Option<&'static str> {
+        match self {
+            Self::Own | Self::Room | Self::Stranger => None,
+            Self::Unsigned => Some("non_verifie"),
+            _ => Some("ecartee"),
         }
     }
 }
@@ -367,7 +380,11 @@ impl Inbox {
             self.devices.read(&[(sender.clone(), device.to_owned())]).await;
             found = self.devices.signed(sender, device).await;
         }
-        if found.as_ref() == Some(used) { Ok(()) } else { Err(Discarded::Unsigned) }
+        match found {
+            Some(key) if key == *used => Ok(()),
+            None if !self.devices.read.contains(&(sender.clone(), device.to_owned())) => Err(Discarded::Unread),
+            _ => Err(Discarded::Unsigned),
+        }
     }
 
     /// Le message reçu par le moteur qui est celui-là : même expéditeur, même type,
