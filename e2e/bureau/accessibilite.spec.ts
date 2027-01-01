@@ -337,7 +337,15 @@ test.describe("fenêtres ouvertes au clavier : focus dedans, gardé, rendu à la
     await page.keyboard.press("ControlOrMeta+k");
     const fenetre = page.getByRole("dialog", { name: "Aller à ou rechercher" });
     await expect(fenetre).toBeVisible();
-    await expect(fenetre.getByRole("combobox")).toBeFocused();
+    const champ = fenetre.getByRole("combobox");
+    await expect(champ).toBeFocused();
+    // Le champ ne désigne aucun résultat avant une touche : sinon le Narrateur de Windows se pose
+    // sur ce résultat et garde les touches pour lui (#1744).
+    await expect(champ).not.toHaveAttribute("aria-activedescendant", /.*/);
+    await page.keyboard.press("ArrowDown");
+    await expect(champ).toHaveAttribute("aria-activedescendant", "switch-1");
+    await expect(fenetre.locator("#switch-1")).toHaveAttribute("aria-selected", "true");
+    await expect(champ).toBeFocused();
     // La liste des résultats porte un nom (RGAA 7.1, #1472), comme celle de « Transférer ».
     await expect(fenetre.getByRole("listbox", { name: "Résultats" })).toBeVisible();
     expect(await sansNom(fenetre)).toEqual([]);
