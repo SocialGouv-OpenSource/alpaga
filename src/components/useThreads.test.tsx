@@ -42,7 +42,7 @@ const texte = async (mine: boolean) => {
 it("deux équipes : le nom de l’équipe ouverte, et où trouver les autres fils", async () => {
   setState({ teams: [equipe("!a:exemple.fr", "Projets"), equipe("!b:exemple.fr", "Réseau")], teamId: "!b:exemple.fr" });
   expect(await texte(true)).toBe(
-    "dans l’équipe Réseau|Aucun fil pour l’instant dans l’équipe Réseau : répondez dans un fil, il apparaîtra ici. " +
+    "dans l’équipe Réseau|Aucun fil pour l’instant dans l’équipe Réseau : répondez dans un fil, il apparaîtra ici. " +
       "Pour voir les fils d’une autre équipe, ouvrez cette équipe.",
   );
   expect(await texte(false)).toBe("dans l’équipe Réseau|Aucun fil trouvé dans l’équipe Réseau.");
@@ -50,7 +50,7 @@ it("deux équipes : le nom de l’équipe ouverte, et où trouver les autres fil
 
 it("une seule équipe : les textes d’avant, sans rien de plus", async () => {
   setState({ teams: [equipe("!a:exemple.fr", "Projets")], teamId: "!a:exemple.fr" });
-  expect(await texte(true)).toBe("|Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.");
+  expect(await texte(true)).toBe("|Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.");
   expect(await texte(false)).toBe("|Aucun fil trouvé dans vos canaux.");
 });
 
@@ -64,7 +64,7 @@ it("les canaux sans équipe se disent « hors équipe » ; un nom écrit en arab
 
 it("des canaux refusés : la vue vide le dit à la suite, et la fin de la recherche l’annonce une fois (#1644)", async () => {
   const canal = { ...depart.channels[0], id: "!c:exemple.fr", kind: "team" as const, teamIds: ["!a:exemple.fr"], unreadThreads: [], invited: false };
-  const phrase = "Alpaga n’a pas pu chercher dans 1 canal : des fils peuvent manquer.";
+  const phrase = "Alpaga n’a pas pu chercher dans 1 canal : des fils peuvent manquer.";
   setState({ teams: [equipe("!a:exemple.fr", "Projets")], channels: [canal], teamId: "!a:exemple.fr", allThreadsLoading: true });
   expect(await texte(false)).toBe("|Aucun fil trouvé dans vos canaux.");
   expect(getState().spoken).toBeNull();

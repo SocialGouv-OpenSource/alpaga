@@ -58,8 +58,8 @@ function noThreadsHere(place: ReactNode, mine: boolean): ReactNode {
   // « Tous les fils » : la recherche se fait seule (#1644), il n’y a rien à faire de plus.
   if (!mine) return sentence`Aucun fil trouvé ${place ?? "dans vos canaux"}.`;
   const next = place
-    ? sentence`Aucun fil pour l’instant ${place} : répondez dans un fil, il apparaîtra ici.`
-    : "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.";
+    ? sentence`Aucun fil pour l’instant ${place} : répondez dans un fil, il apparaîtra ici.`
+    : "Aucun fil pour l’instant : répondez dans un fil, il apparaîtra ici.";
   return place ? sentence`${next} Pour voir les fils d’une autre équipe, ouvrez cette équipe.` : next;
 }
 
@@ -81,7 +81,7 @@ export function useAllThreads(shown: boolean) {
 export function useThreadsMissing(filter: "mine" | "all", loading: boolean): string | null {
   const count = useStore((s) => (loading ? 0 : threadRoomsMissing(s, filter)));
   const missing = count
-    ? `Alpaga n’a pas pu chercher dans ${plural(count, "canal", "canaux")} : des fils peuvent manquer.`
+    ? `Alpaga n’a pas pu chercher dans ${plural(count, "canal", "canaux")} : des fils peuvent manquer.`
     : null;
   const searching = useRef(loading);
   useEffect(() => {
