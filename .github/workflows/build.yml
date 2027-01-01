@@ -1047,7 +1047,7 @@ jobs:
       - name: L'essai sur Apple Silicon a-t-il eu lieu ?
         if: needs.essai-apple-silicon.result != 'success'
         run: |
-          phrase="Cette version n'a pas été essayée sur un Mac Apple Silicon : GitHub n'a pas eu de machine, ou l'a perdue. À faire maintenant : gh workflow run essai-apple-silicon.yml -f version=$GITHUB_REF_NAME"
+          phrase="Cette version n'a pas été essayée sur un Mac Apple Silicon : GitHub n'a pas eu de machine, ou l'a perdue. Une fois la version publiée : gh workflow run essai-apple-silicon.yml -f version=$GITHUB_REF_NAME"
           echo "::warning title=Apple Silicon non essayé::$phrase"
           echo "**$phrase**" >> "$GITHUB_STEP_SUMMARY"
 
