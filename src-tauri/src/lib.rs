@@ -1382,6 +1382,8 @@ pub fn run() {
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
             matrix::drafts::draft_save,
+            matrix::drafts::direct_drafts,
+            matrix::drafts::direct_draft_save,
             matrix::digest::digest_state,
             matrix::digest::digest_configure,
             matrix::digest::digest_request_key,
