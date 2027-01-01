@@ -1336,6 +1336,8 @@ pub fn run() {
             iterion::iterion_install,
             autostart::autostart_enabled,
             autostart::set_autostart,
+            matrix::followed::thread_follows,
+            matrix::followed::thread_follow,
             matrix::threads::threads_participated,
             matrix::threads::threads_all,
             matrix::threads::threads_refresh,

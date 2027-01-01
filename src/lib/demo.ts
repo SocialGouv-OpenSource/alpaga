@@ -27,6 +27,7 @@ import type {
   NewChannel,
   NotificationPrefs,
   ParticipatedThread,
+  ThreadFollow,
   Person,
   PinsUpdate,
   Placement,
@@ -1322,6 +1323,7 @@ export function createDemoBackend(): Backend {
   let arrivals = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
+  let follows: ThreadFollow[] = [];
   const drafts = demoDrafts();
   let notificationPrefs: NotificationPrefs = {
     enabled: true,
@@ -1555,7 +1557,12 @@ export function createDemoBackend(): Backend {
   function participated(): ParticipatedThread[] {
     return Object.entries(messages).flatMap(([roomId, list]) =>
       list
-        .filter((m) => m.eventId && replies[m.eventId]?.length && (m.own || replies[m.eventId].some((r) => r.own)))
+        .filter(
+          (m) =>
+            m.eventId &&
+            replies[m.eventId]?.length &&
+            (m.own || replies[m.eventId].some((r) => r.own) || follows.some((f) => f.rootId === m.eventId && f.followed)),
+        )
         .map((m) => ({
           roomId,
           root: { ...m, thread: threadInfo(m.eventId) },
@@ -2659,6 +2666,12 @@ export function createDemoBackend(): Backend {
     },
     // La démo a déjà tous ses messages : rien à demander.
     threadsAll: async () => ({ items: [], loading: false, missing: THREADS_REFUSED }),
+    threadFollows: async () => follows,
+    threadFollow: async (roomId, rootId, followed) => {
+      follows = [{ roomId, rootId, followed }, ...follows.filter((f) => f.rootId !== rootId)];
+      later(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }));
+      return follows;
+    },
     threadsRefresh: async () => {
       later(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }));
     },

@@ -14,6 +14,9 @@
 //! jusqu'à [`FIRST_PAGES`] pages (#1644) ; les suivantes n'en lisent qu'une. Un fil
 //! déjà connu qui n'est plus dans cette page reste dans « Mes fils » (#517).
 //!
+//! Un fil suivi sans y avoir écrit (`followed.rs`, #1773) n'est pas dans cette liste :
+//! sa racine est demandée à part, avec le résumé que le serveur y joint.
+//!
 //! « Tous les fils » demande de même les fils de tous (`all`), mais seulement quand on
 //! choisit cet affichage, pour les salons que l'interface nomme (ceux de l'équipe
 //! ouverte), et une page par salon (#1644).
@@ -36,7 +39,7 @@ use serde::Serialize;
 
 use super::{
     Arc, Client, Context, Duration, EventId, HashMap, HashSet, Instant, ListThreadsOptions, MatrixService, MessageType,
-    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name, receipts,
+    Ordering, Raw, Result, Room, RoomId, StdMutex, StreamExt, UserId, fallback_name, followed, receipts,
 };
 use crate::model::{Message, ThreadInfo};
 
@@ -164,6 +167,12 @@ impl Participated {
         items
     }
 
+    /// Le salon a été lu, et ce fil n'y était pas.
+    fn lacks(&self, room_id: &str, root: &str) -> bool {
+        let rooms = self.rooms.lock().unwrap();
+        rooms.get(room_id).is_some_and(|known| !known.threads.iter().any(|thread| thread.root.id == root))
+    }
+
     fn update(&self) -> ParticipatedUpdate {
         let mut missing: Vec<String> = self.missing.lock().unwrap().iter().cloned().collect();
         missing.sort_unstable();
@@ -254,6 +263,11 @@ impl MatrixService {
             lists.running.store(false, Ordering::SeqCst);
             self.emit_threads(List::All);
         }
+    }
+
+    /// « Mes fils » a cherché dans ce salon sans y trouver ce fil (#1773).
+    pub(super) fn participated_lacks(&self, room_id: &str, root: &str) -> bool {
+        self.participated.lacks(room_id, root)
     }
 
     fn threads_of(&self, list: List) -> &Participated {
@@ -410,6 +424,23 @@ impl MatrixService {
         // Un fil qui reçoit une réponse entre deux pages peut être dans les deux.
         let mut listed = HashSet::new();
         roots.retain(|event| event.event_id().is_none_or(|id| listed.insert(id.to_owned())));
+        // Fils suivis sans y avoir écrit : chacun est relu, son résumé a pu changer.
+        let mut unreached: HashSet<String> = HashSet::new();
+        if list == List::Mine {
+            for root in followed::followed_in(&room.client(), room.room_id()).await {
+                let Ok(id) = EventId::parse(&root) else { continue };
+                if listed.contains(&id) {
+                    continue;
+                }
+                match room.event(&id, None).await {
+                    Ok(event) => roots.push(event),
+                    Err(error) => {
+                        tracing::debug!(%error, room_id = %room.room_id(), "fil suivi");
+                        unreached.insert(root);
+                    }
+                }
+            }
+        }
         let mut threads = Vec::with_capacity(roots.len());
         let mut latest = HashMap::new();
         for event in &roots {
@@ -423,13 +454,17 @@ impl MatrixService {
         // Il reste d'autres pages : un fil connu, absent de celle-ci, n'a pas
         // disparu, d'autres fils du salon ont seulement eu des réponses plus
         // récentes. Il reste, avec son résumé (inchangé : une réponse de plus
-        // l'aurait ramené dans cette page) ; seul son état lu se redit.
-        if more {
+        // l'aurait ramené dans cette page) ; seul son état lu se redit. De même pour un
+        // fil suivi que le serveur n'a pas rendu cette fois.
+        if more || !unreached.is_empty() {
             let kept: Vec<(ParticipatedThread, Option<TimelineEvent>)> = {
                 let rooms = lists.rooms.lock().unwrap();
                 rooms.get(room.room_id().as_str()).map_or_else(Vec::new, |known| {
                     let listed = |id: &str| threads.iter().any(|thread| thread.root.id == id);
-                    let absent = known.threads.iter().filter(|thread| !listed(&thread.root.id));
+                    let absent = known
+                        .threads
+                        .iter()
+                        .filter(|thread| !listed(&thread.root.id) && (more || unreached.contains(&thread.root.id)));
                     absent.map(|thread| (thread.clone(), known.latest.get(&thread.root.id).cloned())).collect()
                 })
             };

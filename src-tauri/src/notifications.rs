@@ -48,7 +48,7 @@ use tauri_plugin_notification::NotificationExt;
 
 #[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
-use crate::matrix::{room_mentions, unmarked::unmarked};
+use crate::matrix::{followed, room_mentions, unmarked::unmarked};
 use crate::model::{NotifyMode, RoomsUpdate};
 use crate::sound;
 // Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
@@ -817,6 +817,14 @@ impl Alerts {
                 if !wants_banner(&notification.actions, &room, raw).await {
                     return false;
                 }
+                // Un fil que l'on ne suit plus se tait, sauf pour une mention (#1773).
+                let thread = thread_root(&event);
+                if !highlight
+                    && let Some(root) = &thread
+                    && followed::silenced(&room.client(), root).await
+                {
+                    return false;
+                }
                 if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
                     return false;
                 }
@@ -833,7 +841,7 @@ impl Alerts {
                     return false;
                 }
                 // Un message : sa bannière porte « Répondre » (#967).
-                reply = Some(BannerReply { thread_root: thread_root(&event) });
+                reply = Some(BannerReply { thread_root: thread });
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }

@@ -314,10 +314,40 @@ async fn de_la_synchronisation_a_la_banniere() {
     receive("s6", CHANNEL, vec![message("$ailleurs", OTHER, now, "Encore toi", mention)]).await;
     shown("autre\u{a0}: Encore toi").await;
 
+    // Un fil que l'on ne suit plus (#1773) : ses réponses se taisent, même dans un
+    // message direct, mais pas une mention.
+    desk.in_front.store(false, Ordering::Relaxed);
+    {
+        let follows = json!({ "threads": [{ "room_id": DIRECT, "event_id": "$fil", "followed": false }] });
+        let _sync = Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "s7",
+                "account_data": { "events": [{ "type": super::followed::FOLLOWS_EVENT, "content": follows }] },
+            })))
+            .mount_as_scoped(server.server())
+            .await;
+        client.sync_once(SyncSettings::default()).await.unwrap();
+    }
+    let reply = |id: &str, body: &str, mentions: Value| {
+        let mut reply = message(id, OTHER, now, body, mentions);
+        reply["content"]["m.relates_to"] = json!({ "rel_type": "m.thread", "event_id": "$fil" });
+        reply
+    };
+    receive("s8", DIRECT, vec![reply("$tu", "Une réponse de plus", json!({}))]).await;
+    receive("s9", DIRECT, vec![reply("$cite", "Ton avis ?", json!({ "user_ids": [me.as_str()] }))]).await;
+    shown("Ton avis ?").await;
+
     let mut all: Vec<String> = desk.banners.lock().unwrap().iter().map(|banner| banner.body.clone()).collect();
     all.sort();
     assert_eq!(
         all,
-        ["Et maintenant ?", "Tu as une minute ?", "autre\u{a0}: Encore toi", "autre\u{a0}: Une question pour toi"]
+        [
+            "Et maintenant ?",
+            "Ton avis ?",
+            "Tu as une minute ?",
+            "autre\u{a0}: Encore toi",
+            "autre\u{a0}: Une question pour toi"
+        ]
     );
 }

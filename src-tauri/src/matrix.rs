@@ -150,6 +150,9 @@ pub(crate) mod edits;
 mod expired_calls_tests;
 #[cfg(test)]
 mod files_tests;
+pub(crate) mod followed;
+#[cfg(test)]
+mod followed_tests;
 #[cfg(test)]
 mod formatting_tests;
 pub(crate) mod history;
@@ -490,6 +493,8 @@ pub struct MatrixService {
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
+    /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
+    follow_writes: AsyncMutex<()>,
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
@@ -620,6 +625,7 @@ impl MatrixService {
             rooms_refresh: Arc::new(room_rows::RoomsRefresh::default()),
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
+            follow_writes: AsyncMutex::new(()),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_handle: StdMutex::new(None),
@@ -1113,6 +1119,11 @@ impl MatrixService {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         if let Some(service) = service.upgrade() {
                             tasks.spawn(service.saved_changed());
+                        }
+                    }
+                    Some(followed::FOLLOWS_EVENT) => {
+                        if let Some(service) = service.upgrade() {
+                            tasks.spawn(service.follows_changed());
                         }
                     }
                     _ => {}

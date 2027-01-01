@@ -22,6 +22,8 @@ import {
   removeMember,
   setMemberRole,
   setPinned,
+  followsThread,
+  followThread,
   openThread,
   removeReminder,
   removeSaved,
@@ -78,12 +80,14 @@ interface PanelProps {
    * ne pas être lu deux fois.
    */
   status?: string;
+  /** Un bouton à la suite du titre, toujours en vue : « Suivre ce fil » (#1773). */
+  titleAction?: ReactNode;
   /** Un bouton à la suite de `sub`, toujours en vue : « Voir dans le canal » (#1673). */
   action?: ReactNode;
   children: ReactNode;
 }
 
-function Panel({ title, sub, status, action, children }: PanelProps) {
+function Panel({ title, sub, status, titleAction, action, children }: PanelProps) {
   // Sur le téléphone, le panneau est un écran à lui seul (onglet ou couche) :
   // son titre est le h1. Sur le bureau, il vient après le h1 du canal.
   const Title = IS_MOBILE ? "h1" : "h2";
@@ -105,9 +109,12 @@ function Panel({ title, sub, status, action, children }: PanelProps) {
       {!IS_MOBILE && <PanelResizer panel={ref} controls={id} width={size.width} max={size.max} onChange={size.change} />}
       <div className="rhs-head">
         <div className="grow">
-          <Title className="rhs-title" tabIndex={-1}>
-            {title}
-          </Title>
+          <div className="rhs-sub-line">
+            <Title className="rhs-title" tabIndex={-1}>
+              {title}
+            </Title>
+            {titleAction}
+          </div>
           <div className="rhs-sub-line">
             <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
               {sub}
@@ -238,6 +245,7 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const thread = useStore((s) => s.timelines[tlKey(roomId, rootId)]);
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
   const channel = useStore((s) => channelById(s, roomId));
+  const followed = useStore((s) => followsThread(s, roomId, rootId));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -257,6 +265,23 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
     <Panel
       title={TITLES.thread}
       sub={channel ? sentence`dans ${channelName(channel)}` : ""}
+      // Le nom dit l’état : pas d’aria-pressed, comme pour les épinglés (#1462).
+      titleAction={
+        !IS_MOBILE && (
+          <button
+            type="button"
+            className="btn-link rhs-action"
+            title={
+              followed
+                ? "Retirer ce fil de « Mes fils » ; une mention vous préviendra toujours"
+                : "Voir ses réponses dans « Mes fils », sans y écrire"
+            }
+            onClick={() => void followThread(roomId, rootId, !followed)}
+          >
+            {followed ? "Ne plus suivre ce fil" : "Suivre ce fil"}
+          </button>
+        )
+      }
       // Le message qui a lancé le fil, parmi ceux qui l'entourent ; le fil reste ouvert (#1673).
       // Pas au téléphone : le fil y couvre le canal, qui ne sait pas encore s'ouvrir sur un
       // message ancien.

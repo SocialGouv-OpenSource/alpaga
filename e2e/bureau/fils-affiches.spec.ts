@@ -51,6 +51,44 @@ test("« Mes fils » au départ ; « Tous les fils » montre aussi les autres, e
   await expect(choix(page, "Mes fils")).toHaveAttribute("aria-pressed", "true");
 });
 
+test("« Suivre ce fil » le met dans « Mes fils » sans y écrire ; « Ne plus suivre ce fil » l'en retire (#1773)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await ouvrirLesFils(page);
+  await expect(fils(page)).toHaveCount(2);
+  await choix(page, "Tous les fils").click();
+  await fils(page).filter({ hasText: /^#incidents-prod / }).getByRole("button").first().click();
+  const fil = page.getByRole("complementary", { name: "Fil de discussion" });
+  const suivre = fil.getByRole("button", { name: "Suivre ce fil", exact: true });
+  await suivre.focus();
+  await page.keyboard.press("Enter");
+  const nePlusSuivre = fil.getByRole("button", { name: "Ne plus suivre ce fil" });
+  // Le même bouton change de nom : il garde le focus.
+  await expect(nePlusSuivre).toBeFocused();
+  await expect(page.locator(".toast")).toContainText("Vous suivez ce fil");
+
+  await ouvrirLesFils(page);
+  await choix(page, "Mes fils").click();
+  await expect(fils(page).filter({ hasText: /^#incidents-prod / })).toHaveCount(1);
+  await expect(fils(page)).toHaveCount(3);
+
+  // Par le menu du message qui a lancé le fil, pour un fil où l'on a écrit.
+  await fils(page).filter({ hasText: /^#équipe-produit / }).getByRole("button").first().click();
+  await expect(fil).toContainText("équipe-produit");
+  const origine = fil.locator(".msg[data-event-id]").first();
+  await origine.hover();
+  await origine.getByRole("button", { name: "Plus d’actions" }).click();
+  await page.getByRole("menuitem", { name: "Ne plus suivre ce fil" }).click();
+  await expect(suivre).toBeVisible();
+  await ouvrirLesFils(page);
+  await expect(fils(page)).toHaveCount(2);
+  await expect(fils(page).filter({ hasText: /^#équipe-produit / })).toHaveCount(0);
+  await choix(page, "Tous les fils").click();
+  await expect(fils(page).filter({ hasText: /^#équipe-produit / })).toHaveCount(1);
+});
+
 test("chaque équipe montre ses fils et ceux des conversations privées ; un fil qui attend ailleurs allume le point de son équipe (#1643)", async ({
   page,
   depart,
