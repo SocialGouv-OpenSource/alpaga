@@ -326,7 +326,15 @@ export interface Message {
   poll?: Poll;
   /** Position partagée depuis Tchap ou Element (#782). */
   location?: SharedLocation;
+  /** L’appareil qui a chiffré le message est à signaler (#1730) ; absent sinon. */
+  deviceWarning?: DeviceWarning;
 }
+
+/**
+ * Pourquoi signaler l’appareil d’un message (#1730) : son propriétaire ne l’a pas vérifié, il
+ * est inconnu ou supprimé, ou il est à un autre compte que l’auteur.
+ */
+export type DeviceWarning = "unsignedDevice" | "unknownDevice" | "mismatchedSender";
 
 /** Message cité par une réponse (#602), retrouvé par le moteur. */
 export interface ReplyTo {
