@@ -12,4 +12,5 @@
 
 RUSTSEC-2026-0724 | zbus@4.4.0 | 2027-01-31 | Jamais compilé : cargo l'inscrit au Cargo.lock pour une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
 RUSTSEC-2026-0740 | zbus@4.4.0 | 2027-01-31 | Jamais compilé : cargo l'inscrit au Cargo.lock pour une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
+RUSTSEC-2026-0752 | zbus@4.4.0 | 2027-01-31 | Jamais compilé : cargo l'inscrit au Cargo.lock pour une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
 RUSTSEC-2026-0741 | zvariant@4.2.0 | 2027-01-31 | Jamais compilé : même chaîne que zbus@4.4.0, une option de keyring qu'Alpaga n'active pas (async-secret-service). À revoir si cette option change.
