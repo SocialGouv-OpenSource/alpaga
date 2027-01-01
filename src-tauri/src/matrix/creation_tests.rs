@@ -1,9 +1,23 @@
 //! Ce qui part au serveur pour chaque sorte de canal, comparé aux réglages du client officiel Tchap.
 
-use matrix_sdk::ruma::{room_id, server_name};
+use matrix_sdk::{
+    ruma::{room_id, server_name},
+    test_utils::mocks::MatrixMockServer,
+    test_utils::wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path, path_regex},
+    },
+};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::{
+    matrix::{
+        rooms_tests::{joined, open_session, state as event, sync},
+        session_tests::{mock_server, user_id},
+    },
+    model::CreatedChannel,
+};
 
 const TEAM: &str = "!equipe:exemple.fr";
 
@@ -102,4 +116,53 @@ fn hors_tchap_pas_de_forum() {
     let on = |access| request(&new(access, false, false), "entraide", None, server_name!("exemple.fr"), false);
     assert_eq!(on("forum").unwrap_err().to_string(), "Un forum ne se crée que sur Tchap.");
     assert_eq!(state(&on("invite").unwrap(), ACCESS_RULES_EVENT), Value::Null);
+}
+
+/// L'équipe refuse de ranger le forum : il existe et il est public. Le moteur le rend donc, au lieu
+/// d'une erreur qui inviterait à en créer un second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_forum_que_l_equipe_refuse_est_rendu_quand_meme() {
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    let me = user_id();
+    let team = joined(
+        vec![
+            event(
+                "m.room.create",
+                "",
+                me.as_str(),
+                "$creation",
+                1,
+                json!({ "creator": me, "room_version": "10", "type": "m.space" }),
+            ),
+            event("m.room.member", me.as_str(), me.as_str(), "$arrivee", 2, json!({ "membership": "join" })),
+        ],
+        vec![],
+    );
+    sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { TEAM: team } } })).await;
+    for (filing, filed) in [(403, false), (200, true)] {
+        let _refusal = answer_filing(&server, filing).await;
+        let _creation = Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/createRoom"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "room_id": "!forum:exemple.fr" })))
+            .expect(1)
+            .mount_as_scoped(server.server())
+            .await;
+        let created = bench.service.create_channel(new("forum", true, false)).await.unwrap();
+        assert_eq!(created, CreatedChannel { id: "!forum:exemple.fr".into(), filed });
+    }
+}
+
+/// La réponse de l'équipe quand on y range un canal.
+async fn answer_filing(server: &MatrixMockServer, status: u16) -> impl Sized {
+    let body = match status {
+        200 => json!({ "event_id": "$range" }),
+        _ => json!({ "errcode": "M_FORBIDDEN", "error": "refusé" }),
+    };
+    Mock::given(method("PUT"))
+        .and(path_regex(r"/state/m\.space\.child/"))
+        .respond_with(ResponseTemplate::new(status).set_body_json(body))
+        .expect(1)
+        .mount_as_scoped(server.server())
+        .await
 }

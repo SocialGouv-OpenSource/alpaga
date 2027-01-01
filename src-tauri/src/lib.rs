@@ -59,7 +59,10 @@ use std::{sync::Arc, time::Duration};
 
 use launches::Launches;
 use matrix::{MatrixService, compose::OutgoingMentions};
-use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
+use model::{
+    Account, BrowseItem, CreatedChannel, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate,
+    SessionState,
+};
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -522,7 +525,7 @@ async fn join(service: Service<'_>, room_id: String, via: Vec<String>) -> Result
 }
 
 #[tauri::command]
-async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<String, String> {
+async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<CreatedChannel, String> {
     service.create_channel(input).await.map_err(fail)
 }
 

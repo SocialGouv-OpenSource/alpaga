@@ -2429,7 +2429,7 @@ export function createDemoBackend(): Backend {
       );
       messages[id] = [];
       later(emitRooms);
-      return id;
+      return { id, filed: true };
     },
     directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
     // Comme Element : la conversation n’existe qu’au premier message.

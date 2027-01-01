@@ -67,7 +67,7 @@ use serde_json::{Value, json};
 
 use super::{AccessRule, MatrixService, drafts::Draft, rooms_tests::channel, session_tests::Bench};
 use crate::{
-    model::NewChannel,
+    model::{CreatedChannel, NewChannel},
     storage::{StoredSession, random_hex},
 };
 
@@ -1141,7 +1141,7 @@ async fn canal_chiffre_avec_bob(bench: &Bench, bob: &Client) -> (String, Room) {
         access: "invite".to_owned(),
         external: false,
     };
-    let id = bench.service.create_channel(canal).await.expect("canal créé par le moteur");
+    let id = bench.service.create_channel(canal).await.expect("canal créé par le moteur").id;
     salons_quand(bench, "canal chiffré dans la liste du moteur", |salons| {
         channel(salons, &id).is_some_and(|c| c["encrypted"] == true)
     })
@@ -1270,7 +1270,8 @@ async fn reel_forum_cree_dans_une_equipe() {
         access: "forum".to_owned(),
         external: false,
     };
-    let id = bench.service.create_channel(forum).await.expect("forum créé par le moteur");
+    let CreatedChannel { id, filed } = bench.service.create_channel(forum).await.expect("forum créé par le moteur");
+    assert!(filed, "rangé dans l'équipe");
     salons_quand(&bench, "forum dans l'équipe, non chiffré", |salons| {
         channel(salons, &id).is_some_and(|c| {
             c["kind"] == "forum" && c["encrypted"] == false && c["teamIds"] == json!([equipe.as_str()])
@@ -1312,7 +1313,7 @@ async fn reel_regle_d_acces_posee_puis_absente() {
         access: "invite".to_owned(),
         external: true,
     };
-    let ouvert = bench.service.create_channel(canal).await.expect("canal créé par le moteur");
+    let ouvert = bench.service.create_channel(canal).await.expect("canal créé par le moteur").id;
     // La règle se lit sur le serveur, puis l'interface en est prévenue (`room-meta`) : la
     // liste des salons, elle, ne la porte qu'à son prochain calcul.
     bench

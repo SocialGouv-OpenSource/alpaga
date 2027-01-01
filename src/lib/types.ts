@@ -426,6 +426,12 @@ export interface NewChannel {
   external: boolean;
 }
 
+/** Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750). */
+export interface CreatedChannel {
+  id: string;
+  filed: boolean;
+}
+
 /** Rôle Tchap dans un canal : administrateur (100), modérateur (50) ou membre. */
 export type MemberRole = "admin" | "moderator" | "member";
 
@@ -1133,7 +1139,7 @@ export interface Backend {
   /** Canal à l’écran : pas de notification pour lui tant que la fenêtre a le focus. */
   setActiveRoom(roomId: string | null): Promise<void>;
   /** Création de canal (absente d’un moteur qui ne la gère pas). */
-  createChannel?(input: NewChannel): Promise<string>;
+  createChannel?(input: NewChannel): Promise<CreatedChannel>;
   /** Conversation directe déjà ouverte avec cette personne (à deux), s’il y en a une. */
   directRoom(userId: string): Promise<string | null>;
   /**

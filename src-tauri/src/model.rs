@@ -123,6 +123,15 @@ pub struct NewChannel {
     pub external: bool,
 }
 
+/// Le canal qui vient d'être créé.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CreatedChannel {
+    pub id: String,
+    /// Faux : il existe, mais son équipe a refusé de le ranger (#1750). Ce n'est pas une erreur :
+    /// recommencer en créerait un second.
+    pub filed: bool,
+}
+
 /// Notifications d'un canal, au choix de la personne : les mêmes que dans
 /// Tchap web et Element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

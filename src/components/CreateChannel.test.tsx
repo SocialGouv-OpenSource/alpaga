@@ -5,9 +5,11 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import creation from "../../src-tauri/src/matrix/creation.rs?raw";
+import { CLOSED_FORUMS } from "../lib/servers";
 import type { Backend, NewChannel, SessionState, Team } from "../lib/types";
 
-const engine = vi.hoisted(() => ({ asked: [] as unknown[] }));
+const engine = vi.hoisted(() => ({ asked: [] as unknown[], filed: true }));
 
 vi.mock("../lib/links", async (original) => ({
   ...(await original<typeof import("../lib/links")>()),
@@ -18,7 +20,7 @@ vi.mock("../lib/tauri", () => ({
     new Proxy(
       {
         mode: "tauri",
-        createChannel: async (input: NewChannel) => (engine.asked.push(input), "!nouveau:exemple.fr"),
+        createChannel: async (input: NewChannel) => (engine.asked.push(input), { id: "!nouveau:exemple.fr", filed: engine.filed }),
       } as Record<string, unknown>,
       { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
     ) as unknown as Backend,
@@ -27,7 +29,7 @@ vi.mock("../lib/tauri", () => ({
 // jsdom n’a pas `matchMedia`, que le thème lit dès son chargement.
 window.matchMedia = ((media: string) => ({ media, matches: false, addEventListener() {} })) as unknown as typeof matchMedia;
 const { CreateChannelDialog } = await import("./Dialogs");
-const { OTHER_TEAM, setState } = await import("../lib/store");
+const { getState, OTHER_TEAM, setState } = await import("../lib/store");
 
 const TEAM = "!equipe:exemple.fr";
 
@@ -41,8 +43,8 @@ const input = (title: string) =>
     .querySelector("input")!;
 const choose = (title: string) => act(async () => input(title).click());
 
-async function open({ inTeam, otherServer }: { inTeam: boolean; otherServer: boolean }) {
-  const session = { kind: "ready", userId: "@a:exemple.fr", displayName: "A", verified: true, otherServer };
+async function open({ inTeam, otherServer, server = "exemple.fr" }: { inTeam: boolean; otherServer: boolean; server?: string }) {
+  const session = { kind: "ready", userId: `@a:${server}`, displayName: "A", verified: true, otherServer };
   const team = { id: TEAM, name: "Studio", canAddChannels: true } as Team;
   setState({ session: session as unknown as SessionState, teams: [team], teamId: inTeam ? TEAM : OTHER_TEAM });
   await act(async () => root.render(<CreateChannelDialog />));
@@ -61,6 +63,7 @@ async function create(name: string) {
 beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   engine.asked = [];
+  engine.filed = true;
   document.body.innerHTML = "<div></div>";
   root = createRoot(document.body.firstElementChild!);
 });
@@ -74,8 +77,8 @@ it("dans une équipe : le forum se dit public et non chiffré, et part sans les 
   await choose("Autoriser les invités externes");
 
   await choose("Forum");
-  expect(text()).toContain("peuvent le trouver et le rejoindre sans invitation. Il n’est pas chiffré.");
-  expect(text()).toContain("N’y écrivez rien de confidentiel : les nouveaux membres voient tous les messages");
+  expect(text()).toContain("Tous les agents de Tchap peuvent le trouver et le rejoindre sans invitation. Il n’est pas chiffré.");
+  expect(text()).toContain("Son nom et son objet sont publics dès la création. N’y écrivez rien de confidentiel : les nouveaux membres voient tous les messages");
   expect(text()).not.toContain("Chiffré de bout en bout.");
   expect(choices()).not.toContain("Autoriser les invités externes");
   expect(document.querySelector("button[type=submit]")?.textContent).toBe("Créer le forum");
@@ -92,6 +95,28 @@ it("hors équipe : sur invitation par défaut, ou un forum", async () => {
   expect(await create("entraide")).toEqual([
     { teamId: null, name: "entraide", topic: "", access: "forum", external: false },
   ]);
+});
+
+it("sur un serveur aux forums fermés : la fenêtre nomme ses agents, et eux seuls", async () => {
+  await open({ inTeam: true, otherServer: false, server: CLOSED_FORUMS });
+  expect(text()).toContain(
+    "Les agents du serveur Intradef peuvent le trouver et le rejoindre sans invitation. Ceux des autres serveurs de Tchap ne pourront jamais le rejoindre. Il n’est pas chiffré.",
+  );
+  expect(text()).not.toContain("Tous les agents de Tchap");
+  // Le moteur, qui pose ce réglage, a son propre nom de serveur : c’est le même.
+  expect(creation).toContain(`CLOSED_FORUMS: &str = "${CLOSED_FORUMS}"`);
+});
+
+it("créé sans être rangé dans l’équipe : la fenêtre se ferme et le dit, un second clic n’en crée pas un autre", async () => {
+  engine.filed = false;
+  setState({ modal: "create", toast: null });
+  await open({ inTeam: true, otherServer: false });
+  await choose("Forum");
+  expect(await create("entraide")).toHaveLength(1);
+  expect(getState().modal).toBeNull();
+  expect(getState().toast?.replace(/\u00a0/g, " ")).toBe(
+    "Le forum « entraide » a été créé, mais n’a pas pu être rangé dans l’équipe.",
+  );
 });
 
 it("hors Tchap : aucun forum proposé", async () => {

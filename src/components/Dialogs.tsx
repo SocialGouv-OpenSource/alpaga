@@ -97,6 +97,7 @@ import {
   type UpdateStatus,
   useStore,
 } from "../lib/store";
+import { closedForumsOf } from "../lib/servers";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
@@ -788,6 +789,7 @@ export function CreateChannelDialog() {
   // Un forum n’existe que sur Tchap (#1750) ; un canal d’équipe, que dans une équipe.
   const access = (choice === "team" && !inTeam) || (choice === "forum" && other) ? "invite" : choice;
   const forum = access === "forum";
+  const closed = useStore((s) => (s.session.kind === "ready" ? closedForumsOf(s.session.userId) : undefined));
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
   const ready = hasVisibleText(name) && available && allowed && !busy;
@@ -894,7 +896,10 @@ export function CreateChannelDialog() {
                   <span>
                     <span className="choice-title">Forum</span>
                     <span className="choice-desc">
-                      Tous les agents de Tchap peuvent le trouver et le rejoindre sans invitation. Il n’est pas chiffré.
+                      {closed
+                        ? sentence`Les agents du serveur ${closed} peuvent le trouver et le rejoindre sans invitation. Ceux des autres serveurs de Tchap ne pourront jamais le rejoindre.`
+                        : "Tous les agents de Tchap peuvent le trouver et le rejoindre sans invitation."}{" "}
+                      Il n’est pas chiffré.
                     </span>
                   </span>
                 </label>
@@ -921,8 +926,8 @@ export function CreateChannelDialog() {
             <div className="note warn">
               <IconAlert />
               <span>
-                N’y écrivez rien de confidentiel : les nouveaux membres voient tous les messages, même anciens. Les
-                externes n’y ont pas accès.
+                Son nom et son objet sont publics dès la création. N’y écrivez rien de confidentiel : les nouveaux
+                membres voient tous les messages, même anciens. Les externes n’y ont pas accès.
               </span>
             </div>
           ) : (

@@ -2985,7 +2985,7 @@ impl MatrixService {
 
     /// Crée un canal ou un forum, avec les réglages du client officiel Tchap
     /// (`creation.rs`), et le range dans l'équipe.
-    pub async fn create_channel(&self, input: NewChannel) -> Result<String> {
+    pub async fn create_channel(&self, input: NewChannel) -> Result<CreatedChannel> {
         let client = self.client().await?;
         let name = input.name.trim();
         if name.is_empty() {
@@ -3011,12 +3011,15 @@ impl MatrixService {
         let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
         let room_id = room.room_id().to_owned();
 
+        let mut filed = true;
         if let Some(space) = space {
-            space.send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server])).await.with_context(
-                || format!("le canal «\u{a0}{name}\u{a0}» a été créé, mais n'a pas pu être rangé dans l'équipe"),
-            )?;
+            let child = SpaceChildEventContent::new(vec![server]);
+            if let Err(e) = space.send_state_event_for_key(&room_id, child).await {
+                tracing::warn!("canal créé, mais pas rangé dans son équipe : {e}");
+                filed = false;
+            }
         }
-        Ok(room_id.to_string())
+        Ok(CreatedChannel { id: room_id.to_string(), filed })
     }
 
     // ------------------------------------------------- conversations directes
