@@ -101,6 +101,20 @@ const BAD_SCHEDULE: &str = "Le rythme de la synthèse est illisible\u{a0}: enreg
 /// Un mot qu'iterion ne donne pas.
 const UNKNOWN: &str = "inconnu";
 
+/// Efface ce que des lancements d'iterion ont laissé sous la base `store_dir`.
+/// Bloquant.
+fn sweep(store_dir: &Path) -> Result<()> {
+    workflow::sweep(&store_dir.join(RUN_DIR))
+}
+
+/// La même chose avant d'effacer la base entière. Un lien ou un fichier, là où
+/// l'on attend un dossier, est laissé à l'effacement ordinaire : il l'ôte sans
+/// suivre le lien.
+pub(in crate::matrix) fn sweep_doomed(store_dir: &Path) -> Result<()> {
+    let real = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
+    if real(store_dir) && real(&store_dir.join(RUN_DIR)) { sweep(store_dir) } else { Ok(()) }
+}
+
 /// Ce que la session garde de la synthèse : l'exécution en cours et la tâche
 /// du rythme. Une seule de chaque.
 #[derive(Default)]
@@ -400,9 +414,9 @@ impl MatrixService {
     /// sous la base du compte, et lance la tâche du rythme si la synthèse est
     /// activée. Rend ce que la session garde de la synthèse.
     pub(in crate::matrix) async fn digest_opened(self: &Arc<Self>, client: &Client, store_dir: &Path) -> Slot {
-        let runs = store_dir.join(RUN_DIR);
-        let swept = tauri::async_runtime::spawn_blocking(move || workflow::sweep(&runs)).await;
-        // La session s'ouvre quand même : ces restes partiront avec la base.
+        let store_dir = store_dir.to_owned();
+        let swept = tauri::async_runtime::spawn_blocking(move || sweep(&store_dir)).await;
+        // La session s'ouvre quand même : l'ouverture suivante, ou la déconnexion, réessaie.
         if let Err(e) = swept.context("ménage interrompu").and_then(|swept| swept) {
             tracing::warn!("synthèse : restes d'un lancement non effacés : {e:#}");
         }
@@ -436,8 +450,7 @@ impl MatrixService {
             active.digest.halt(HALT_PATIENCE).await;
             active.store_dir.clone()
         };
-        let runs = store_dir.join(RUN_DIR);
-        tauri::async_runtime::spawn_blocking(move || workflow::sweep(&runs))
+        tauri::async_runtime::spawn_blocking(move || sweep(&store_dir))
             .await
             .context("ménage interrompu")
             .and_then(|swept| swept)

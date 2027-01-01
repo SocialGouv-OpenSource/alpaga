@@ -840,8 +840,10 @@ impl MatrixService {
         let Ok(root) = self.stores_root() else { return };
         let Ok(entries) = std::fs::read_dir(&root) else { return };
         for entry in entries.flatten() {
-            if entry.path().join(UNSAVED_MARK).exists() {
-                let _ = std::fs::remove_dir_all(entry.path());
+            if entry.path().join(UNSAVED_MARK).exists()
+                && let Err(error) = Self::remove_store(&entry.path())
+            {
+                tracing::warn!("base marquée pas effacée : {error}");
             }
         }
     }
@@ -850,11 +852,24 @@ impl MatrixService {
     fn cleanup_stores(&self, keep: Option<&str>) {
         let Ok(root) = self.stores_root() else { return };
         let Ok(entries) = std::fs::read_dir(&root) else { return };
-        for entry in entries.flatten() {
-            if keep != Some(entry.file_name().to_string_lossy().as_ref()) {
-                let _ = std::fs::remove_dir_all(entry.path());
+        // Un simple fichier n'est pas une base (`.DS_Store`, sur Mac).
+        for entry in entries.flatten().filter(|entry| !entry.path().is_file()) {
+            if keep != Some(entry.file_name().to_string_lossy().as_ref())
+                && let Err(error) = Self::remove_store(&entry.path())
+            {
+                tracing::warn!("base orpheline pas effacée : {error}");
             }
         }
+    }
+
+    /// Efface la base `dir`. Ce que des lancements d'iterion y ont laissé part d'abord,
+    /// avec prudence : un dossier fermé suffirait à la garder, et un dossier sans fond à
+    /// arrêter l'app (#1316). S'il en reste, rien d'autre n'est tenté, et le
+    /// lancement suivant continue.
+    fn remove_store(dir: &Path) -> std::io::Result<()> {
+        #[cfg(all(desktop, not(sans_tauri)))]
+        digest::sweep_doomed(dir).map_err(|error| std::io::Error::other(format!("{error:#}")))?;
+        std::fs::remove_dir_all(dir)
     }
 
     async fn resume(self: Arc<Self>, stored: StoredSession) -> Result<()> {
@@ -910,8 +925,9 @@ impl MatrixService {
     /// Rend l'erreur, pour le journal.
     async fn erase_store(dir: PathBuf) -> std::io::Result<()> {
         let erased = tauri::async_runtime::spawn_blocking(move || {
-            std::fs::remove_dir_all(&dir).or_else(|error| {
-                if !dir.exists() {
+            Self::remove_store(&dir).or_else(|error| {
+                // Absente, et non fermée à l'agent.
+                if matches!(dir.try_exists(), Ok(false)) {
                     return Ok(());
                 }
                 // Après l'échec : l'effacement commencé aurait pu emporter la marque.

@@ -140,6 +140,9 @@ mod desktop {
     #[cfg_attr(not(target_os = "linux"), path = "unconfined.rs")]
     mod confine;
 
+    /// Lire et effacer ce qu'iterion laisse dans son dossier de travail.
+    mod leftovers;
+
     /// Les versions publiées d'iterion.
     const RELEASES: &str = "https://github.com/iterion-cloud/iterion/releases/download";
     /// En-tête du téléchargement : il dit qui lit, sans rien du compte.
