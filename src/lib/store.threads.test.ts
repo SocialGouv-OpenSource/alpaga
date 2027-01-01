@@ -31,7 +31,7 @@ vi.mock("./demo", () => ({
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, knownThreads } = await import("./store");
+const { enterDemo, getState, knownThreads, unreadThreadCount } = await import("./store");
 
 const channel = (over: Partial<Channel> = {}): Channel => ({
   id: ROOM,
@@ -136,5 +136,25 @@ describe("fils connus par les canaux ouverts (#517)", () => {
     loaded(recent);
     events?.rooms({ teams: [], channels: [], sections: [], sectionOrder: [] });
     expect(shown("all")).toEqual([]);
+  });
+
+  // Constat de #1740 : le moteur laisse le canal « lu » quand seul un fil attend (#502), et la
+  // pastille de « Fils de discussion » ne compte que « Mes fils » (#515). Un fil où l'on n'a pas
+  // participé n'est donc signalé nulle part tant qu'on n'ouvre pas son canal.
+  it("une réponse dans un fil où l'on n'a pas participé n'est comptée nulle part", () => {
+    const update = (unreadThreads: string[]) =>
+      events?.rooms({ teams: [], channels: [channel({ unreadThreads })], sections: [], sectionOrder: [] });
+
+    update(["$racine-autre"]);
+    expect(unreadThreadCount(getState())).toBe(0);
+
+    // Canal ouvert : le fil se voit dans « Tous les fils », à lire, mais la pastille reste à zéro.
+    loaded([others, own, ...recent]);
+    expect(knownThreads(getState(), "all").find((t) => t.root.eventId === "$racine-autre")?.fresh).toBe(true);
+    expect(unreadThreadCount(getState())).toBe(0);
+
+    // Le même état pour un fil lancé par soi : la pastille compte.
+    update(["$racine-autre", "$racine-moi"]);
+    expect(unreadThreadCount(getState())).toBe(1);
   });
 });

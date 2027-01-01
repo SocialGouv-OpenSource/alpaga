@@ -222,6 +222,52 @@ async fn non_lus_de_la_conversation_principale_hors_fils() {
     assert_eq!(channel(&rooms, THREAD_ONLY).unwrap()["unreadCount"], json!(0));
 }
 
+/// Constat de #1740 : une réponse dans un fil, seule nouveauté d'un canal. Le
+/// moteur la voit (`unreadThreads`) et le serveur la compte, mais la rangée du
+/// canal ne dit rien : ni gras, ni nombre, ni mention (#502). Un message
+/// ordinaire, lui, rend bien son canal non lu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_reponse_de_fil_seule_ne_signale_rien_sur_son_canal() {
+    const THREAD_ONLY: &str = "!fil-seul:localhost";
+    const PLAIN: &str = "!message:localhost";
+    let server = mock_server().await;
+    let bench = open_session(&server).await;
+    sync(
+        &bench,
+        &server,
+        json!({
+            "next_batch": "s1",
+            "rooms": { "join": {
+                THREAD_ONLY: room(
+                    vec![message(OTHER, "$racine", 2, "Racine"), reply("$reponse", 3, "$racine")],
+                    1,
+                    vec![read_up_to("$racine")],
+                    vec![],
+                ),
+                PLAIN: room(
+                    vec![message(OTHER, "$m1", 2, "Lu"), message(OTHER, "$m2", 3, "Nouveau")],
+                    1,
+                    vec![read_up_to("$m1")],
+                    vec![],
+                ),
+            } },
+        }),
+    )
+    .await;
+    let rooms = rooms_when(&bench, "le fil non lu et le message non lu", |rooms| {
+        channel(rooms, THREAD_ONLY).is_some_and(|room| room["unreadThreads"] == json!(["$racine"]))
+            && channel(rooms, PLAIN).is_some_and(|room| room["unreadCount"] == json!(1))
+    })
+    .await;
+
+    let signals = |id: &str| {
+        let room = channel(&rooms, id).unwrap();
+        (room["unread"].clone(), room["unreadCount"].clone(), room["mentions"].clone())
+    };
+    assert_eq!(signals(THREAD_ONLY), (json!(false), json!(0), json!(0)));
+    assert_eq!(signals(PLAIN), (json!(true), json!(1), json!(0)));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repere_de_lecture_a_l_ouverture_puis_avance_en_quittant() {
     const ROOM: &str = "!repere:localhost";
