@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { firstLink, linkDestination, textShowsDestination } from "./links";
+import { messageLinks } from "./markdown";
 
 describe("linkDestination", () => {
   it("donne le site d'une adresse web, l'adresse d'un lien mailto", () => {
@@ -58,6 +59,40 @@ describe("firstLink (#16)", () => {
     expect(firstLink("[cliquez ici](<https://exemple.fr/a>)")).toBeNull();
     expect(firstLink("[ici](https://exemple.fr/a) ou https://exemple.fr/b")).toBe("https://exemple.fr/b");
     expect(firstLink("[https://exemple.fr/c](https://exemple.fr/c?jeton=1)")).toBe("https://exemple.fr/c");
+  });
+
+  // L'aperçu et le parseur doivent s'accorder : ce que le message cache, l'aperçu ne le lit pas.
+  const jeton = "https://exemple.fr/reinitialiser?jeton=abc123";
+  it.each([
+    `[cliquez ici]( ${jeton})`,
+    `[cliquez ici](\t${jeton})`,
+    `[cliquez ici]( <${jeton}>)`,
+    `[cliquez ici]( \u00a0 \t ${jeton} "titre" )`,
+    `[cliquez ici](<${jeton}> (titre))`,
+    `![image]( ${jeton})`,
+    `[[1] et [2]]( ${jeton})`,
+    `[a \\] b]( ${jeton})`,
+    `> [cliquez\n> ici]( ${jeton})`,
+    `| a |\n| - |\n| [ici]( ${jeton}) |`,
+    `**[ici]( ${jeton})**`,
+  ])("une adresse que le message cache n'a pas d'aperçu : %j", (texte) => {
+    expect(messageLinks(texte)).toEqual([{ href: jeton, label: expect.any(String) }]);
+    expect(firstLink(texte)).toBeNull();
+    expect(firstLink(`${texte}\n\nhttps://exemple.fr/b`)).toBe("https://exemple.fr/b");
+  });
+
+  it.each([
+    ["adresse du titre", `[ici](https://exemple.fr/a "${jeton}")`],
+    ["adresse que le rendu refuse", `[ici](< ${jeton}>)`],
+    ["lien en cours de frappe", `[ici]( ${jeton}`],
+    ["adresse à la ligne suivante", `[ici](\n${jeton})`],
+    ["parenthèse échappée", `[ici](a\\) ${jeton})`],
+  ])("dans le doute, pas d'aperçu : %s", (_, texte) => expect(firstLink(texte)).toBeNull());
+
+  it("un lien caché n'en cache pas un autre", () => {
+    expect(firstLink(`[ici]( ${jeton}) ou https://exemple.fr/b`)).toBe("https://exemple.fr/b");
+    expect(firstLink(`[ici](https://exemple.fr/a_(c)) (https://exemple.fr/b)`)).toBe("https://exemple.fr/b");
+    expect(firstLink(`[ici](https://exemple.fr/a\n\nhttps://exemple.fr/b`)).toBe("https://exemple.fr/b");
   });
 
   it("rien sans lien web", () => {

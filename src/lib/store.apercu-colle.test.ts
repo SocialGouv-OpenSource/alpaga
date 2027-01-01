@@ -28,6 +28,13 @@ it("la page d'une adresse collée derrière un autre texte n'est pas lue", async
   await vi.advanceTimersByTimeAsync(5_000);
   expect(linkPreview).not.toHaveBeenCalled();
 
+  // Ni avec des blancs devant l'adresse, que le message accepte aussi.
+  for (const target of [" https://service.exemple.fr/a?jeton=1", "\thttps://service.exemple.fr/a?jeton=1", " <https://service.exemple.fr/a?jeton=1>"]) {
+    store.setDraft("general", `[cliquez ici](${target})`);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(linkPreview).not.toHaveBeenCalled();
+  }
+
   // Une adresse qui se lit dans le texte garde le sien.
   store.setDraft("general", `${markdown} ou https://exemple.fr/page`);
   await vi.advanceTimersByTimeAsync(5_000);

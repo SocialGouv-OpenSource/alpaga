@@ -22,6 +22,7 @@ import { useThreads } from "../components/useThreads";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
+import { ErrorReportsNotice } from "../components/ErrorReports";
 import { buildSections, withTeamInvites } from "../components/Navigation";
 import { DOWN_BANNER } from "../lib/panne";
 import {
@@ -480,6 +481,7 @@ export function Home() {
           </button>
           <SessionBanner />
           <SyncBanner />
+          <ErrorReportsNotice />
           {sections.map((section) => {
             const open = !collapsed[section.id];
             const items = open ? section.items : section.items.filter((c) => c.unread || c.mentions || c.invited);
