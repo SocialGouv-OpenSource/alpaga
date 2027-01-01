@@ -423,7 +423,7 @@ Limites :
 - Ce n'est pas une vérification exigée pour fusionner, et un échec sur `main` n'ouvre pas encore de ticket (#1329).
 - cargo-deny n'est pas dans devbox : sur un poste, il s'installe à part.
 
-### Origine des fichiers publiés (2026-12-28, #1477)
+### Origine des fichiers publiés (2027-01-02, #1477)
 
 Chaque fichier d'une version porte une attestation d'origine : une signature qui dit de quel dépôt, de quel workflow et de quel commit il vient. Elle est faite par `actions/attest` dans la CI, juste avant la publication (`build.yml`) et pour `alpaga-tui` (`tui-version.yml`). Les versions d'avant n'en ont pas.
 

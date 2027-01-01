@@ -128,6 +128,7 @@ outils/preparer-mise-a-jour.sh
 outils/assembler-latest-json.sh
 outils/assembler-latest-json.macos.py
 outils/verifier-signatures.sh
+outils/verifier-provenance.sh
 outils/verifier-latest-json.sh
 outils/retirer-version.sh
 .github/workflows/retirer-version.yml

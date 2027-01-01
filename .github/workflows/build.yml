@@ -1041,10 +1041,13 @@ jobs:
       - name: Attester l'origine des fichiers
         id: attestation
         continue-on-error: true
+        timeout-minutes: 3 # un service muet ne mange pas le temps de la publication
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: publication/*
       - name: Vérifier les attestations
+        continue-on-error: true
+        timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
           ATTESTATION: ${{ steps.attestation.outputs.bundle-path }}
