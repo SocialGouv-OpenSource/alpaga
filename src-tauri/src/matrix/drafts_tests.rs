@@ -10,6 +10,7 @@ use crate::model::Person;
 use super::{
     drafts::{DIRECT_KEY, DirectDraft, Draft},
     messages_tests::{ROOM, session_with_room},
+    saved::failure,
 };
 
 /// Racine d'un fil du salon : le SDK range son brouillon à part de celui du canal.
@@ -94,6 +95,12 @@ async fn un_premier_message_se_garde_avec_la_personne() {
     client.state_store().set_custom_value_no_read(DIRECT_KEY, b"illisible".to_vec()).await.unwrap();
     assert!(service.clone().direct_drafts().await.is_err());
     save(&lea, Some("De nouveau")).await.unwrap();
+    assert_eq!(service.clone().direct_drafts().await.unwrap(), [kept(&lea, "De nouveau")]);
+
+    // La base ne répond pas à la lecture : l'écriture échoue, sans effacer celui des autres.
+    let failure = failure::on_read(service, DIRECT_KEY);
+    assert!(save(&paul, Some("Salut")).await.is_err());
+    drop(failure);
     assert_eq!(service.clone().direct_drafts().await.unwrap(), [kept(&lea, "De nouveau")]);
 
     // Une adresse sans compte, ou un identifiant qui n'en est pas un : refusés.

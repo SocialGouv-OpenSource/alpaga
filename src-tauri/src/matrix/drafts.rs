@@ -86,10 +86,7 @@ impl MatrixService {
         UserId::parse(person.user_id.as_deref().context("personne sans compte")?)?;
         let store = self.saved_store().await?;
         // Illisible, la liste repart de rien : sinon plus aucun premier message ne se garderait.
-        let mut list: Vec<DirectDraft> = store.read_value(DIRECT_KEY).await.unwrap_or_else(|e| {
-            tracing::warn!("premiers messages illisibles, remplacés : {e:#}");
-            Vec::new()
-        });
+        let mut list: Vec<DirectDraft> = store.read_value_or_restart(DIRECT_KEY).await?;
         list.retain(|kept| kept.person.user_id != person.user_id);
         if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
             list.push(DirectDraft { person, text });
