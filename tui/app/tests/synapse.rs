@@ -41,7 +41,11 @@ use matrix_sdk::{
                 upgrade_room::v3::Request as Remplacer,
             },
         },
-        events::{Mentions, receipt::ReceiptThread, room::message::RoomMessageEventContent},
+        events::{
+            Mentions,
+            receipt::ReceiptThread,
+            room::{join_rules::JoinRule, message::RoomMessageEventContent},
+        },
         serde::Raw,
     },
 };
@@ -1249,4 +1253,49 @@ async fn reel_ordre_des_messages() {
         recus.iter().filter_map(|e| corps(&serde_json::from_str(e.raw().json().get()).ok()?)).collect();
     ordre.reverse();
     assert_eq!(ordre, (1..=7).map(|n| format!("suite {n}")).collect::<Vec<_>>());
+}
+
+/// Créer un canal dans une équipe dont alice est administratrice (#1808) : il s'y
+/// range, s'ouvre, et le serveur a bien reçu les choix de la fenêtre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job tui.yml"]
+async fn reel_creer_un_canal() {
+    let mut tui = Tui::ouvrir(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let alice = connecter(&variable("ALPAGA_ESSAI_UTILISATEUR_A")).await;
+    let mut demande = NouveauSalon::new();
+    demande.name = Some(nom("Atelier"));
+    demande.creation_content = Some(Raw::new(&json!({"type": "m.space"})).unwrap().cast_unchecked());
+    let equipe = alice.create_room(demande).await.expect("équipe d'alice").room_id().to_string();
+    tui.attendre("équipe d'alice", |a| {
+        a.salons.teams.iter().any(|e| e.id == equipe && e.can_add_channels == Some(true))
+    })
+    .await;
+
+    tui.appli.equipe = Some(equipe.clone());
+    tui.touche(KeyCode::Char('N'));
+    let titre = nom("Créé");
+    tui.taper(&titre);
+    tui.touche(KeyCode::Enter);
+    tui.taper("Le suivi");
+    // L'accès et les externes gardent leur premier choix : toute l'équipe, sans externes.
+    for _ in 0..3 {
+        tui.touche(KeyCode::Down);
+    }
+    tui.touche(KeyCode::Enter);
+    tui.attendre("canal créé et ouvert", |a| {
+        a.zone == Zone::Canal || a.nouveau_canal.as_ref().is_some_and(|n| n.erreur.is_some())
+    })
+    .await;
+    assert_eq!(tui.appli.nouveau_canal, None, "refusé");
+    assert_eq!(tui.appli.equipe.as_deref(), Some(equipe.as_str()));
+    let id = tui.appli.canal_ouvert.as_ref().unwrap().room_id.clone();
+    assert!(tui.canal(&id).team_ids.contains(&equipe));
+
+    synchroniser(&alice).await;
+    let salon = alice.get_room(&RoomId::parse(&id).unwrap()).expect("canal chez le serveur");
+    assert_eq!((salon.name(), salon.topic().as_deref()), (Some(titre), Some("Le suivi")));
+    assert!(salon.latest_encryption_state().await.unwrap().is_encrypted());
+    assert!(matches!(salon.join_rule(), Some(JoinRule::Restricted(_))), "{:?}", salon.join_rule());
+    tui.envoyer("Premier message");
+    tui.attendre("message envoyé", |a| ecran(a).contains("Premier message")).await;
 }

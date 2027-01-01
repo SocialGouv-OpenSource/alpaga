@@ -199,6 +199,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         crate::gardes::fenetre_rappel(frame, rappel);
     } else if let Some(creation) = &appli.creation {
         crate::sondages::dessiner_la_creation(frame, creation);
+    } else if let Some(nouveau) = &appli.nouveau_canal {
+        crate::creer::dessiner(frame, nouveau);
     } else if let Some(cloture) = &appli.cloture {
         crate::sondages::dessiner_la_cloture(frame, cloture);
     } else if let Some(adresses) = &appli.adresses {
@@ -294,7 +296,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 21] = [
     ("Ctrl+K", "aller à un canal par son nom"),
     ("/", "rechercher dans les messages"),
     ("p", "parcourir les canaux de l’équipe, en rejoindre un"),
-    ("n", "nouveau message direct"),
+    ("n et N", "nouveau message direct, et nouveau canal"),
     ("m et f", "vos mentions, et vos fils"),
     ("l", "liste des membres du canal"),
     ("i", "inviter quelqu’un dans le canal"),
