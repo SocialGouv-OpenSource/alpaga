@@ -802,8 +802,18 @@ jobs:
     steps: *arret
 
   arret-mac:
-    name: Arrêt au premier échec (Mac de GitHub)
-    needs: [mac, navigateurs-mac]
+    name: Arrêt au premier échec (code du Mac)
+    needs: [mac]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: *arret
+
+  arret-navigateurs-mac:
+    name: Arrêt au premier échec (navigateurs du Mac)
+    needs: [navigateurs-mac]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     permissions:

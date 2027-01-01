@@ -19,6 +19,7 @@ on:
       - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
       - outils/choix-mac.essai.sh
       - outils/brouillon.essai.sh
+      - outils/arret-file.essai.sh
       - .github/workflows/build.yml # le choix de la machine du Mac
       - .github/workflows/tui.yml
       - .github/workflows/tui-version.yml

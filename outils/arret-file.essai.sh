@@ -30,6 +30,13 @@ arrets.each do |cle, j|
   verifier "#{cle} : annuler, et rien d'autre", j["permissions"], { "actions" => "write" }
   verifier "#{cle} : aucune action, aucune copie du dépôt", j["steps"].any? { |e| e.key?("uses") }, false
 end
+# Ce qui suit éprouve l'étape du premier : les autres doivent avoir la même, et rien de plus.
+verifier "tous les arrêts ont les mêmes étapes", arrets.values.map { |j| j["steps"] }.uniq.size, 1
+verifier "une seule étape, et aucun autre réglage", arrets.values.map { |j| [j["steps"].size, j.keys.sort] }.uniq,
+         [[1, %w[if name needs permissions runs-on steps timeout-minutes]]]
+# Clippy du Mac échoue en 3 minutes ; avec les navigateurs (20 minutes), son arrêt les attendrait.
+verifier "les parties longues ont chacune leur arrêt",
+         %w[moteur navigateurs mac navigateurs-mac veille-mac].reject { |p| arrets.values.any? { |j| j["needs"] == [p] } }, []
 verifier "aucun autre job n'a ce droit",
          jobs.select { |_, j| (j["permissions"] || {})["actions"] == "write" }.keys.sort, arrets.keys.sort
 verifier "la synthèse n'attend aucun arrêt", exigees & arrets.keys, []
