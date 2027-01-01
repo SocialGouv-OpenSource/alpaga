@@ -37,6 +37,7 @@ import {
   send,
   setSearch,
   teamLabel,
+  inTeam,
   tlKey,
   useStore,
   type SearchFilters,
@@ -78,10 +79,12 @@ interface PanelProps {
    * ne pas être lu deux fois.
    */
   status?: string;
+  /** Un bouton à la suite de `sub`, toujours en vue : « Voir dans le canal » (#1673). */
+  action?: ReactNode;
   children: ReactNode;
 }
 
-function Panel({ title, sub, status, children }: PanelProps) {
+function Panel({ title, sub, status, action, children }: PanelProps) {
   // Sur le téléphone, le panneau est un écran à lui seul (onglet ou couche) :
   // son titre est le h1. Sur le bureau, il vient après le h1 du canal.
   const Title = IS_MOBILE ? "h1" : "h2";
@@ -106,8 +109,11 @@ function Panel({ title, sub, status, children }: PanelProps) {
           <Title className="rhs-title" tabIndex={-1}>
             {title}
           </Title>
-          <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
-            {sub}
+          <div className="rhs-sub-line">
+            <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
+              {sub}
+            </div>
+            {action}
           </div>
           {status !== undefined && (
             <div className="sr-only" role="status">
@@ -233,6 +239,8 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const thread = useStore((s) => s.timelines[tlKey(roomId, rootId)]);
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
   const channel = useStore((s) => channelById(s, roomId));
+  // Le fil d’une autre équipe que celle affichée (#1841) : deux équipes ont souvent un même nom de canal.
+  const team = useStore((s) => (channel && !inTeam(channel, s.teamId) ? teamLabel(s, channel) : null));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -249,7 +257,26 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   };
 
   return (
-    <Panel title={TITLES.thread} sub={channel ? sentence`dans ${channelName(channel)}` : ""}>
+    <Panel
+      title={TITLES.thread}
+      sub={channel ? (team ? sentence`dans ${channelName(channel)} · ${team}` : sentence`dans ${channelName(channel)}`) : ""}
+      // Le message qui a lancé le fil, parmi ceux qui l'entourent ; le fil reste ouvert (#1673).
+      // Pas au téléphone : le fil y couvre le canal, qui ne sait pas encore s'ouvrir sur un
+      // message ancien.
+      action={
+        channel &&
+        !IS_MOBILE && (
+          <button
+            type="button"
+            className="btn-link rhs-action"
+            title="Aller, dans le canal, au message qui a lancé ce fil"
+            onClick={() => void goToMessage(roomId, rootId)}
+          >
+            Voir dans le canal
+          </button>
+        )
+      }
+    >
       <DropTarget draftKey={tlKey(roomId, rootId)} place="le fil">
         <FollowScroller dep={items.length} onBottom={below.onBottom} scrollerRef={scroller}>
           {root ? (
@@ -500,12 +527,13 @@ function DraftsPanel() {
           <div role="list">
             {list.map((d) => {
               const channel = channelById(getState(), d.roomId);
-              const name = channel ? channelTitle(channel) : "Canal";
+              const name = d.person ? d.person.name : channel ? channelTitle(channel) : "Canal";
               return (
                 <div key={d.key} role="listitem" style={{ position: "relative" }}>
                   <button type="button" className="result" onClick={() => openDraft(d)}>
                     <span className="result-where">
-                      {channel ? channelName(channel) : name}
+                      {channel ? channelName(channel) : isolated(name)}
+                      {d.person ? " · nouvelle conversation" : ""}
                       {d.threadRoot ? " · dans un fil" : ""}
                       {d.at ? ` · ${formatRelative(d.at)}` : ""}
                     </span>
@@ -860,7 +888,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
 }
 
 /** Change avec le contenu du panneau : le focus y entre à chaque fois. */
-function panelKey(rhs: State["rhs"]): string | null {
+export function panelKey(rhs: State["rhs"]): string | null {
   if (!rhs) return null;
   if (rhs.kind === "thread") return `thread:${rhs.rootId}`;
   if (rhs.kind === "members") return `members:${rhs.scope}`;

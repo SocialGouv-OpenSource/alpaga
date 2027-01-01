@@ -3,6 +3,7 @@
 // ce que l’app a déjà : celles avec qui on a une conversation privée, les plus récentes en tête,
 // puis les membres des canaux de l’équipe ouverte. Ensuite le reste de l’annuaire, dans son ordre.
 
+import { frenchList } from "./format";
 import { filterPeople } from "./mentions";
 import type { Channel, Person } from "./types";
 
@@ -76,4 +77,25 @@ export function stillFound(shown: Person[], query: string): Person[] {
 export function restOfDirectory(directory: Person[], known: KnownPerson[]): Person[] {
   const shown = new Set(known.map((p) => p.userId));
   return onlyOnce(directory).filter((p) => !p.userId || !shown.has(p.userId));
+}
+
+/** Le prénom, pour un nom de canal : le premier mot du nom affiché, ou le début d’une adresse. */
+function firstName(name: string): string {
+  const word = name.trim().split(/\s+/)[0] ?? "";
+  if (!word.includes("@")) return word;
+  const start = word.replace(/^@/, "").split(/[@:._-]/)[0];
+  return start.charAt(0).toLocaleUpperCase("fr") + start.slice(1);
+}
+
+/** Au-delà, les derniers ne sont plus que comptés. */
+const NAMED = 4;
+
+/**
+ * Nom proposé pour un canal à plusieurs (#1777) : les prénoms de ses membres. Le nôtre y est
+ * aussi, en dernier : tous lisent le même nom.
+ */
+export function namedAfter(people: string[], me: string): string {
+  const names = [...people, me].map(firstName).filter((name) => name !== "");
+  if (names.length <= NAMED) return frenchList(names);
+  return frenchList([...names.slice(0, NAMED - 1), `${names.length - NAMED + 1} autres`]);
 }

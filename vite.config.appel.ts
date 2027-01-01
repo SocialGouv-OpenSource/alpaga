@@ -114,6 +114,7 @@ function collect(used: Set<string>): Plugin {
  * Des expressions que WebKit ne lit que depuis macOS 13.3, écrites dans des chaînes et passées à
  * `RegExp` par du code que la page n'appelle pas : les règles de notification, qu'elle ne charge
  * jamais, et la traduction d'expressions RE2. Sur macOS 13.0, le fichier se lit quand même.
+ * Le banc (`outils/banc-appel`) échoue si l'une d'elles est fabriquée pendant ses appels.
  */
 const NEVER_CALLED = /\/node_modules\/(matrix-js-sdk\/lib\/pushprocessor\.js$|re2js\/)/;
 

@@ -91,6 +91,11 @@ export interface Channel {
   mentions: number;
   /** Fils qui ont des réponses non lues (identifiants des racines). */
   unreadThreads: string[];
+  /**
+   * Heure de la dernière réponse non lue de chacun de ces fils, par racine (#1740). Un fil
+   * gardé pour une modification seule n’y est pas. La démo ne la donne que sur demande.
+   */
+  unreadThreadTs?: Record<string, number>;
   favourite: boolean;
   lowPriority: boolean;
   /**
@@ -321,7 +326,15 @@ export interface Message {
   poll?: Poll;
   /** Position partagée depuis Tchap ou Element (#782). */
   location?: SharedLocation;
+  /** L’appareil qui a chiffré le message est à signaler (#1730) ; absent sinon. */
+  deviceWarning?: DeviceWarning;
 }
+
+/**
+ * Pourquoi signaler l’appareil d’un message (#1730) : son propriétaire ne l’a pas vérifié, il
+ * est inconnu ou supprimé, ou il est à un autre compte que l’auteur.
+ */
+export type DeviceWarning = "unsignedDevice" | "unknownDevice" | "mismatchedSender";
 
 /** Message cité par une réponse (#602), retrouvé par le moteur. */
 export interface ReplyTo {
@@ -500,6 +513,12 @@ export interface Person {
   external: boolean;
 }
 
+/** Le premier message d’une conversation directe pas encore créée, gardé avec la personne (#1655). */
+export interface DirectDraft {
+  person: Person;
+  text: string;
+}
+
 /** Un emoji de la comparaison entre appareils. */
 export interface SasEmoji {
   /** Position dans la table de la spécification Matrix (nom en français). */
@@ -541,6 +560,18 @@ export interface NotificationPrefs {
    * renvoyé.
    */
   ownSound: boolean;
+  /** « Me prévenir seulement à ces heures » (#1813) ; absent : jamais réglé. */
+  hours?: NotifyHours | null;
+}
+
+/** Les jours et les heures où cet appareil prévient (#1813) ; en dehors, ni bannière ni son. */
+export interface NotifyHours {
+  enabled: boolean;
+  /** Du lundi (1) au dimanche (7) : le jour où la plage commence. */
+  days: number[];
+  /** « HH:MM », heure de l’appareil. Une fin avant le début, ou égale, est le lendemain. */
+  from: string;
+  to: string;
 }
 
 /** Un son choisi pour les bannières (#993) : son nom et son type. */
@@ -627,6 +658,17 @@ export interface OutgoingFile {
 export type SendOutcome = "sent" | "uncleaned";
 
 /** Une version d’un message (#965) : son texte d’origine, ou celui d’une modification. */
+/** Le message visé par un lien (#1814) : ce que montre sa carte. */
+export interface LinkedMessage {
+  sender: string;
+  senderName: string;
+  senderAvatar: string | null;
+  /** Début du texte, sur une ligne et sans marques, ou ce qu’est le message (« Image »). */
+  excerpt: string;
+  ts: number;
+  threadRoot: string | null;
+}
+
 export interface MessageVersion {
   eventId: string;
   ts: number;
@@ -666,6 +708,18 @@ export interface UpdateProgress {
 /** « Ne pas déranger » (#645) : ni bannière ni son jusqu’à `until` (ms) ; null : sans fin. */
 export interface DoNotDisturb {
   until: number | null;
+}
+
+/** Rapports d’erreur de l’appareil (#1693, `Status` de `rapports.rs`). */
+export interface ErrorReports {
+  /** Cette version a une adresse où envoyer. Sinon, rien ne s’affiche. */
+  available: boolean;
+  /** Le choix de l’agent ; `null` s’il n’a pas choisi. */
+  choice: boolean | null;
+  /** Les erreurs sont relevées et envoyées en ce moment. */
+  on: boolean;
+  /** Le dernier rapport parti, tel que le serveur l’a reçu. */
+  last: string | null;
 }
 
 /** Un abonnement push du compte (#681), tel que le serveur Tchap le connaît. */
@@ -970,6 +1024,11 @@ export interface Backend {
   reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
   /** Les versions d’un message modifié (#965), de la plus récente à celle d’origine. Lues sur le serveur. */
   messageVersions(roomId: string, eventId: string): Promise<MessageVersion[]>;
+  /**
+   * Le message visé par un lien (#1814) ; rien s’il n’y a rien à montrer (canal pas rejoint, message
+   * supprimé, illisible ou d’une personne ignorée). Refusé si le serveur n’a pas répondu.
+   */
+  linkedMessage(roomId: string, eventId: string): Promise<LinkedMessage | null>;
   /** Vote à un sondage (#627), ou change son vote : `answers` remplace le vote précédent. */
   pollVote(roomId: string, threadRoot: string | null, pollId: string, answers: string[]): Promise<void>;
   /** Crée un sondage dans le canal (#637), au format de Tchap. */
@@ -1091,6 +1150,10 @@ export interface Backend {
   notificationPrefs(): Promise<NotificationPrefs>;
   /** Diagnostic (#681) : les abonnements push du compte, en lecture seule, sans jeton entier. */
   pushers(): Promise<PusherInfo[]>;
+  /** Rapports d’erreur (#1695) : où en est l’envoi, sur cet appareil. */
+  errorReports(): Promise<ErrorReports>;
+  /** Les accepte, ou les coupe et efface ceux qui attendent. */
+  setErrorReports(send: boolean): Promise<ErrorReports>;
   /** « Ne pas déranger » en cours sur cet appareil (#645), ou null. */
   doNotDisturb(): Promise<DoNotDisturb | null>;
   /** L’active jusqu’à `until` (ou sans fin), ou l’arrête (null) ; rend ce qui est en cours. */
@@ -1129,12 +1192,19 @@ export interface Backend {
   setAvatar(data: Uint8Array, mime: string): Promise<string>;
   removeAvatar(): Promise<void>;
   setRedList(hidden: boolean): Promise<void>;
-  /** Canal à l’écran : pas de notification pour lui tant que la fenêtre a le focus. */
-  setActiveRoom(roomId: string | null): Promise<void>;
+  /**
+   * Le canal et le fil à l’écran : pas de notification pour eux tant que la fenêtre a le focus.
+   * Le fil peut être d’un autre canal (#1841).
+   */
+  setActiveRoom(roomId: string | null, thread: { roomId: string; rootId: string } | null): Promise<void>;
   /** Création de canal (absente d’un moteur qui ne la gère pas). */
   createChannel?(input: NewChannel): Promise<string>;
   /** Conversation directe déjà ouverte avec cette personne (à deux), s’il y en a une. */
   directRoom(userId: string): Promise<string | null>;
+  /** Conversation à plusieurs déjà ouverte avec exactement ces personnes (#1777), s’il y en a une. */
+  groupRoom(userIds: string[]): Promise<string | null>;
+  /** Range un canal dans les messages directs du compte, avec ces personnes (#1777). */
+  markGroup(roomId: string, userIds: string[]): Promise<void>;
   /**
    * Premier message à une personne : dans la conversation directe existante,
    * sinon dans une nouvelle, créée pour ce message comme dans Element. Rend son identifiant.
@@ -1166,6 +1236,10 @@ export interface Backend {
   draftLoad(roomId: string, threadRoot: string | null): Promise<Draft | null>;
   /** Range ce brouillon dans la base chiffrée du compte ; null, ou un texte vide, l’efface. */
   draftSave(roomId: string, threadRoot: string | null, draft: Draft | null): Promise<void>;
+  /** Premiers messages commencés, dans des conversations directes pas encore créées (#1655). */
+  directDrafts(): Promise<DirectDraft[]>;
+  /** Range celui de cette personne, chiffré dans la base du compte ; null, ou un texte vide, l’efface. */
+  directDraftSave(person: Person, text: string | null): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
 }

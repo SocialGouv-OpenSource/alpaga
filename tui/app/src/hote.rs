@@ -102,6 +102,8 @@ pub enum Reglage {
     Silence,
     /// Signaler aux autres qu'on écrit (#1076).
     SignalerLaSaisie,
+    /// L'information sur les rapports d'erreur a été donnée (#1697).
+    RapportsAnnonces,
 }
 
 impl Reglage {
@@ -109,6 +111,7 @@ impl Reglage {
         dossier.join(match self {
             Self::Silence => "ne-pas-deranger",
             Self::SignalerLaSaisie => "signaler-la-saisie",
+            Self::RapportsAnnonces => "rapports-annonces",
         })
     }
 
@@ -127,7 +130,7 @@ impl Reglage {
 
 /// Ouvre une adresse ou un dossier avec le programme du système, sans attendre.
 /// L'adresse est un argument, jamais passée à un shell.
-fn ouvrir(cible: &str) -> Result<()> {
+pub(crate) fn ouvrir(cible: &str) -> Result<()> {
     let programme = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let mut enfant = Command::new(programme)
         .arg(cible)

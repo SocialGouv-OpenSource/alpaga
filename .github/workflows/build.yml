@@ -145,7 +145,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: outils/preparer-mise-a-jour.sh
 
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
@@ -1047,7 +1047,7 @@ jobs:
       - name: L'essai sur Apple Silicon a-t-il eu lieu ?
         if: needs.essai-apple-silicon.result != 'success'
         run: |
-          phrase="Cette version n'a pas été essayée sur un Mac Apple Silicon : GitHub n'a pas eu de machine, ou l'a perdue. À faire maintenant : gh workflow run essai-apple-silicon.yml -f version=$GITHUB_REF_NAME"
+          phrase="Cette version n'a pas été essayée sur un Mac Apple Silicon : GitHub n'a pas eu de machine, ou l'a perdue. Une fois la version publiée : gh workflow run essai-apple-silicon.yml -f version=$GITHUB_REF_NAME"
           echo "::warning title=Apple Silicon non essayé::$phrase"
           echo "**$phrase**" >> "$GITHUB_STEP_SUMMARY"
 

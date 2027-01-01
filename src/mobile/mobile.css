@@ -522,6 +522,21 @@ html.keyboard .m-tabbar {
   flex: none;
   margin-top: 2px;
 }
+/* Une information, pas une alerte : les rapports d’erreur (#1695). Les boutons sous la phrase. */
+.m-banner.m-banner-info {
+  flex-wrap: wrap;
+  border-color: var(--accent-line);
+  background: var(--primary-soft);
+  color: var(--text);
+}
+.m-banner-info .grow {
+  flex: 1 1 calc(100% - 40px);
+}
+.m-banner-info .btn-link {
+  min-height: 44px;
+  margin-left: 28px;
+  color: var(--link);
+}
 /* Zone du bandeau de synchronisation (#572) : vide, elle ne prend pas de place. */
 .m-sync {
   flex: none;
@@ -619,6 +634,13 @@ html.keyboard .m-tabbar {
   height: 9px;
   border-radius: 50%;
   background: currentColor;
+}
+/* Réponses dans un fil où l’on n’a pas participé (#1786) : plus petit, sur une rangée en
+   retrait, centré comme le point d’un non-lu. */
+.m-unread-dot.replies {
+  width: 7px;
+  height: 7px;
+  margin-right: 1px;
 }
 .m-empty {
   display: flex;

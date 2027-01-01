@@ -122,3 +122,65 @@ test("« Nouveau message… », dans le menu « Créer », ouvre la même fenêt
   await fenetre(page).getByRole("button", { name: "Fermer", exact: true }).last().click();
   await expect(fenetre(page)).toBeHidden();
 });
+
+test("plusieurs personnes : la fenêtre annonce le canal, propose leurs prénoms, puis le crée (#1777)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await nouveauMessage(page);
+  // Au clavier : Entrée ajoute la première personne trouvée, dès qu'une autre est choisie.
+  await ligne(page, "Karim Benali").getByRole("button", { name: "Ajouter Karim Benali" }).click();
+  await expect(fenetre(page)).toContainText("Ajoutez une autre personne pour écrire à plusieurs.");
+  await recherche(page).fill("camille");
+  await expect(ligne(page, "Camille Roux")).toBeVisible();
+  await recherche(page).press("Enter");
+  await expect(recherche(page)).toHaveValue("");
+  await expect(recherche(page)).toBeFocused();
+
+  const choisies = fenetre(page).getByRole("list", { name: "Personnes choisies" });
+  await expect(choisies.getByRole("listitem")).toHaveCount(2);
+  await expect(fenetre(page)).toContainText("Alpaga crée donc un canal chiffré, sur invitation, avec ces 2 personnes.");
+  const nom = fenetre(page).getByRole("textbox", { name: "Nom du canal" });
+  await expect(nom).toHaveValue(/^Karim, Camille et /);
+
+  // Une étiquette se retire au clavier : on revient à une seule personne, donc à une conversation directe.
+  await choisies.getByRole("button", { name: "Retirer Camille Roux" }).press("Enter");
+  await expect(recherche(page)).toBeFocused();
+  await expect(nom).toBeHidden();
+  await recherche(page).fill("camille");
+  await expect(ligne(page, "Camille Roux")).toBeVisible();
+  await recherche(page).press("Enter");
+
+  await nom.fill("Question budget");
+  await nom.press("Enter");
+  await expect(fenetre(page)).toBeHidden();
+  await expect(titre(page)).toHaveText(/Question budget/);
+});
+
+test("premier message commencé : le texte et la personne reviennent après un rechargement (#1655)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await nouveauMessage(page);
+  await recherche(page).fill("camille");
+  await ligne(page, "Camille Roux").getByRole("button", { name: "Écrire" }).click();
+  const saisie = page.getByRole("textbox", { name: "Message à Camille Roux" });
+  await saisie.fill("Bonjour Camille, à finir");
+  const ranges = () => page.evaluate(() => sessionStorage.getItem("alpaga.demo.directDrafts") ?? "");
+  await expect.poll(ranges).toContain("Bonjour Camille, à finir");
+
+  await page.reload();
+  await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
+  await canaux(page).getByRole("button", { name: /^Brouillons/ }).click();
+  const brouillon = page.getByRole("complementary", { name: "Brouillons" }).getByRole("listitem");
+  await expect(brouillon).toHaveCount(1);
+  await expect(brouillon).toContainText("Camille Roux · nouvelle conversation");
+  await brouillon.getByRole("button", { name: /^Camille Roux/ }).click();
+  await expect(titre(page)).toHaveText("Camille Roux");
+  await expect(saisie).toHaveValue("Bonjour Camille, à finir");
+
+  // Parti, il ne revient plus.
+  await saisie.press("Enter");
+  await expect(canaux(page).getByRole("button", { name: "Camille Roux", exact: true })).toHaveCount(1);
+  await expect.poll(ranges).toBe("[]");
+  await expect(brouillon).toHaveCount(0);
+});

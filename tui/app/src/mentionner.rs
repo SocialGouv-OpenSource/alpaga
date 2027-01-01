@@ -55,7 +55,7 @@ pub enum Choix {
     ToutLeCanal(usize),
 }
 
-/// La mention en cours à la fin de la saisie, où est toujours le curseur : un
+/// La mention en cours à la fin de ce texte, celui d'avant le curseur : un
 /// « @ » en début de mot, et ce qui le suit. Une espace finale, plus de trois
 /// mots ou une ponctuation y mettent fin.
 fn en_cours(texte: &str) -> Option<(usize, &str)> {
@@ -145,7 +145,7 @@ impl Appli {
         }
         // « /me » part sans mention : rien à proposer.
         let action = self.edition.is_none() && self.brouillon.trim_start().to_lowercase().starts_with("/me ");
-        let Some((debut, texte)) = en_cours(&self.brouillon).filter(|_| !action) else {
+        let Some((debut, texte)) = en_cours(&self.brouillon[..self.curseur()]).filter(|_| !action) else {
             self.proposition = None;
             return None;
         };
@@ -234,16 +234,18 @@ impl Appli {
         true
     }
 
-    /// Remplace ce qui est tapé depuis « @ » par la mention, suivie d'une espace.
+    /// Remplace ce qui est tapé de « @ » au curseur par la mention, suivie d'une
+    /// espace ; le curseur se place après elle.
     fn inserer(&mut self, debut: usize, choix: Choix) {
-        self.brouillon.truncate(debut);
+        self.retirer(debut..self.curseur().max(debut));
         let Choix::Personne { user_id, nom } = choix else {
-            self.brouillon.push_str("@room ");
+            self.ecrire_au_curseur("@room");
+            self.espacer();
             return;
         };
         let citee = Citee { label: etiquette(&nom), user_id };
-        self.brouillon.push_str(&citee.label);
-        self.brouillon.push(' ');
+        self.ecrire_au_curseur(&citee.label);
+        self.espacer();
         let citees = match self.edition.as_mut() {
             Some(edition) => {
                 edition.mention_ajoutee |= !edition.citees.contains(&citee);
@@ -254,6 +256,16 @@ impl Appli {
         // Deux personnes du même nom : la dernière choisie l'emporte.
         citees.retain(|c| c.label != citee.label);
         citees.push(citee);
+    }
+
+    /// Une espace après une mention, sauf s'il y en a déjà une : le curseur la passe.
+    fn espacer(&mut self) {
+        let curseur = self.curseur();
+        if self.brouillon[curseur..].starts_with(' ') {
+            self.placer_le_curseur(curseur + 1);
+        } else {
+            self.ecrire_au_curseur(" ");
+        }
     }
 }
 
