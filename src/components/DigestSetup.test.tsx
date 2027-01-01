@@ -530,6 +530,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
       (s) => s.uncleaned,
     ],
     about: [() => store.openModal("about")],
+    "error-reports": [() => store.openModal("error-reports")],
     remind: [() => store.askReminder("r", null, message), (s) => s.remindTarget],
     "do-not-disturb": [() => store.openModal("do-not-disturb")],
     viewer: [() => store.openViewer(message), (s) => s.viewing],
@@ -538,6 +539,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     "team-invite": [() => store.openModal("team-invite", "r"), (s) => s.modalRoom],
     "release-notes": [() => store.openModal("release-notes")],
     "go-to-date": [() => store.openModal("go-to-date", "r"), (s) => s.modalRoom],
+    "call-question": [() => store.openModal("call-question", "r"), (s) => s.modalRoom],
   };
   const LOST = "Les réglages de la Synthèse se sont fermés\u00a0: vos changements n’ont pas été enregistrés.";
 

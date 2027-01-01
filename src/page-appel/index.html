@@ -7,19 +7,60 @@
     <link rel="stylesheet" href="./page.css" />
   </head>
   <body>
-    <main>
-      <h1>Appel</h1>
-      <p id="status" role="status">Chargement…</p>
-      <div class="actions">
-        <button id="join" type="button" hidden>Rejoindre</button>
-        <button id="microphone" type="button" hidden>Couper le micro</button>
-        <button id="camera" type="button" hidden>Couper la caméra</button>
+    <main class="page">
+      <header>
+        <h1 id="heading">Appel de groupe</h1>
+        <p class="etat"><span id="status" role="status">Chargement…</span><span id="head-count"></span></p>
+      </header>
+      <p id="network" class="avis" role="status" hidden>La connexion est interrompue. Alpaga essaie de la rétablir.</p>
+      <div id="muted-sound" class="avis" hidden>
+        <span role="status">Le son de l’appel est bloqué&nbsp;: vous n’entendez personne.</span>
         <button id="sound" type="button" hidden>Activer le son</button>
-        <button id="leave" type="button" hidden>Quitter l’appel</button>
       </div>
-      <p id="problem" role="alert"></p>
-      <ul id="participants" aria-label="Participants"></ul>
+      <p id="problem" class="avis erreur" role="alert"></p>
+      <div id="center" class="centre" hidden>
+        <p aria-hidden="true"><strong id="title"></strong></p>
+        <p id="why"></p>
+        <fieldset id="entry">
+          <legend>À l’entrée</legend>
+          <label><input id="with-microphone" type="checkbox" checked /> Ouvrir le micro</label>
+          <label><input id="with-camera" type="checkbox" /> Ouvrir la caméra</label>
+        </fieldset>
+        <p id="hint" class="discret"></p>
+        <button id="join" type="button" class="principal" hidden>Rejoindre</button>
+      </div>
+      <ul id="participants" class="participants" aria-label="Participants"></ul>
+      <div id="controls" class="commandes" role="group" aria-label="Commandes de l’appel" hidden>
+        <button id="microphone" type="button" hidden>
+          <svg class="on" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4" /></svg>
+          <svg class="off" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4M3 3l18 18" /></svg>
+          <span>Couper le micro</span>
+        </button>
+        <button id="camera" type="button" hidden>
+          <svg class="on" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2" /><path d="m16 10 6-3v10l-6-3" /></svg>
+          <svg class="off" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2" /><path d="m16 10 6-3v10l-6-3M3 3l18 18" /></svg>
+          <span>Couper la caméra</span>
+        </button>
+        <button id="leave" type="button" class="quitter" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c5-5 13-5 18 0l-2 3-4-2v-3c-2-.6-4-.6-6 0v3l-4 2z" /></svg>
+          <span>Quitter l’appel</span>
+        </button>
+      </div>
+      <p id="announce" class="cache" aria-live="polite"></p>
     </main>
+    <template id="tile">
+      <li class="tuile">
+        <span class="rond" aria-hidden="true"></span>
+        <p class="message" aria-hidden="true"></p>
+        <span class="nom" aria-hidden="true">
+          <svg class="coupe micro" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v4M3 3l18 18" /></svg>
+          <svg class="coupe camera" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2" /><path d="m16 10 6-3v10l-6-3M3 3l18 18" /></svg>
+          <b></b>
+          <span class="parole">· parle</span>
+        </span>
+        <span class="cache dit"></span>
+      </li>
+    </template>
     <script type="module" src="./main.ts"></script>
   </body>
 </html>
