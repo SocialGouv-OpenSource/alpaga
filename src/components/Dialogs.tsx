@@ -926,7 +926,7 @@ export function CreateChannelDialog() {
             <div className="note warn">
               <IconAlert />
               <span>
-                Son nom et son objet sont publics dès la création. N’y écrivez rien de confidentiel : les nouveaux
+                Son nom et son objet sont publics dès la création. N’y écrivez rien de confidentiel : les nouveaux
                 membres voient tous les messages, même anciens. Les externes n’y ont pas accès.
               </span>
             </div>
