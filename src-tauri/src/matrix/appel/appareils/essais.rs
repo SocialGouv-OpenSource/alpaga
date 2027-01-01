@@ -116,15 +116,16 @@ async fn une_cle_de_notre_appareil_est_ecartee() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_cle_d_un_appareil_non_signe_est_ecartee() {
     let (_server, _bench, room) = call_room().await;
-    for level in [
-        VerificationLevel::UnsignedDevice,
-        VerificationLevel::None(DeviceLinkProblem::MissingDevice),
-        VerificationLevel::None(DeviceLinkProblem::InsecureSource),
-        VerificationLevel::MismatchedSender,
+    // Les deux premiers niveaux font relire l'appareil, que ce serveur ne montre pas.
+    for (level, expected) in [
+        (VerificationLevel::UnsignedDevice, Discarded::Unread),
+        (VerificationLevel::None(DeviceLinkProblem::MissingDevice), Discarded::Unread),
+        (VerificationLevel::None(DeviceLinkProblem::InsecureSource), Discarded::Unsigned),
+        (VerificationLevel::MismatchedSender, Discarded::Unsigned),
     ] {
         let encryption = from(OTHER, "AUTRE", VerificationState::Unverified(level));
         let verdict = judge(&room, OTHER, content("AUTRE", ROOM), Some(encryption)).await;
-        assert_eq!(verdict, Err(Discarded::Unsigned));
+        assert_eq!(verdict, Err(expected));
     }
 }
 
@@ -339,7 +340,7 @@ async fn une_relecture_ratee_se_retente_a_la_cle_suivante() {
 
         let data = given("@signe:localhost", &content);
         let since = std::time::Instant::now();
-        assert_eq!(inbox.admit(&data).await, Err(Discarded::Unsigned), "{case}");
+        assert_eq!(inbox.admit(&data).await, Err(Discarded::Unread), "{case}");
         assert!(since.elapsed() < Duration::from_secs(4), "{case}\u{a0}: {:?}", since.elapsed());
         assert_eq!(inbox.admit(&data).await, Ok(()), "{case}");
     }
@@ -369,7 +370,7 @@ async fn les_relectures_des_cles_en_attente_ne_s_ajoutent_pas() {
     let since = std::time::Instant::now();
     inbox.read_ahead(data.iter()).await;
     for key in &data {
-        assert_eq!(inbox.admit(key).await, Err(Discarded::Unsigned));
+        assert_eq!(inbox.admit(key).await, Err(Discarded::Unread));
     }
     assert!(since.elapsed() < READ * 2, "{:?}", since.elapsed());
 }

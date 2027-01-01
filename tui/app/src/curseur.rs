@@ -1,6 +1,6 @@
 //! La saisie d'un message et son curseur (#1763). Les déplacements et les
 //! corrections vont par signe entier : une lettre accentuée, un emoji composé ou
-//! un drapeau comptent pour un. Alt+Entrée et Ctrl+J passent à la ligne (#1766).
+//! un drapeau comptent pour un. Ctrl+J et Alt+Entrée passent à la ligne (#1766).
 
 use std::ops::Range;
 
@@ -120,7 +120,8 @@ impl Appli {
         self.placer_le_curseur(debut);
     }
 
-    /// Alt+Entrée et Ctrl+J, et Maj+Entrée dans les rares terminaux qui la
+    /// Ctrl+J, partout. Alt+Entrée, sauf dans le Terminal du Mac sans réglage, où
+    /// elle vaut Entrée (#1835) ; Maj+Entrée dans les rares terminaux qui la
     /// distinguent d'Entrée.
     pub(crate) fn touche_a_la_ligne(&mut self, cle: KeyEvent, ctrl: bool) -> bool {
         let oui = match cle.code {
