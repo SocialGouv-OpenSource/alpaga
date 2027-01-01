@@ -14,9 +14,10 @@ interface Clavier {
 }
 
 export const test = base.extend<Clavier>({
-  // Aucun son dans les haut-parleurs (#1618). En premier : avant tout script qu'un essai pose.
+  // Aucun son dans les haut-parleurs (#1618), ni de la page, ni d'une fenêtre qu'elle ouvre (#1633).
+  // En premier : avant tout script qu'un essai pose.
   page: async ({ page }, use) => {
-    await page.addInitScript(rendreMuet);
+    await page.context().addInitScript(rendreMuet);
     await use(page);
   },
   suivant: async ({ browserName }, use) => {
@@ -36,7 +37,7 @@ export { expect };
  */
 export async function pageMuette(chez: Browser | BrowserContext): Promise<Page> {
   const page = await chez.newPage();
-  await page.addInitScript(rendreMuet);
+  await page.context().addInitScript(rendreMuet);
   return page;
 }
 
