@@ -169,7 +169,7 @@ Aucune version publiée n’en envoie : il faut l’adresse du serveur à la con
 | Pour quoi | Savoir qu’Alpaga plante ou échoue, et le corriger |
 | Combien de temps | Sur le serveur : durée pas encore réglée, 30 jours voulus. Sur le poste : dans le dossier de données de l’app, `rapports/` (en attente, 30 jours au plus, et le dernier parti) et `rapports-choix.txt` (le choix). Ils restent après la déconnexion |
 | Qui le lit | L’équipe `alpaga` de Sentry et les propriétaires de l’organisation |
-| Comment le couper | Commande du moteur `set_error_reports`, qui efface aussi les rapports, partis ou en attente. Le réglage à l’écran reste à faire (#1695) |
+| Comment le couper | Commande du moteur `set_error_reports`, qui efface aussi les rapports, partis ou en attente ; seul un envoi déjà en route va au bout, 30 secondes au plus. Le réglage à l’écran reste à faire (#1695) |
 
 Sous Linux, où les agents sont peu nombreux, ces champs réunis peuvent désigner un petit groupe. La décision d’allumer se prend avec [rapports-d-erreur.md](rapports-d-erreur.md).
 
