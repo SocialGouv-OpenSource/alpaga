@@ -1781,7 +1781,6 @@ function SoundSettings({
   );
 }
 
-/** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 /** « Me prévenir seulement à ces heures » (#1813) : les jours, et deux heures. */
 function HoursSetting({
   hours,
@@ -1857,6 +1856,7 @@ function HoursSetting({
   );
 }
 
+/** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 export function NotificationsDialog() {
   const mode = useStore((s) => s.mode);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
