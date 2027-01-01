@@ -30,6 +30,8 @@ struct Ouvert {
     balise: String,
     style: Style,
     masque: bool,
+    /// Pour une ligne de tableau : une de ses cellules est déjà passée.
+    entamee: bool,
 }
 
 struct Page {
@@ -308,10 +310,21 @@ impl Page {
             "blockquote" if !self.masque() => self.ajouter_une_marge(&nom, None, "│ ".into()),
             _ => {}
         }
-        if matches!(nom.as_str(), "td" | "th") && !self.bloc.is_empty() {
+        if matches!(nom.as_str(), "td" | "th") {
+            self.separer_les_cellules();
+        }
+        self.ouverts.push(Ouvert { balise: nom, style: avant, masque, entamee: false });
+    }
+
+    /// Un trait avant chaque cellule qui n'est pas la première de sa ligne, même
+    /// après une cellule vide : les autres gardent leur colonne.
+    fn separer_les_cellules(&mut self) {
+        let Some(rangee) = self.ouverts.iter_mut().rev().find(|o| o.balise == "tr") else { return };
+        if std::mem::replace(&mut rangee.entamee, true) {
+            // Le retour à la ligne entre deux cellules a laissé un espace.
+            self.bloc.pop_if(|(c, _)| *c == ' ');
             self.ecrire(" │ ", Style::new().dim());
         }
-        self.ouverts.push(Ouvert { balise: nom, style: avant, masque });
     }
 
     /// Trop de niveaux pour la largeur : les suivants ne se décalent plus.
@@ -471,6 +484,10 @@ mod tests {
     fn un_tableau() {
         let html = "<table><thead><tr><th>Jour</th><th>Qui</th></tr></thead><tbody><tr><td>Lundi</td><td>Camille</td></tr></tbody></table>";
         assert_eq!(vu(html, 40), ["Jour │ Qui", "Lundi │ Camille"]);
+        // Une cellule vide garde sa colonne ; un vrai tableau va à la ligne entre ses cellules.
+        let html = "<table>\n<tr>\n<th>Site</th>\n<th>Postes</th>\n<th></th>\n</tr>\n<tr>\n<td></td>\n<td>12</td>\n<td>vu</td>\n</tr>\n\
+                    <tr><td></td><td></td><td>3</td></tr>\n</table>";
+        assert_eq!(vu(html, 40), ["Site │ Postes │", " │ 12 │ vu", " │ │ 3"]);
     }
 
     #[test]
