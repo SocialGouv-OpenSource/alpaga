@@ -4,6 +4,7 @@
 
 pub mod adresses;
 pub mod alertes;
+pub mod brouillons;
 pub mod canaux;
 pub mod citations;
 pub mod citer;

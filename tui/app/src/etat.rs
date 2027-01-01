@@ -9,12 +9,9 @@
 
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -31,6 +28,7 @@ use url::Url;
 use crate::{
     adresses::Adresses,
     alertes::{Alertes, MOTS},
+    brouillons::garder_brouillon,
     canaux::{AUTRES, Canal, Place, Salons, Tenu, plier},
     citations::{self, Citee},
     citer::{Cite, ReponseCitee},
@@ -2551,48 +2549,6 @@ impl Appli {
     }
 }
 
-/// Le numéro du dernier brouillon écrit, par canal et par fil.
-static ECRITS: tokio::sync::Mutex<BTreeMap<Lieu, u64>> = tokio::sync::Mutex::const_new(BTreeMap::new());
-
-/// Range un brouillon dans la base locale de la TUI, chiffrée (#940). Attendu à
-/// la fermeture, où une tâche à part n'aurait pas le temps de finir.
-///
-/// Il prend son numéro dès l'appel : un texte gardé juste avant l'envoi n'est
-/// jamais écrit après son effacement, et un message parti ne revient pas dans la
-/// saisie au lancement suivant.
-pub fn garder_brouillon(
-    service: Arc<MatrixService>,
-    brouillon: Brouillon,
-) -> impl Future<Output = ()> + Send + 'static {
-    static NUMERO: AtomicU64 = AtomicU64::new(0);
-    let numero = NUMERO.fetch_add(1, Ordering::Relaxed);
-    let Brouillon { room_id, thread_root, texte, citees } = brouillon;
-    async move {
-        let mut ecrits = ECRITS.lock().await;
-        if !prend_sa_place(&mut ecrits, (room_id.clone(), thread_root.clone()), numero) {
-            return;
-        }
-        let garde = async {
-            // `Draft` du moteur ; un texte vide l'efface.
-            let brouillon = serde_json::from_value(
-                serde_json::json!({ "text": texte, "html": citations::en_html(&texte, &citees) }),
-            )?;
-            service.draft_save(room_id, thread_root, Some(brouillon)).await
-        };
-        if let Err(e) = garde.await {
-            tracing::warn!("brouillon non gardé : {e:#}");
-        }
-    }
-}
-
-/// Faux si un brouillon plus récent de ce canal, ou de ce fil, est déjà écrit.
-fn prend_sa_place(ecrits: &mut BTreeMap<Lieu, u64>, lieu: Lieu, numero: u64) -> bool {
-    let dernier = ecrits.entry(lieu).or_insert(numero);
-    let a_jour = numero >= *dernier;
-    *dernier = numero.max(*dernier);
-    a_jour
-}
-
 /// Lit le fichier et l'envoie (#937). Trop gros pour le serveur, il n'est même
 /// pas lu. Rend l'avis, ou la question sur sa position.
 async fn joindre(service: Arc<MatrixService>, envoi: Envoi) -> anyhow::Result<Evenement> {
@@ -4426,15 +4382,4 @@ mod tests {
     }
 
     const PERDUE: &str = r#"{"kind": "loggedOut", "error": "trousseau", "kept": true}"#;
-
-    /// Deux écritures qui se doublent : la plus récente reste.
-    #[test]
-    fn brouillons_dans_l_ordre() {
-        let mut ecrits = BTreeMap::new();
-        let lieu = |id: &str| (id.to_owned(), None);
-        assert!(prend_sa_place(&mut ecrits, lieu("!a"), 2));
-        assert!(!prend_sa_place(&mut ecrits, lieu("!a"), 1), "l'ancien texte arrive trop tard");
-        assert!(prend_sa_place(&mut ecrits, lieu("!b"), 1), "un autre canal");
-        assert!(prend_sa_place(&mut ecrits, lieu("!a"), 3));
-    }
 }

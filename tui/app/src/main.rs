@@ -4,8 +4,9 @@ use std::{fs::OpenOptions, io, path::Path, path::PathBuf, sync::Arc, sync::Mutex
 
 use alpaga_moteur::MatrixService;
 use alpaga_tui::{
+    brouillons::{brouillons_ecrits, garder_brouillon},
     copier, endroit,
-    etat::{Appli, executer, garder_brouillon},
+    etat::{Appli, executer},
     hote::{self, Evenement, Hote, Reglage},
     liens, panne, vue,
 };
@@ -201,9 +202,13 @@ async fn boucle(
         }
     }
     // Le brouillon affiché survit à la fermeture (#940).
-    if let Some(brouillon) = appli.brouillon_en_cours() {
-        let _ = tokio::time::timeout(Duration::from_secs(2), garder_brouillon(service.clone(), brouillon)).await;
-    }
+    let brouillons = async {
+        if let Some(brouillon) = appli.brouillon_en_cours() {
+            garder_brouillon(service.clone(), brouillon).await;
+        }
+        brouillons_ecrits().await;
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), brouillons).await;
     Ok(())
 }
 
