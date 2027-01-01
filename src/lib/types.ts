@@ -505,6 +505,12 @@ export interface Person {
   external: boolean;
 }
 
+/** Le premier message d’une conversation directe pas encore créée, gardé avec la personne (#1655). */
+export interface DirectDraft {
+  person: Person;
+  text: string;
+}
+
 /** Un emoji de la comparaison entre appareils. */
 export interface SasEmoji {
   /** Position dans la table de la spécification Matrix (nom en français). */
@@ -1187,6 +1193,10 @@ export interface Backend {
   draftLoad(roomId: string, threadRoot: string | null): Promise<Draft | null>;
   /** Range ce brouillon dans la base chiffrée du compte ; null, ou un texte vide, l’efface. */
   draftSave(roomId: string, threadRoot: string | null, draft: Draft | null): Promise<void>;
+  /** Premiers messages commencés, dans des conversations directes pas encore créées (#1655). */
+  directDrafts(): Promise<DirectDraft[]>;
+  /** Range celui de cette personne, chiffré dans la base du compte ; null, ou un texte vide, l’efface. */
+  directDraftSave(person: Person, text: string | null): Promise<void>;
   /** Abonnement aux événements ; résolu une fois les écouteurs en place. */
   on(handlers: BackendEvents): Promise<() => void>;
 }

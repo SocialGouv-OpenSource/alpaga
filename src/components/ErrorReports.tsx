@@ -134,7 +134,8 @@ export function ErrorReportsDialog() {
               <li>le type de l’erreur et sa place dans le code d’Alpaga{"\u00a0"};</li>
               <li>la version d’Alpaga{"\u00a0"};</li>
               <li>votre système, sa version et le type de processeur{"\u00a0"};</li>
-              <li>la date et l’heure, sans les minutes.</li>
+              <li>la date et l’heure, sans les minutes{"\u00a0"};</li>
+              <li>un numéro tiré au hasard, différent pour chaque rapport.</li>
             </ul>
           </section>
           <section aria-labelledby={`${id}-jamais`}>
