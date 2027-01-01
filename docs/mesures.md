@@ -85,6 +85,19 @@ Relevé du 23/12/2026, sans contenu réel : la démo dans Chromium pour le tas, 
 
 Les canaux gardés ne pèsent donc presque plus rien, et la page ne fuit pas d’une visite à l’autre. Les libérer tout à fait ferait gagner au plus 8 Mo, et perdre leur affichage immédiat au retour, les suggestions de mentions et la recherche dans les messages chargés. Le reste de la mémoire de la page est à WebKit : images décodées, code compilé, couches d’affichage. Le bilan du journal, plus bas, dit quel processus grossit au fil de la journée : c’est lui qu’il faut lire avant de choisir quoi réduire.
 
+### Un long canal remonté (#1489)
+
+Relevés du 27/12/2026, sur un Mac de GitHub : la page seule dans WebKit, sans le moteur, avec des données fictives et un canal de mille messages. Médiane de six passages par version, lancement 52065489506, sauf la première ligne : un chiffre par passage, deux passages par version, lancements 52038872355 et 52045901371.
+
+| Ce qui est mesuré | Avant | Canal rouvert sur ses 50 derniers messages (#1502) | Et seules les lignes changées redessinées (#1496) |
+|---|---|---|---|
+| Arrivée d’un message, mille messages affichés | 145 et 91 ms | pas mesuré | 26 et 17 ms, sans #1502 |
+| Retour dans le canal après une minute | 1 373 ms | 197 ms | 180 ms |
+| Mémoire au plus haut pendant ces retours | 255 Mo | 222 Mo | 222 Mo |
+| Mémoire au plus haut, première remontée comprise | 575 Mo | 560 Mo | 450 Mo |
+
+Une ligne de la conversation ne se redessine que si ses entrées changent : un texte qui dépend de l’heure doit donc lui arriver en entrée (`MessageItem`, dans `src/components/Messages.tsx`). Sans #1502, #1496 faisait monter la mémoire quand le même canal était remonté plusieurs fois de suite (805 Mo contre 671) ; avec elle, cette hausse ne se retrouve pas, sans qu’on sache pourquoi.
+
 ## 2. Le journal des postes
 
 Le journal de l’app (`alpaga.log` ; sur Mac, `~/Library/Logs/fr.gouv.social.alpaga/`) note chaque étape du démarrage, avec sa durée depuis le lancement et la mémoire du moteur (#705) :
