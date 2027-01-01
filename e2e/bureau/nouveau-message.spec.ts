@@ -122,3 +122,33 @@ test("« Nouveau message… », dans le menu « Créer », ouvre la même fenêt
   await fenetre(page).getByRole("button", { name: "Fermer", exact: true }).last().click();
   await expect(fenetre(page)).toBeHidden();
 });
+
+test("premier message commencé : le texte et la personne reviennent après un rechargement (#1655)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await nouveauMessage(page);
+  await recherche(page).fill("camille");
+  await ligne(page, "Camille Roux").getByRole("button", { name: "Écrire" }).click();
+  const saisie = page.getByRole("textbox", { name: "Message à Camille Roux" });
+  await saisie.fill("Bonjour Camille, à finir");
+  const ranges = () => page.evaluate(() => sessionStorage.getItem("alpaga.demo.directDrafts") ?? "");
+  await expect.poll(ranges).toContain("Bonjour Camille, à finir");
+
+  await page.reload();
+  await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
+  await canaux(page).getByRole("button", { name: /^Brouillons/ }).click();
+  const brouillon = page.getByRole("complementary", { name: "Brouillons" }).getByRole("listitem");
+  await expect(brouillon).toHaveCount(1);
+  await expect(brouillon).toContainText("Camille Roux · nouvelle conversation");
+  await brouillon.getByRole("button", { name: /^Camille Roux/ }).click();
+  await expect(titre(page)).toHaveText("Camille Roux");
+  await expect(saisie).toHaveValue("Bonjour Camille, à finir");
+
+  // Parti, il ne revient plus.
+  await saisie.press("Enter");
+  await expect(canaux(page).getByRole("button", { name: "Camille Roux", exact: true })).toHaveCount(1);
+  await expect.poll(ranges).toBe("[]");
+  await expect(brouillon).toHaveCount(0);
+});
