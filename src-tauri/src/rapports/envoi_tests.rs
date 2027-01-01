@@ -215,6 +215,7 @@ fn chaque_erreur_a_son_code() {
         (Kind::Panic, "panic"),
         (Kind::LocalStore, "localStore"),
         (Kind::RoomList, "roomList"),
+        (Kind::WebviewCrash, "webviewCrash"),
         (Kind::Page { origin: PageOrigin::Rejection, name: PageErrorName::UriError }, "page.rejection.URIError"),
     ] {
         assert_eq!(kind.code(), code);

@@ -14,7 +14,7 @@ Une liste fermée, fixée par le type `Report` de `src-tauri/src/rapports.rs` :
 
 | Champ | Exemple ou forme |
 | --- | --- |
-| Type de l’erreur, un code écrit par nous | `panic`, `localStore`, `roomList`, `page.render.TypeError` |
+| Type de l’erreur, un code écrit par nous | `panic`, `localStore`, `roomList`, `webviewCrash` (Android : la page a planté), `page.render.TypeError` |
 | Place dans le code livré : fichier, ligne, colonne | `src-tauri/src/matrix.rs`, ou un paquet public avec sa version. Rien si la place n’est pas reconnue |
 | Version d’Alpaga | `0.4.32` |
 | Système et sa version | `macos 26.2.0`, sans nom de distribution sous Linux |
@@ -34,7 +34,7 @@ Texte d’un message, nom, adresse e-mail, identifiant Matrix, nom de salon ou d
 - **Hébergement** : le serveur Sentry de la Fabrique des ministères sociaux, jamais le service américain. Le lieu exact de la machine reste à confirmer.
 - **Qui lit** : l’équipe `alpaga` de Sentry et les propriétaires de l’organisation (voir [sentry.md](sentry.md)).
 - **Durée sur le serveur** : pas encore réglée. Elle vaut pour tout le serveur ; 30 jours sont à demander à l’équipe qui le tient.
-- **Sur le poste** : un rapport en attente s’efface une fois parti, ou après 30 jours. Le dernier parti reste, pour « Voir ce qui est envoyé ». Couper l’envoi efface tout ; seul un envoi déjà en route va au bout, 30 secondes au plus. 20 envois par jour au plus.
+- **Sur le poste** : un rapport en attente s’efface une fois parti, ou après 30 jours. Le dernier parti reste, sous « Voir le dernier rapport envoyé », dans la fenêtre « Rapports d’erreur ». Couper l’envoi efface tout ; seul un envoi déjà en route va au bout, 30 secondes au plus. 20 envois par jour au plus.
 
 ## Le choix par défaut proposé
 
@@ -43,7 +43,7 @@ Texte d’un message, nom, adresse e-mail, identifiant Matrix, nom de salon ou d
 - Pour : l’agent décide avant le premier envoi, et rien n’est à rattraper s’il refuse.
 - Contre : peu d’agents accepteront sans qu’on le leur demande, et les plantages rares échapperont à l’équipe.
 
-L’autre choix, envoyer sauf refus, se fait en changeant cette seule valeur. L’écran (#1695) est à prévoir pour les deux.
+L’autre choix, envoyer sauf refus, se fait en changeant cette seule valeur. L’écran (#1695) sait dire les deux.
 
 ## Avant d’allumer
 

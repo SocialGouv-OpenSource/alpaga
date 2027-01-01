@@ -52,6 +52,10 @@ export function doNotDisturbEnd(until: number | null, now = Date.now()): string 
   return `jusqu’au ${dayMonthFormat.format(until)} à ${formatTime(until)}`;
 }
 
+/** Le silence en cours (#645, #1813) et sa fin : « Ne pas déranger jusqu’à 15:30 », ou les heures choisies. */
+export const quietText = ({ until, scheduled }: { until: number | null; scheduled: boolean }, now = Date.now()) =>
+  `${scheduled ? "Hors de vos heures, pas de notification" : "Ne pas déranger"} ${doNotDisturbEnd(until, now)}`;
+
 /** Demain à 9 h, heure de l’appareil : la fin de « Ne pas déranger » la plus demandée (#645). */
 export function tomorrowAtNine(now = Date.now()): number {
   const d = new Date(now);

@@ -526,6 +526,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
       (s) => s.uncleaned,
     ],
     about: [() => store.openModal("about")],
+    "error-reports": [() => store.openModal("error-reports")],
     remind: [() => store.askReminder("r", null, message), (s) => s.remindTarget],
     "do-not-disturb": [() => store.openModal("do-not-disturb")],
     viewer: [() => store.openViewer(message), (s) => s.viewing],

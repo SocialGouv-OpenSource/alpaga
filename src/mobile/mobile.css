@@ -522,6 +522,21 @@ html.keyboard .m-tabbar {
   flex: none;
   margin-top: 2px;
 }
+/* Une information, pas une alerte : les rapports d’erreur (#1695). Les boutons sous la phrase. */
+.m-banner.m-banner-info {
+  flex-wrap: wrap;
+  border-color: var(--accent-line);
+  background: var(--primary-soft);
+  color: var(--text);
+}
+.m-banner-info .grow {
+  flex: 1 1 calc(100% - 40px);
+}
+.m-banner-info .btn-link {
+  min-height: 44px;
+  margin-left: 28px;
+  color: var(--link);
+}
 /* Zone du bandeau de synchronisation (#572) : vide, elle ne prend pas de place. */
 .m-sync {
   flex: none;
