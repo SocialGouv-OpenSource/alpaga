@@ -5780,9 +5780,15 @@ export async function openToExternals(roomId: string): Promise<boolean> {
 export async function createChannel(input: NewChannel): Promise<boolean> {
   if (!backend.createChannel) return false;
   try {
-    const id = await backend.createChannel(input);
+    const { id, filed } = await backend.createChannel(input);
     pendingOpen = { id, exact: false };
+    // Pas rangé dans l’équipe, il existe quand même : la fenêtre se ferme aussi, car un second
+    // essai en créerait un autre, public pour un forum (#1750).
     setState({ modal: null });
+    if (!filed) {
+      const what = input.access === "forum" ? "Le forum" : "Le canal";
+      notify(`${what} « ${input.name} » a été créé, mais n’a pas pu être rangé dans l’équipe.`);
+    }
     return true;
   } catch (e) {
     notify(errorText(e));
@@ -5816,7 +5822,7 @@ export async function createChannelWith(people: Person[], name: string): Promise
   let id: string;
   try {
     const external = people.some((p) => p.external);
-    id = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external });
+    ({ id } = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external }));
   } catch (e) {
     notify(errorText(e));
     return false;

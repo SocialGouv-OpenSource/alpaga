@@ -46,6 +46,8 @@ struct Issue {
     nom: String,
     equipe: Option<String>,
     room_id: Option<String>,
+    /// Il existe, mais l'équipe a refusé de le ranger (#1750).
+    pas_range: bool,
     refus: Option<String>,
 }
 
@@ -195,11 +197,15 @@ impl Appli {
             }
             return None;
         }
-        self.info = Some(format!("Canal « {nom} » créé. Ctrl+L, puis Tab : y inviter quelqu’un."));
-        if attendue.is_none() {
+        if issue.pas_range {
+            self.avis = Some(format!("Le canal « {nom} » a été créé, mais n’a pas pu être rangé dans l’équipe."));
+        } else if attendue.is_some() {
+            self.info = Some(format!("Canal « {nom} » créé. Ctrl+L, puis Tab : y inviter quelqu’un."));
+        } else {
             self.info = Some(format!("Canal « {nom} » créé."));
-            return None;
         }
+        // La fenêtre se ferme aussi sur un canal pas rangé : recommencer en créerait un second.
+        attendue?;
         self.nouveau_canal = None;
         if self.zone != Zone::Liste {
             return None;
@@ -219,13 +225,19 @@ pub(crate) fn creer(service: Arc<MatrixService>, retour: UnboundedSender<Eveneme
             access: if demande.ouvert { "team" } else { "invite" }.to_owned(),
             external: demande.externes,
         };
-        let issue = service.create_channel(canal).await;
-        let refus = issue.as_ref().err().map(|e| {
-            tracing::warn!("création d'un canal : {e:#}");
-            e.to_string()
-        });
-        let issue =
-            Issue { numero: demande.numero, nom: demande.nom, equipe: demande.equipe, room_id: issue.ok(), refus };
+        let mut issue = Issue { numero: demande.numero, nom: demande.nom, ..Default::default() };
+        match service.create_channel(canal).await {
+            Ok(cree) => {
+                issue.room_id = Some(cree.id);
+                issue.pas_range = !cree.filed;
+                // Pas rangé, il s'ouvre sans attendre d'être dans l'équipe.
+                issue.equipe = demande.equipe.filter(|_| cree.filed);
+            }
+            Err(e) => {
+                tracing::warn!("création d'un canal : {e:#}");
+                issue.refus = Some(e.to_string());
+            }
+        }
         let json = serde_json::to_string(&issue).unwrap_or_default();
         let _ = retour.send(Evenement { nom: CREE.to_owned(), json });
     });
@@ -365,6 +377,23 @@ mod tests {
         assert_eq!(appli.recevoir("rooms", &canal("")), None, "pas encore rangé dans l'équipe");
         assert!(appli.recevoir("rooms", &canal(r#""!e""#)).is_some());
         assert_eq!((appli.zone, appli.equipe.as_deref()), (Zone::Canal, Some("!e")));
+        assert_eq!(appli.canal_ouvert.as_ref().unwrap().room_id, "!c");
+    }
+
+    /// Créé, mais pas rangé dans l'équipe (#1750) : il s'ouvre quand même, et
+    /// la fenêtre se ferme, pour qu'un second essai n'en crée pas un autre.
+    #[test]
+    fn cree_mais_pas_range() {
+        let mut appli = liste(true);
+        appli.touche(KeyCode::Char('N').into());
+        appli.coller("Projet");
+        let partir = [KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Enter];
+        assert!(matches!(touches(&mut appli, &partir), Some(Action::CreerUnCanal(_))));
+        appli.recevoir(CREE, r#"{"numero": 1, "nom": "Projet", "room_id": "!c", "pas_range": true}"#);
+        assert!(appli.nouveau_canal.is_none());
+        assert!(ecran(&appli).contains("n’a pas pu être rangé dans l’équipe"), "{}", ecran(&appli));
+        let canal = r#"{"id": "!c", "name": "Projet", "kind": "invite", "teamIds": []}"#;
+        assert!(appli.recevoir("rooms", &salons(true, canal)).is_some());
         assert_eq!(appli.canal_ouvert.as_ref().unwrap().room_id, "!c");
     }
 

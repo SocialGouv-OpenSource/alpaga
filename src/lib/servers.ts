@@ -28,3 +28,15 @@ export const TCHAP_SERVERS: TchapServer[] = [
 ];
 
 export const DEFAULT_SERVER = TCHAP_SERVERS[0].url;
+
+/**
+ * Serveur dont les forums restent entre ses agents : le moteur les y crée fermés aux autres
+ * serveurs, pour toujours, comme le client officiel (`CLOSED_FORUMS`, `matrix/creation.rs`, #1750).
+ */
+export const CLOSED_FORUMS = "agent.intradef.tchap.gouv.fr";
+
+/** Le nom du serveur de cette personne, si ses forums lui sont réservés ; sinon rien. */
+export const closedForumsOf = (userId: string): string | undefined =>
+  userId.slice(userId.indexOf(":") + 1) === CLOSED_FORUMS
+    ? TCHAP_SERVERS.find((server) => server.url === `https://matrix.${CLOSED_FORUMS}`)?.name
+    : undefined;
