@@ -1,5 +1,6 @@
 // Les essais des onglets ne font sortir aucun son (#1618) : la page de leur `test` et celles de
-// `pageMuette` sont muettes, ce que `e2e/coque/sans-son.spec.ts` vérifie dans les navigateurs. Ici,
+// `pageMuette` sont muettes, comme les fenêtres qu'elles ouvrent (#1633), ce que les deux
+// `sans-son.spec.ts` (`e2e/coque` et `e2e/commun`) vérifient dans les navigateurs. Ici,
 // on lit les fichiers du dossier : aucun ne crée de page autrement, pas même un essai à venir.
 
 import { expect, it } from "vitest";
@@ -11,13 +12,12 @@ const OUTILS = "../../e2e/coque/outils.ts";
 const REGLAGES = "../../e2e/coque/playwright.config.ts";
 
 /**
- * Les lignes qui ouvriraient une page sans la sourdine : une page créée, une fenêtre ouverte par la
- * page, ou un `test` pris à Playwright plutôt qu'à `outils.ts`. De Playwright, un essai ne prend que
- * des types et `expect`.
+ * Les lignes qui ouvriraient une page sans la sourdine : une page créée, ou un `test` pris à
+ * Playwright plutôt qu'à `outils.ts`. De Playwright, un essai ne prend que des types et `expect`.
  */
 const bruyantes = (texte: string) =>
   texte.split("\n").flatMap((ligne, i) => {
-    const cree = /\b(newPage|launchPersistentContext)\b|\bwindow\.open\b|["']popup["']/.test(ligne);
+    const cree = /\b(newPage|launchPersistentContext)\b/.test(ligne);
     const pris = /["'](@playwright\/|playwright)/.test(ligne) && !/^import (type \{[^}]*\}|\{( *(type \w+|expect),?)* *\}) from "@playwright\/test";$/.test(ligne);
     return cree || pris ? [i + 1] : [];
   });
@@ -45,5 +45,5 @@ it("la lecture reconnaît une page créée à la main et un `test` pris ailleurs
     "const page = await contexte.newPage();",
     'const [autre] = await Promise.all([page.waitForEvent("popup"), lien.click()]);',
   ];
-  expect(bruyantes(essai.join("\n"))).toEqual([6, 7, 8, 9]);
+  expect(bruyantes(essai.join("\n"))).toEqual([6, 7, 8]);
 });

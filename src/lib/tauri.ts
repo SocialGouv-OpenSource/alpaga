@@ -12,6 +12,7 @@ import type {
   DigestModels,
   DigestState,
   DoNotDisturb,
+  DirectDraft,
   Draft,
   Engine,
   EngineProgress,
@@ -226,6 +227,8 @@ export function createTauriBackend(): Backend {
     threadsRefresh: (roomId) => invoke("threads_refresh", { roomId }),
     draftLoad: (roomId, threadRoot) => invoke<Draft | null>("draft_load", { roomId, threadRoot }),
     draftSave: (roomId, threadRoot, draft) => invoke("draft_save", { roomId, threadRoot, draft }),
+    directDrafts: () => invoke<DirectDraft[]>("direct_drafts"),
+    directDraftSave: (person, text) => invoke("direct_draft_save", { person, text }),
     async on(handlers) {
       const unlisten = await Promise.all([
         listen<SessionState>("session", (e) => handlers.session(e.payload)),
