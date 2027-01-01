@@ -655,7 +655,22 @@ html.keyboard .m-tabbar {
 
 /* Canal */
 .m-channel .scroller-inner {
-  padding: 4px 0 8px;
+  padding: 4px 0;
+}
+/* La place de « … écrit » (`.typing-line`), toujours gardée sous le dernier message (#1645) :
+   il se lit en entier, et rien ne bouge quand la ligne arrive. Une ligne vide, au même
+   interligne : elle grandit comme elle avec le texte du téléphone, ce qu’une hauteur en
+   pixels ne ferait pas. Dans un fil, la liste a déjà 12 px sous le dernier message. */
+.m-channel .scroller-inner::after,
+.m-rhs[data-room] .rhs-list::after {
+  content: "\00a0";
+  display: block;
+  visibility: hidden;
+  font-size: 12px;
+  line-height: 16px;
+}
+.m-rhs[data-room] .rhs-list::after {
+  margin-top: -8px;
 }
 .m-invite {
   flex: 1;
@@ -944,6 +959,46 @@ html.mobile .rhs-head > .icon-btn::before {
 html.mobile .rhs-head > .icon-btn:hover,
 html.mobile .rhs-head > .icon-btn:active {
   background: var(--side-hover);
+}
+/* « Suivre » ou « Ne plus suivre », dans l’en-tête du fil (#1789). */
+.m-rhs-action {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  /* La pastille se voit sur 34 px ; le doigt en a 44. */
+  border: 5px solid transparent;
+  border-inline-width: 0;
+  border-radius: 22px;
+  background: var(--side-hover) padding-box;
+  color: var(--side-strong);
+  font-size: 15px;
+  font-weight: 600;
+}
+/* Le titre garde la place de son plus long mot ; s’il n’en reste pas assez, le bouton passe
+   dessous, quelle que soit la taille du texte du téléphone. */
+html.mobile .rhs-head:has(.m-rhs-action) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+html.mobile .rhs-head:has(.m-rhs-action) > .grow {
+  flex: 1 0 min-content;
+  /* Le nom du canal ne compte pas dans cette place : long, il est coupé comme avant. */
+  max-width: calc(100% - 52px);
+}
+html.mobile .rhs-head:has(.m-rhs-action) .rhs-sub {
+  width: 0;
+  min-width: 100%;
+}
+html.mobile[data-text-scale="large"] .rhs-head:has(.m-rhs-action) .rhs-sub {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.m-rhs-action {
+  max-width: 100%;
+  margin-left: auto;
+}
+.m-rhs-action:active {
+  opacity: 0.7;
 }
 html.mobile .m-panel-tab .rhs-head {
   padding-left: max(16px, var(--sal));

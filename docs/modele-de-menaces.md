@@ -24,6 +24,7 @@ Cette page dit ce qu’Alpaga protège, contre qui, et ce qui l’assure. Chaque
 | C | Une page web, ou une autre app de l’appareil | L’ouverture de liens `fr.gouv.social.alpaga://` |
 | D | Quelqu’un qui a l’appareil en main, ou ses sauvegardes | Un poste perdu, volé ou partagé |
 | E | Un tiers dans la chaîne de fabrication | Les dépendances, la CI, les installateurs |
+| F | Dans un appel de groupe : le serveur vidéo, ou une personne qui s’y invite | Le transport du son et de l’image, la liste des connectés ; ses propres appareils |
 
 Deux cas sortent de ce modèle :
 - **Un appareil déjà compromis**, par un logiciel malveillant qui a les droits de l’agent. Il peut lire tout ce que l’agent lit.
@@ -209,6 +210,21 @@ Deux cas sortent de ce modèle :
 **F1. Un rapport emporte une donnée personnelle.**
 - **Défense.** Le tri est dans le moteur, avant l’envoi : le type `Report` n’a aucun champ de texte libre, le message d’une panique ou d’une erreur de la page n’est jamais lu, et un chemin est réduit à sa partie dans le dépôt. Rien n’est relevé sans l’adresse du serveur à la construction et l’accord de l’agent. Le réglage du serveur n’est qu’un second filet.
 - **À relire.** `src-tauri/src/rapports.rs`, `src-tauri/src/rapports/envoi.rs` et leurs essais (`rapports_tests.rs`, `rapports/envoi_tests.rs`).
+
+### G. Un appel de groupe (Mac, #1161, pas encore ouvert aux agents)
+
+Le détail et les essais sont dans [securite.md](securite.md).
+
+**G1. Le serveur vidéo écoute ou regarde l’appel.** Le son et l’image sont chiffrés de bout en bout avant de lui parvenir ; les clés passent d’un appareil à l’autre par des messages chiffrés de Matrix (`src/page-appel/media.ts`). Une piste reçue en clair n’est ni montrée ni jouée (`src/page-appel/screen.ts`).
+- **Limite.** Il voit qui est connecté (compte et appareil), depuis quelle adresse, à quelles heures, le débit, et qui parle.
+
+**G2. Quelqu’un obtient les clés d’un appel, ou fait passer les siennes.** Une clé ne vient que d’un membre du salon, et le moteur vérifie l’appareil qui l’envoie : un appareil signé par son propriétaire. Les clés de la page ne partent qu’à de tels appareils (`src-tauri/src/matrix/appel/appareils.rs`). L’écran dit de quel participant on ne voit et n’entend rien, et pourquoi.
+- **Limite.** Il n’y a pas de rotation périodique des clés : une personne partie garde l’ancienne jusqu’à ce que la nouvelle prenne sa place.
+
+**G3. La page d’appel, qui embarque des bibliothèques tierces, sort de son rôle.** Elle vit dans un onglet à part, avec sa politique de contenu, trois adresses de réseau et les seuls droits d’un appel ; ni jeton d’accès, ni clés des salons, ni commandes du moteur (`src-tauri/src/appel.rs`, `src-tauri/src/matrix/appel/droits.rs`).
+
+**G4. Il faut arrêter les appels sans attendre une nouvelle version.**
+- **Limite.** Alpaga n’a pas d’interrupteur à distance.
 
 ## Ce qui n’est pas encore couvert
 

@@ -75,7 +75,7 @@ import { Result } from "./RightPanel";
 import { Bookmarks, VisioButton } from "./Suite";
 import { DropTarget } from "./Uploads";
 import { accessLabel, Avatar, channelIntro, channelName, EmptyState, isolated, MessageTime, sentence, useMenu } from "./ui";
-import { noThreads, useThreads, useThreadsPlace } from "./useThreads";
+import { noThreads, useAllThreads, useThreads, useThreadsMissing, useThreadsPlace } from "./useThreads";
 
 function SessionBanner() {
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
@@ -391,11 +391,12 @@ function useNewMessagesLine(c: Channel, timeline: TimelineState | undefined) {
 
 function ThreadsView() {
   const filter = useStore((s) => s.threadsFilter);
-  const loading = useStore((s) => s.participatedLoading);
+  const loading = useStore((s) => s.participatedLoading || (s.threadsFilter === "all" && s.allThreadsLoading));
   const threads = useThreads(knownThreads);
   const place = useThreadsPlace();
-  const mode = useStore((s) => s.mode);
+  const missing = useThreadsMissing(filter, loading);
   const mine = filter === "mine";
+  useAllThreads(!mine);
   return (
     <>
       <header className="head">
@@ -404,10 +405,7 @@ function ThreadsView() {
           <div className="head-topic">
             {mine
               ? sentence`Les fils où vous avez participé, ${place ?? "dans tous vos canaux"}`
-              : mode === "demo"
-                ? sentence`Les fils ${place ?? "de toutes vos équipes"}`
-                : "Les fils des canaux consultés sur cet appareil et ceux où vous avez participé"}
-            {!mine && mode !== "demo" && place && <>, {place}</>}
+              : sentence`Les fils ${place ?? "de tous vos canaux"}`}
             {loading && " · recherche en cours…"}
           </div>
         </div>
@@ -424,9 +422,10 @@ function ThreadsView() {
       <div className="cards">
         {threads.length === 0 && (
           <EmptyState pose={loading ? "ordinateur" : "casque"}>
-            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, mine)}
+            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, mine, missing)}
           </EmptyState>
         )}
+        {missing && threads.length > 0 && <p className="cards-note">{missing}</p>}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
           {threads.map(({ roomId, root, fresh }) => {

@@ -5,7 +5,7 @@ import { IconAlert, IconBell, IconBellOff, IconBookmark, IconClock, IconContrast
 import { SearchPanel } from "../components/RightPanel";
 import { Avatar, ChannelIcon, channelName, EmptyState, isolated, sentence } from "../components/ui";
 import { usePeople } from "../components/usePeople";
-import { noThreads, useThreads, useThreadsPlace } from "../components/useThreads";
+import { noThreads, useThreads, useThreadsMissing, useThreadsPlace } from "../components/useThreads";
 import { fold, formatRelative, plainPreview, plural, quietText } from "../lib/format";
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
 import { nameScore } from "../lib/search";
@@ -35,6 +35,8 @@ import { IconNext } from "./icons";
 export function ThreadsTab() {
   const threads = useThreads(knownThreads);
   const place = useThreadsPlace();
+  const loading = useStore((s) => s.participatedLoading);
+  const missing = useThreadsMissing("mine", loading);
   return (
     <section className="m-screen" aria-label="Fils de discussion">
       <header className="m-head">
@@ -48,8 +50,11 @@ export function ThreadsTab() {
       </header>
       <div className="m-scroll m-cards">
         {threads.length === 0 && (
-          <EmptyState pose="casque">{noThreads(place, true)}</EmptyState>
+          <EmptyState pose={loading ? "ordinateur" : "casque"}>
+            {loading ? "Recherche des fils dans vos canaux…" : noThreads(place, true, missing)}
+          </EmptyState>
         )}
+        {missing && threads.length > 0 && <p className="m-note">{missing}</p>}
         {/* Pas de liste vide : sans fil, le message ci-dessus suffit. */}
         <div className="flex-list" role={threads.length > 0 ? "list" : undefined}>
           {threads.map(({ roomId, root, fresh }) => {

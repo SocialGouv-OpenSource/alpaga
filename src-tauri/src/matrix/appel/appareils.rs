@@ -1,9 +1,10 @@
 //! L'appareil de chaque clé d'appel (#1161) : le moteur vérifie l'appareil qui envoie
 //! une clé.
 //!
-//! Une clé n'arrive à la page que reçue chiffrée, de l'appareil qu'elle annonce, qui
-//! n'est pas le nôtre et que son propriétaire a signé, pour le salon de l'appel. Et la
-//! page n'envoie les siennes qu'aux appareils signés par leur propriétaire.
+//! Une clé ne vient que d'un membre du salon. Elle n'arrive à la page que reçue chiffrée,
+//! de l'appareil qu'elle annonce, qui n'est pas le nôtre et que son propriétaire a signé,
+//! pour le salon de l'appel. Et la page n'envoie les siennes qu'aux appareils signés par
+//! leur propriétaire.
 //!
 //! Le pilote du SDK ne dit d'un message que son type, son contenu, son expéditeur et
 //! s'il était chiffré : le moteur écoute les mêmes messages de son côté, où le SDK
@@ -49,7 +50,7 @@ pub(crate) enum Discarded {
     Device,
     Own,
     Room,
-    /// Appareil pas encore lu, et expéditeur absent du salon.
+    /// L'expéditeur n'est pas membre du salon.
     Stranger,
     Unsigned,
     /// L'identité du compte a changé depuis sa vérification.
@@ -154,22 +155,18 @@ impl Devices {
 
     /// Relit sur le serveur les comptes de ces appareils, au plus [`READ`] chacun, tous à
     /// la fois. Une relecture ratée (délai, réseau) ne compte pas : une prochaine clé la
-    /// retente.
-    async fn read(&mut self, unknown: &[(OwnedUserId, OwnedDeviceId)]) {
+    /// retente. Rend les comptes restés sans réponse.
+    async fn read(&mut self, unknown: &[(OwnedUserId, OwnedDeviceId)]) -> BTreeSet<OwnedUserId> {
         let done = |pair| self.read.contains(pair) || self.tried.contains(pair);
         let users: BTreeSet<&OwnedUserId> = unknown.iter().filter(|pair| !done(pair)).map(|(user, _)| user).collect();
         let encryption = self.room.client().encryption();
         let queries = users.iter().map(|user| tokio::time::timeout(READ, encryption.request_user_identity(user)));
         let answers = join_all(queries).await;
-        let asked = users.len();
-        let answered: BTreeSet<&OwnedUserId> = users
-            .into_iter()
-            .zip(answers)
-            .filter(|(_, answer)| matches!(answer, Ok(Ok(_))))
-            .map(|(user, _)| user)
-            .collect();
-        if answered.len() < asked {
-            tracing::warn!("appel : appareils de {} compte(s) pas relus", asked - answered.len());
+        let (answered, silent): (Vec<_>, Vec<_>) =
+            users.into_iter().zip(answers).partition(|(_, answer)| matches!(answer, Ok(Ok(_))));
+        let answered: BTreeSet<&OwnedUserId> = answered.into_iter().map(|(user, _)| user).collect();
+        if !silent.is_empty() {
+            tracing::warn!("appel : appareils de {} compte(s) pas relus", silent.len());
         }
         // Une réponse sans l'appareil (serveur de son compte injoignable) ne compte pas non plus.
         for pair in unknown.iter().filter(|(user, _)| answered.contains(user)) {
@@ -177,6 +174,7 @@ impl Devices {
                 self.read.insert(pair.clone());
             }
         }
+        silent.into_iter().map(|(user, _)| user.clone()).collect()
     }
 
     /// Parmi ces appareils restés inconnus, ceux que leur serveur ne montre pas alors qu'il
@@ -226,7 +224,9 @@ impl Devices {
                 unknown.push((user.clone(), device.clone()));
             }
         }
-        self.read(&unknown).await;
+        // Un compte resté sans réponse n'est pas redemandé : la file attendrait deux fois.
+        let silent = self.read(&unknown).await;
+        unknown.retain(|(user, _)| !silent.contains(user));
         let gone = self.gone(&unknown).await;
         self.unread.clear();
         let mut kept = Map::new();
@@ -333,6 +333,10 @@ impl Inbox {
         let message = self.message(data).await.ok_or(Discarded::Unheard)?;
         let encryption = message.encryption_info.ok_or(Discarded::Clear)?;
         let device = self.announced(&data["content"], &encryption)?;
+        // Lu dans la base locale, où l'entrée dans l'appel a mis la liste entière.
+        if !self.devices.member(&encryption.sender).await {
+            return Err(Discarded::Stranger);
+        }
         match standing(&encryption.verification_state) {
             Standing::Signed => Ok(()),
             // Vérifié sur cet appareil seulement ne suffit pas : la signature se relit.
@@ -364,17 +368,14 @@ impl Inbox {
     }
 
     /// Le nouvel arrivant : son appareil ou sa signature n'étaient pas encore lus ici.
-    /// On ne relit que les comptes des membres du salon, et la clé du message doit
-    /// être celle de l'appareil relu.
+    /// La clé du message doit être celle de l'appareil relu. L'expéditeur est membre
+    /// du salon, [`Self::verdict`] l'a vérifié.
     async fn read_again(&mut self, encryption: &EncryptionInfo, device: &DeviceId) -> Result<(), Discarded> {
         let AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used } = &encryption.algorithm_info
         else {
             return Err(Discarded::Unsigned);
         };
         let sender = &encryption.sender;
-        if !self.devices.member(sender).await {
-            return Err(Discarded::Stranger);
-        }
         let mut found = self.devices.signed(sender, device).await;
         if found.is_none() {
             self.devices.read(&[(sender.clone(), device.to_owned())]).await;

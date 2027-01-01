@@ -29,6 +29,7 @@ import type {
   NewChannel,
   NotificationPrefs,
   ParticipatedThread,
+  ThreadFollow,
   Person,
   PinsUpdate,
   Placement,
@@ -181,6 +182,13 @@ const NOTIFY_REFUSED =
  */
 const REPORT_REFUSED =
   typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-signalement");
+
+/**
+ * `?refus-fils` dans l'adresse (essais, maquettes) : Tchap refuse les fils de deux canaux de
+ * « Communauté dev », pour voir la phrase de « Fils de discussion » (#1644).
+ */
+const THREADS_REFUSED =
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("refus-fils") ? ["dev-gen", "dev-front"] : [];
 
 /**
  * `?refus-ouverture-session` dans l'adresse (essais, maquettes) : le système refuse de déclarer
@@ -1380,6 +1388,13 @@ export function createDemoBackend(): Backend {
   let arrivals = 0;
   /** Messages enregistrés de la démo : en mémoire, à part de ceux du compte. */
   let saved: SavedMessage[] = [];
+  let follows: ThreadFollow[] = [];
+  /** Comme le moteur : écrire dans un fil que l’on ne suivait plus le fait suivre de nouveau (#1773). */
+  const wroteInThread = (rootId: string) => {
+    if (!follows.some((f) => f.rootId === rootId && !f.followed)) return;
+    follows = follows.map((f) => (f.rootId === rootId ? { ...f, followed: true } : f));
+    later(() => handlers?.threadFollows(follows));
+  };
   const drafts = demoDrafts();
   const directDrafts = demoDirectDrafts();
   let notificationPrefs: NotificationPrefs = {
@@ -1625,7 +1640,12 @@ export function createDemoBackend(): Backend {
   function participated(): ParticipatedThread[] {
     return Object.entries(messages).flatMap(([roomId, list]) =>
       list
-        .filter((m) => m.eventId && replies[m.eventId]?.length && (m.own || replies[m.eventId].some((r) => r.own)))
+        .filter(
+          (m) =>
+            m.eventId &&
+            replies[m.eventId]?.length &&
+            (m.own || replies[m.eventId].some((r) => r.own) || follows.some((f) => f.rootId === m.eventId && f.followed)),
+        )
         .map((m) => ({
           roomId,
           root: { ...m, thread: threadInfo(m.eventId) },
@@ -1880,6 +1900,7 @@ export function createDemoBackend(): Backend {
             emitTimeline(file.roomId, null);
             if (file.threadRoot) emitTimeline(file.roomId, file.threadRoot);
           });
+          if (file.threadRoot) wroteInThread(file.threadRoot);
           resolve("sent");
         };
         window.setTimeout(step, 120);
@@ -1917,6 +1938,7 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+      if (threadRoot) wroteInThread(threadRoot);
       if (READING_ON && !threadRoot) window.setTimeout(() => readUpTo(roomId), READ_AFTER);
     },
     sendEmote: async (roomId, threadRoot, body) => {
@@ -1927,6 +1949,7 @@ export function createDemoBackend(): Backend {
         emitTimeline(roomId, null);
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
+      if (threadRoot) wroteInThread(threadRoot);
     },
     toggleReaction: async (roomId, threadRoot, eventId, key) => {
       const target = findMessage(roomId, eventId);
@@ -2751,11 +2774,19 @@ export function createDemoBackend(): Backend {
     setActiveRoom: async () => {},
     // Comme le moteur : la liste arrive un peu après, le temps de parcourir les salons.
     threadsParticipated: async () => {
-      window.setTimeout(() => handlers?.participatedThreads({ items: participated(), loading: false }), 700);
+      window.setTimeout(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }), 700);
       return { items: [], loading: true };
     },
+    // La démo a déjà tous ses messages : rien à demander.
+    threadsAll: async () => ({ items: [], loading: false, missing: THREADS_REFUSED }),
+    threadFollows: async () => follows,
+    threadFollow: async (roomId, rootId, followed) => {
+      follows = [{ roomId, rootId, followed }, ...follows.filter((f) => f.rootId !== rootId)];
+      later(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }));
+      return follows;
+    },
     threadsRefresh: async () => {
-      later(() => handlers?.participatedThreads({ items: participated(), loading: false }));
+      later(() => handlers?.participatedThreads({ items: participated(), loading: false, missing: THREADS_REFUSED }));
     },
     on: async (next) => {
       handlers = next;
