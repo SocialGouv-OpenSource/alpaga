@@ -40,14 +40,17 @@ test("un tableau de tableur s'envoie et s'affiche en tableau", async ({ page, de
 
 test("une annulation rend le texte brut, une seconde l'enlève", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
-  await saisie(page).click();
-  await page.keyboard.type("Vu : ");
+  // Le début vient d'un bouton, pas de la frappe : sous le WebKit de Playwright, sur Mac, une
+  // annulation défait tout ce qui a été tapé depuis l'ouverture.
+  await page.getByRole("button", { name: "Liste à puces", exact: true }).click();
+  await expect(saisie(page)).toHaveValue("- ");
+  await expect(saisie(page)).toBeFocused();
   await coller(page, "<p>un <b>mot</b> et un <a href='https://exemple.fr/'>lien</a></p>", "un mot et un lien");
-  await expect(saisie(page)).toHaveValue("Vu : un **mot** et un [lien](https://exemple.fr/)");
+  await expect(saisie(page)).toHaveValue("- un **mot** et un [lien](https://exemple.fr/)");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(saisie(page)).toHaveValue("Vu : un mot et un lien");
+  await expect(saisie(page)).toHaveValue("- un mot et un lien");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(saisie(page)).toHaveValue("Vu : ");
+  await expect(saisie(page)).toHaveValue("- ");
 });
 
 test("« Coller sans mise en forme », ou sans rien à garder : le navigateur colle le texte brut", async ({ page, depart }) => {

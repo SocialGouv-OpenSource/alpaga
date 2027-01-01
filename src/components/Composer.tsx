@@ -162,6 +162,8 @@ export function Composer({
   const typedCode = useRef<{ start: number; query: string; erased: boolean } | null>(null);
   /** Changement en cours par `retype` : onChange ne le retransforme pas. */
   const retyping = useRef(false);
+  /** Le dernier collage mis en forme : la saisie avant et après, et son texte brut (#1775). */
+  const richPasted = useRef<{ before: string; after: string; from: number; to: number; text: string } | null>(null);
   /** ⌘⇧V, Ctrl Maj V vient d’être tapé : le collage qui suit reste brut (#1775). */
   const pastePlain = useRef(false);
 
@@ -337,17 +339,31 @@ export function Composer({
   };
 
   /**
-   * Un tableau ou un texte mis en forme, collé, devient du Markdown (#1775). Le texte brut entre
-   * d’abord, puis le Markdown le remplace : une annulation rend le texte brut, une seconde l’enlève.
+   * Un tableau ou un texte mis en forme, collé, devient du Markdown (#1775). Une annulation rend
+   * le texte brut (`undoRich`), une seconde l’enlève. Pas en deux insertions à la suite : sur Mac,
+   * WebKit confie ses annulations au système, qui réunit celles d’un même geste, et une seule
+   * enlèverait tout.
    */
   const pasteRich = (el: HTMLTextAreaElement, html: string, text: string) => {
     const { selectionStart: from, selectionEnd: to, value: before } = el;
     const rich = inFence(before.slice(0, from)) ? null : richPaste(html);
     if (!rich) return false;
-    if (text) retype(el, from, to, text);
-    retype(el, from, text ? from + text.length : to, insertion(rich, before.slice(0, from), before.slice(to)));
+    retype(el, from, to, insertion(rich, before.slice(0, from), before.slice(to)));
+    richPasted.current = text ? { before, after: el.value, from, to, text } : null;
     if (live && !editing) noteTyping(live, el.value);
     return true;
+  };
+
+  /** Une annulation vient d’enlever le collage mis en forme : son texte brut prend la place. */
+  const undoRich = (el: HTMLTextAreaElement, previous: string) => {
+    const pasted = richPasted.current;
+    // La même saisie avant et après l’annulation : sinon, elle a défait autre chose.
+    if (!pasted || previous !== pasted.after || el.value !== pasted.before) return;
+    richPasted.current = null;
+    // À l’image suivante : l’annulation est finie, même si elle défait aussi la frappe d’avant.
+    requestAnimationFrame(() => {
+      if (ref.current === el && el.value === pasted.before) retype(el, pasted.from, pasted.to, pasted.text);
+    });
   };
 
   /** Le blanc qui vient d’être tapé suit-il un raccourci ? Celui-ci devient son emoji. */
@@ -858,6 +874,7 @@ export function Composer({
             if (retyping.current) return;
             const el = e.target;
             const typed = e.nativeEvent as InputEvent;
+            if (typed.inputType === "historyUndo") undoRich(el, value);
             const text = typed.inputType === "insertText" ? (typed.data ?? "") : "";
             const blank = typed.inputType === "insertLineBreak" || typed.inputType === "insertParagraph" || /^\s$/u.test(text);
             const done =
