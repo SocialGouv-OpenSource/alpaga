@@ -2,7 +2,7 @@
 
 Cette page dit où arrivent les rapports d'erreur d'Alpaga, qui les lit, et quoi faire d'une alerte.
 
-**Aujourd'hui, aucune version d'Alpaga n'envoie de rapport.** L'envoi se construit dans #1690. Il reste éteint pour les agents tant que l'avis sur les données personnelles n'est pas rendu et que le responsable du projet n'a pas décidé de l'allumer.
+**Aujourd'hui, aucune version d'Alpaga n'envoie de rapport.** L'envoi se construit dans #1690. Il reste éteint pour les agents tant que le responsable du projet n'a pas décidé de l'allumer.
 
 ## Où regarder
 
@@ -57,7 +57,7 @@ La durée est d'un jour, pas d'une heure : un rapport porte l'heure de l'erreur,
 
 Pour une même erreur, un message toutes les trois heures au plus. Les trois cas ont été éprouvés le 30/12/2026 dans `alpaga-essai`.
 
-**Deux plantages d'un même fichier arrivent dans la même erreur**, même à deux lignes différentes : le second ne déclenche pas d'alerte « nouvelle ». Pour les distinguer, lire la ligne de chaque rapport.
+**Une erreur, c'est un type, un fichier et une ligne.** Le moteur le demande au serveur (`fingerprint`) : deux plantages d'un même fichier à deux lignes différentes font deux erreurs, et le second déclenche l'alerte « nouvelle ». En retour, un plantage déjà connu dont la ligne a bougé d'une version à l'autre arrive comme une erreur nouvelle : avant de créer un ticket, chercher le même type et le même fichier. De même pour une erreur de la page, dont le nom de fichier change à chaque construction.
 
 ## Quoi faire d'une alerte
 

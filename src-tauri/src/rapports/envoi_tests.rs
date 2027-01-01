@@ -3,7 +3,7 @@
 use std::{
     io::Read,
     net::{TcpListener, TcpStream},
-    sync::Arc,
+    sync::{Arc, mpsc},
     time::Instant,
 };
 
@@ -22,6 +22,11 @@ struct Server {
 
 impl Server {
     fn answering(status: u16) -> Self {
+        Self::answering_after(status, || {})
+    }
+
+    /// `wait` : ce que le serveur attend avant de répondre, la requête déjà reçue.
+    fn answering_after(status: u16, wait: impl Fn() + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://cle@{}/dossier/7", listener.local_addr().unwrap());
         let received = Arc::<Mutex<Vec<String>>>::default();
@@ -29,7 +34,9 @@ impl Server {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                kept.lock().unwrap().push(read_request(&mut stream));
+                let request = read_request(&mut stream);
+                kept.lock().unwrap().push(request);
+                wait();
                 let _ = write!(stream, "HTTP/1.1 {status} Essai\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
@@ -163,6 +170,9 @@ async fn la_requete_n_a_que_les_champs_permis() {
             ".exception.values.stacktrace.frames.filename",
             ".exception.values.stacktrace.frames.lineno",
             ".exception.values.type",
+            ".fingerprint",
+            ".fingerprint",
+            ".fingerprint",
             ".level",
             ".platform",
             ".release",
@@ -170,8 +180,33 @@ async fn la_requete_n_a_que_les_champs_permis() {
         ]
     );
     assert_eq!(event["exception"]["values"][0]["type"], "panic");
+    // L'empreinte ne répète que des champs déjà dans la liste.
+    let frame = &event["exception"]["values"][0]["stacktrace"]["frames"][0];
+    assert_eq!(event["fingerprint"], json!(["panic", frame["filename"], "12"]));
     assert_eq!(event["level"], "fatal");
     assert_eq!(event["timestamp"].as_u64().unwrap() % 3600, 0);
+}
+
+/// Deux erreurs se distinguent par leur type, leur fichier ou leur ligne, pas par la colonne
+/// ni par le poste.
+#[test]
+fn l_empreinte_distingue_deux_lignes_d_un_meme_fichier() {
+    let (bench, reports) = Bench::accepted("empreinte");
+    let fingerprint = |kind, place| {
+        assert!(reports.record(kind, place));
+        let path = reports.waiting().remove(0);
+        let report = read_report(&path).unwrap();
+        fs::remove_file(path).unwrap();
+        event(&report)["fingerprint"].clone()
+    };
+    let first = fingerprint(Kind::Panic, place(1));
+    assert_ne!(first, fingerprint(Kind::Panic, place(2)));
+    assert_ne!(first, fingerprint(Kind::RoomList, place(1)));
+    let column = place(1).map(|place| Place { column: place.column + 1, ..place });
+    assert_eq!(first, fingerprint(Kind::Panic, column));
+    // Sans place, il reste le type.
+    assert_eq!(fingerprint(Kind::Panic, None), json!(["panic"]));
+    assert_eq!(bench.waiting().len(), 0);
 }
 
 #[test]
@@ -282,6 +317,29 @@ async fn couper_arrete_l_envoi_et_efface_le_dernier() {
     reports.sent(&path, Some("enveloppe"));
     assert!(server.send(&reports).await);
     assert_eq!(server.received().len(), 1);
+    assert!(!bench.0.join(DIR).exists());
+}
+
+/// L'agent coupe pendant que le serveur tarde à répondre : cet envoi va au bout, le rapport
+/// suivant ne part pas, et rien ne reste sur le disque.
+#[tokio::test]
+async fn couper_pendant_un_envoi_le_laisse_finir_et_lui_seul() {
+    let (bench, reports) = Bench::accepted("couper-en-route");
+    let (release, released) = mpsc::channel::<()>();
+    let server = Server::answering_after(200, move || released.recv().unwrap());
+    assert!(reports.record(Kind::RoomList, place(1)));
+    assert!(reports.record(Kind::RoomList, place(2)));
+    let cut = async {
+        while server.received().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        reports.choose(false).unwrap();
+        release.send(()).unwrap();
+    };
+    let (finished, ()) = tokio::join!(server.send(&reports), cut);
+    assert!(finished);
+    assert_eq!(server.received().len(), 1);
+    assert_eq!(reports.status().last, None);
     assert!(!bench.0.join(DIR).exists());
 }
 

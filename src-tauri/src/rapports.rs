@@ -42,8 +42,8 @@ mod envoi;
 /// L'adresse du serveur, donnée à la construction. Sans elle, tout est éteint.
 const ADDRESS: Option<&str> = option_env!("ALPAGA_RAPPORTS_ADRESSE");
 
-/// Tant que l'agent n'a rien choisi. À changer seulement après l'avis sur les données
-/// personnelles (#1690), avec `docs/donnees-personnelles.md`.
+/// Tant que l'agent n'a rien choisi. Le responsable du projet décide seul de le changer
+/// (#1690), avec `docs/donnees-personnelles.md`.
 const WITHOUT_ANSWER: bool = false;
 
 /// Les rapports en attente et le dernier parti, dans le dossier de données de l'app.

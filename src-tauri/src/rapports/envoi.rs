@@ -12,6 +12,10 @@
 //! à part que ni le lancement ni la fermeture n'attendent. Au premier échec, les
 //! rapports restent sur le disque et attendent le lancement suivant.
 //!
+//! **Quand l'agent coupe** : rien de plus ne part, et tout s'efface du disque. Seul un
+//! envoi déjà en route va au bout, [`TIMEOUT`] au plus : le serveur peut donc recevoir ce
+//! dernier rapport juste après.
+//!
 //! **Combien** : [`LIMIT`] envois par jour, essais ratés compris. Un rapport de plus de
 //! [`KEPT_DAYS`] jours s'efface sans partir.
 
@@ -101,8 +105,13 @@ fn envelope(report: &Report) -> String {
 /// restent absents : #1690 fixe la liste.
 fn event(report: &Report) -> serde_json::Value {
     let dotted = |numbers: Numbers| numbers.map(|number| number.to_string()).join(".");
-    let mut exception = json!({ "type": report.kind.code() });
+    let code = report.kind.code();
+    let mut exception = json!({ "type": code });
+    // Ce qui range deux rapports dans la même erreur. Sans elle, le serveur ne regarde pas
+    // la ligne : deux plantages d'un même fichier n'en feraient qu'une. Rien de plus ne part.
+    let mut fingerprint = vec![code];
     if let Some(Place { file, line, column }) = &report.place {
+        fingerprint.extend([file.0.clone(), line.to_string()]);
         exception["stacktrace"] = json!({ "frames": [{ "filename": file, "lineno": line, "colno": column }] });
     }
     let mut os = json!({ "name": report.system });
@@ -117,6 +126,7 @@ fn event(report: &Report) -> serde_json::Value {
         "release": format!("alpaga@{}", dotted(report.version)),
         "contexts": { "os": os, "device": { "arch": report.arch } },
         "exception": { "values": [exception] },
+        "fingerprint": fingerprint,
     })
 }
 
