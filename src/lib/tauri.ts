@@ -42,6 +42,7 @@ import type {
   UploadProgress,
   VerificationUpdate,
 } from "./types";
+import type { PageErrorReport } from "./pageErrors";
 
 // Essai de démarrage (#816, #817) : l’app est lancée par la CI pour vérifier qu’elle s’ouvre.
 export const startupProbe = () => invoke<boolean>("startup_probe");
@@ -60,6 +61,8 @@ export const updateMode = () => invoke<UpdateMode>("update_mode");
 // contrat `Backend` (#895), et gardé ici pour la démo lancée dans l’app (voir `store.ts`).
 export const autostartEnabled = () => invoke<boolean>("autostart_enabled");
 export const setAutostart = (enabled: boolean) => invoke<void>("set_autostart", { enabled });
+/** Une erreur de la page (#1694, `pageErrors.ts`) ; vrai si le moteur la garde. */
+export const reportPageError = (error: PageErrorReport) => invoke<boolean>("report_page_error", { error });
 export const onUpdateProgress = (handler: (progress: UpdateProgress) => void) =>
   listen<UpdateProgress>("update-progress", (e) => handler(e.payload));
 

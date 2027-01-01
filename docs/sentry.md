@@ -59,6 +59,8 @@ Pour une même erreur, un message toutes les trois heures au plus. Les trois cas
 
 **Une erreur, c'est un type, un fichier et une ligne.** Le moteur le demande au serveur (`fingerprint`) : deux plantages d'un même fichier à deux lignes différentes font deux erreurs, et le second déclenche l'alerte « nouvelle ». En retour, un plantage déjà connu dont la ligne a bougé d'une version à l'autre arrive comme une erreur nouvelle : avant de créer un ticket, chercher le même type et le même fichier. De même pour une erreur de la page, dont le nom de fichier change à chaque construction.
 
+**Une erreur de la page** (`page.render.…`, `page.error.…`, `page.rejection.…`) se distingue aussi par sa colonne, car le code livré tient sur quelques lignes. Un refus attendu (pas de réseau, droit manquant, micro refusé) n'en est pas une : il ne part pas.
+
 ## Quoi faire d'une alerte
 
 1. **Lire les rapports**, pas seulement le dernier : le type, la place dans le code, les versions et les systèmes touchés, le nombre de rapports.
