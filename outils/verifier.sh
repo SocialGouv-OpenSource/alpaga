@@ -130,6 +130,14 @@ if partie tui; then
   etape "TUI : clippy, avertissements refusés"
   cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
 
+  # Une panique de la TUI n'envoie rien de personnel (#1699). L'adresse des rapports est celle de la
+  # compilation : sans elle, rien ne part, et il n'y a rien à lire. Celle-ci est fictive et reste sur
+  # cette machine, où l'essai écoute ; il refuse toute autre adresse que 127.0.0.1. Avant les autres
+  # essais : ils recompilent le moteur sans elle, et la suite s'en sert.
+  etape "TUI : rapports d'erreur, avec une adresse fictive de cette machine"
+  ALPAGA_RAPPORTS_ADRESSE=http://clepublique@127.0.0.1:14317/7 \
+    cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui --lib rapports::
+
   # Sur le faux serveur Matrix de matrix-sdk : jamais de compte réel.
   etape "TUI : essais"
   cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui

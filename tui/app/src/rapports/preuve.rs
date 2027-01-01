@@ -8,7 +8,8 @@
 //!
 //! **L'adresse** est celle de la compilation, comme dans le binaire livré. Sans elle, l'essai
 //! vérifie que rien ne s'écrit ; avec elle, que rien de personnel ne part :
-//! `ALPAGA_RAPPORTS_ADRESSE=http://clepublique@127.0.0.1:14317/7 cargo test -p alpaga-tui preuve`
+//! `ALPAGA_RAPPORTS_ADRESSE=http://clepublique@127.0.0.1:14317/7 cargo test -p alpaga-tui preuve`.
+//! `outils/verifier.sh tui` lance les deux.
 
 use std::{
     fs,

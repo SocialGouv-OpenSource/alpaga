@@ -16,7 +16,8 @@ cat > bin/commande <<'FAUX'
 set -eu
 outil=${0##*/}
 if [ "$outil" = npx ]; then outil=$1; shift; fi
-appel="$outil${*:+ $*}"
+# Avec l'adresse des rapports d'erreur, quand la commande en reçoit une (#1699).
+appel="${ALPAGA_RAPPORTS_ADRESSE:+ALPAGA_RAPPORTS_ADRESSE=$ALPAGA_RAPPORTS_ADRESSE }$outil${*:+ $*}"
 if [[ $appel == "npm pkg get "* ]]; then exit 42; fi
 echo "$appel" >> appels
 if [ "$appel" = "$PANNE" ]; then exit 23; fi
@@ -85,9 +86,22 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib"
 tui="verifier-adr.sh
 copies-ruma.sh
 cargo fmt --manifest-path tui/Cargo.toml --all --check"
+# Les essais des rapports d'erreur ont une adresse de cette machine, et les autres n'en ont pas.
+rapports="ALPAGA_RAPPORTS_ADRESSE=http://clepublique@127.0.0.1:14317/7 cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui --lib rapports::"
 essai "TUI seule" 0 "" "$tui
 cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
+$rapports
 cargo test --manifest-path tui/Cargo.toml --locked -p alpaga-tui" tui
+essai "échec des rapports d'erreur de la TUI avant ses autres essais" 23 "$rapports" "$tui
+cargo clippy --manifest-path tui/Cargo.toml --locked -p alpaga-tui --all-targets -- -D warnings
+$rapports" tui
+# « cargo test » réussit aussi quand aucun essai ne porte le nom demandé.
+if ! grep -qx 'mod preuve;' "$ici/../tui/app/src/rapports.rs" ||
+  ! grep -q 'fn une_panique_de_la_tui_n_envoie_rien_de_personnel' "$ici/../tui/app/src/rapports/preuve.rs"; then
+  echo "ÉCHEC  la preuve des rapports d'erreur n'est plus dans « rapports:: » : verifier.sh ne la lance plus"
+  exit 1
+fi
+echo "ok  la preuve des rapports d'erreur est bien celle que verifier.sh lance"
 essai "échec du format de la TUI avant clippy" 1 "cargo fmt --manifest-path tui/Cargo.toml --all --check" "$tui" tui
 essai "outils seuls" 0 "" "verifier-adr.sh
 deux.essai.sh
