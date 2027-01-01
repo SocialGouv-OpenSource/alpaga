@@ -31,9 +31,11 @@ import {
   type DigestEngine,
   type DigestSetup,
 } from "./digest-setup";
+import { isNarrow } from "./drawer";
 import { errorText, fold, formatTime, frenchList, needsIsolation, quotePreview, stripReplyFallback } from "./format";
 import { firstLink, isTauri, openExternal } from "./links";
 import { draftHtml, editableMentions, withMentions, type MentionRef } from "./mentions";
+import { quietAt, type Quiet } from "./notifyhours";
 import {
   checkPlayable,
   forgetChosenSound,
@@ -64,6 +66,8 @@ import {
   setAutostart,
   startupProbe,
   startupProbeDone,
+  errorReports,
+  setErrorReports,
   updateCheck,
   updateInstall,
   updateMode,
@@ -82,16 +86,19 @@ import type {
   DirectDraft,
   DoNotDisturb,
   Draft,
+  ErrorReports,
   EngineProgress,
   MacNeeds,
   Member,
   MemberRole,
   Members,
   Message,
+  LinkedMessage,
   MessageVersion,
   NewChannel,
   NewPoll,
   NotificationPrefs,
+  NotifyHours,
   NotifyMode,
   PagePreview,
   ParticipatedThread,
@@ -212,6 +219,8 @@ export type Modal =
   | "message-versions"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
+  /** Avant de rejoindre l’appel du canal `modalRoom` (#1161) : la question de `lib/appel.ts`. */
+  | "call-question"
   /** Répondre à l’invitation à l’équipe `modalRoom` (#1080). */
   | "team-invite"
   /** Ignorer la personne `ignoring` : confirmation (#783). */
@@ -222,6 +231,8 @@ export type Modal =
   | "uncleaned-files"
   /** À propos d’Alpaga : version et site public. */
   | "about"
+  /** Rapports d’erreur (#1695) : ce qui part, et le choix de l’agent. */
+  | "error-reports"
   /** Les notes de la version proposée (#1340). */
   | "release-notes"
   /** « Me le rappeler » (#661) : l’heure du rappel du message `remindTarget`. */
@@ -416,6 +427,8 @@ export interface State {
   forwarding: Forwarding | null;
   reporting: Reporting | null;
   versionsOf: VersionsOf | null;
+  /** Les messages visés par un lien (#1814), par `tlKey` et identifiant ; `null` : rien à montrer. */
+  linked: Record<string, LinkedMessage | null>;
   viewing: Viewing | null;
   /** Pièces jointes enregistrées dans Téléchargements : événement → nom du fichier écrit. */
   downloaded: Record<string, string>;
@@ -470,6 +483,8 @@ export interface State {
   toast: string | null;
   /** « Ne pas déranger » en cours sur cet appareil (#645) : ni bannière ni son. */
   doNotDisturb: DoNotDisturb | null;
+  /** Ni bannière ni son en ce moment, par « Ne pas déranger » ou hors des heures choisies (#1813), et jusqu’à quand. */
+  quiet: Quiet | null;
   /** Synchronisation en panne depuis plus de `SYNC_DOWN_DELAY` (#563), et sa cause : un bandeau le dit. */
   syncDown: SyncDown | false;
   /** Bureau (#700) : mise à jour après la veille ou un changement de réseau, jusqu’à la réponse du serveur. */
@@ -529,6 +544,10 @@ export interface State {
    * pleine largeur, ou une colonne centrée aux lignes plus courtes. Bureau seulement.
    */
   centered: boolean;
+  /** « Replier les images » (#1774) : une image ne montre que son nom et sa taille, sur cet ordinateur. */
+  foldImages: boolean;
+  /** Images repliées ou rouvertes une par une (#1774), par événement : ce choix passe avant le réglage. */
+  imageFolds: Record<string, boolean>;
   /** « Noms en couleur » (#1008), comme dans Element : le nom de l'auteur à la teinte de son avatar. */
   nameColors: boolean;
   /** Tri choisi pour une section de la barre latérale (#743), sur cet appareil ; sinon celui par défaut. */
@@ -556,6 +575,10 @@ export interface State {
   updateDismissed: string | null;
   /** Cette installation se met-elle à jour seule (#918) ? « À propos » le dit quand ce n’est pas le cas. */
   updateMode: UpdateMode;
+  /** Rapports d’erreur de l’appareil (#1695) ; `null` tant que le moteur n’a pas répondu. */
+  errorReports: ErrorReports | null;
+  /** Ce que l’information a dit : « envoyés », « éteints », ou rien encore. */
+  errorReportsTold: string | null;
 }
 
 /** Où en est la mise à jour de l’app de bureau (#10). */
@@ -586,9 +609,12 @@ const SEND_WITH_MODIFIER_KEY = "alpaga.sendWithModifier";
 const UNREAD_FIRST_KEY = "alpaga.unreadFirst";
 const COMPACT_KEY = "alpaga.densiteCompacte";
 const CENTERED_KEY = "alpaga.conversationCentree";
+const FOLD_IMAGES_KEY = "alpaga.imagesRepliees";
 const NAME_COLORS_KEY = "alpaga.nomsEnCouleur";
 const SECTION_SORT_KEY = "alpaga.sectionSort";
 const SEND_TYPING_KEY = "alpaga.sendTyping";
+/** Ce que l’information sur les rapports d’erreur a dit : « envoyés » ou « éteints » (#1695). */
+const REPORTS_TOLD_KEY = "alpaga.rapportsInfo";
 const THREAD_REPLIES_KEY = "alpaga.reponsesVues";
 
 function load<T>(key: string, fallback: T): T {
@@ -819,6 +845,7 @@ let state: State = {
   forwarding: null,
   reporting: null,
   versionsOf: null,
+  linked: {},
   viewing: null,
   downloaded: {},
   composerFiles: {},
@@ -847,6 +874,7 @@ let state: State = {
   syncDown: false,
   syncResuming: null,
   doNotDisturb: null,
+  quiet: null,
   spoken: null,
   search: NO_FILTERS,
   searchAsked: 0,
@@ -866,6 +894,8 @@ let state: State = {
   unreadFirst: load<boolean>(UNREAD_FIRST_KEY, true) !== false,
   compact: !IS_MOBILE && load<boolean>(COMPACT_KEY, false) === true,
   centered: !IS_MOBILE && load<boolean>(CENTERED_KEY, false) === true,
+  foldImages: !IS_MOBILE && load<boolean>(FOLD_IMAGES_KEY, false) === true,
+  imageFolds: {},
   nameColors: load<boolean>(NAME_COLORS_KEY, false) === true,
   sectionSort: load<Record<string, SectionSort>>(SECTION_SORT_KEY, {}),
   unreadHeld: {},
@@ -876,6 +906,8 @@ let state: State = {
   update: { kind: "idle" },
   updateDismissed: null,
   updateMode: "auto",
+  errorReports: null,
+  errorReportsTold: load<string | null>(REPORTS_TOLD_KEY, null),
 };
 
 const listeners = new Set<() => void>();
@@ -895,13 +927,15 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   syncActiveRoom();
 }
 
-/** Canal à l’écran, transmis au moteur : pas de notification pour lui. */
-let sentActiveRoom: string | null | undefined;
+/** Canal et fil à l’écran, transmis au moteur : pas de notification pour eux. Le fil peut être d’un autre canal (#1841). */
+let sentOnScreen: string | undefined;
 function syncActiveRoom() {
   const active = state.view === "channel" ? state.channelId : null;
-  if (active === sentActiveRoom) return;
-  sentActiveRoom = active;
-  void backend.setActiveRoom(active).catch(() => {});
+  const thread = state.rhs?.kind === "thread" ? { roomId: state.rhs.roomId, rootId: state.rhs.rootId } : null;
+  const onScreen = JSON.stringify([active, thread]);
+  if (onScreen === sentOnScreen) return;
+  sentOnScreen = onScreen;
+  void backend.setActiveRoom(active, thread).catch(() => {});
 }
 
 export function useStore<T>(selector: (s: State) => T): T {
@@ -1181,6 +1215,43 @@ export function setThreadsFilter(threadsFilter: ThreadsFilter) {
   persist(THREADS_FILTER_KEY, threadsFilter);
 }
 
+/** Comme la mise à jour : les rapports sont ceux de l’appareil, même pendant la démo lancée dans l’app. */
+const reporter = (): Pick<Backend, "errorReports" | "setErrorReports"> =>
+  isTauri() && backend.mode === "demo" ? { errorReports, setErrorReports } : backend;
+
+const reportsState = (r: ErrorReports) => (r.on ? "envoyés" : "éteints");
+
+/** Où en sont les rapports d’erreur (#1695). Sans réponse du moteur, rien ne s’affiche. */
+export async function loadErrorReports() {
+  try {
+    setState({ errorReports: await reporter().errorReports() });
+  } catch (e) {
+    console.warn("rapports d’erreur indisponibles\u00a0:", errorText(e));
+  }
+}
+
+/** Accepte ou coupe les rapports. Un échec est rendu, après avoir relu ce que le moteur applique. */
+export async function sendErrorReports(send: boolean) {
+  try {
+    setState({ errorReports: await reporter().setErrorReports(send) });
+  } catch (e) {
+    await loadErrorReports();
+    throw e;
+  }
+}
+
+/** L’agent n’a pas choisi, et ne sait pas encore ce que fait cette version. */
+export const errorReportsToTell = ({ errorReports: r, errorReportsTold, session }: State): boolean =>
+  session.kind === "ready" && !!r?.available && r.choice === null && errorReportsTold !== reportsState(r);
+
+/** L’agent est informé de l’état en cours. */
+export function tellErrorReports() {
+  if (!state.errorReports?.available) return;
+  const errorReportsTold = reportsState(state.errorReports);
+  setState({ errorReportsTold });
+  persist(REPORTS_TOLD_KEY, errorReportsTold);
+}
+
 /** Diagnostic des notifications push (#681) : les abonnements du compte. */
 export const loadPushers = () => backend.pushers();
 
@@ -1226,6 +1297,17 @@ export function setCompact(compact: boolean) {
 export function setCentered(centered: boolean) {
   setState({ centered });
   persist(CENTERED_KEY, centered);
+}
+
+/** « Replier les images » (#1774) : toutes, celles qu’on avait repliées ou rouvertes comprises. */
+export function setFoldImages(foldImages: boolean) {
+  setState({ foldImages, imageFolds: {} });
+  persist(FOLD_IMAGES_KEY, foldImages);
+}
+
+/** Replie ou rouvre une image (#1774), jusqu’à la fermeture d’Alpaga. */
+export function foldImage(eventId: string, folded: boolean) {
+  setState({ imageFolds: { ...state.imageFolds, [eventId]: folded } });
 }
 
 /** « Noms en couleur » (#1008), sur cet appareil. */
@@ -1316,7 +1398,7 @@ export async function installUpdate() {
   if (!version) return;
   setState({ update: { kind: "installing", version, percent: null } });
   flushDrafts();
-  await draftWrites;
+  await Promise.all([draftWrites, directWrites]);
   const stop = await updater().onUpdateProgress(({ downloaded, total }) => {
     if (state.update.kind !== "installing") return;
     const percent = total ? Math.min(100, Math.floor((downloaded * 100) / total)) : null;
@@ -1474,6 +1556,7 @@ export function onSession(session: SessionState) {
   if (session.kind === "ready") loadDigest();
   if (session.kind === "ready") loadThreadReplies();
   if (session.kind === "ready") void loadDoNotDisturb();
+  if (session.kind === "ready") void loadNotifyHours();
   if (session.kind === "ready") maybeWelcome();
   // Canal rouvert pendant l’écran de chargement (#1483) : c’est maintenant qu’on le voit.
   if (session.kind === "ready" && onScreen()) markCurrentRead();
@@ -1549,8 +1632,10 @@ function emptyAccount(): Partial<State> {
     forwarding: null,
     reporting: null,
     versionsOf: null,
+    linked: {},
     viewing: null,
     downloaded: {},
+    imageFolds: {},
     composerFiles: {},
     uncleaned: null,
     uploadLimit: null,
@@ -1586,6 +1671,8 @@ function emptyAccount(): Partial<State> {
 
 /** Ce que le module tient de la session : listes à relire, demandes et minuteries en attente. */
 function forgetAccount() {
+  linkedAsked.clear();
+  linkedWaiting.length = 0;
   forgetVerdicts();
   knownFor = {};
   knownLoading.clear();
@@ -1602,6 +1689,7 @@ function forgetAccount() {
   digestSaving = null;
   digestActivating = false;
   pendingOpen = null;
+  lastRhs = null;
   placeUsed = false;
   window.clearTimeout(placeTimer);
   pendingTeam = null;
@@ -1623,22 +1711,25 @@ const leaving = new Set<string>();
  * depuis un autre appareil, ou retiré par un administrateur. Sans un mot, l’app semblait sauter
  * d’elle-même à un autre canal.
  */
-function sayIfGone(before: Channel | undefined, update: RoomsUpdate) {
+function sayIfGone(shown: (Channel | undefined)[], update: RoomsUpdate) {
   const present = (id: string) => [...update.channels, ...(update.replaced ?? [])].some((c) => c.id === id);
-  const expected = !!before && leaving.has(before.id);
+  const gone = shown.find((c) => c && !c.invited && !leaving.has(c.id) && !present(c.id));
   for (const id of leaving) if (!present(id)) leaving.delete(id);
-  if (!before || before.invited || expected || !update.channels.length || present(before.id)) return;
+  if (!gone || !update.channels.length) return;
   notify(
-    isDirect(before)
-      ? `Vous n’êtes plus dans la conversation avec ${channelTitle(before)}.`
-      : `Vous n’êtes plus membre de ${channelTitle(before)}.`,
+    isDirect(gone)
+      ? `Vous n’êtes plus dans la conversation avec ${channelTitle(gone)}.`
+      : `Vous n’êtes plus membre de ${channelTitle(gone)}.`,
   );
 }
 
 function onRooms(update: RoomsUpdate) {
   const open = state.view === "channel" ? state.channels.find((c) => c.id === state.channelId) : undefined;
+  const thread = state.rhs?.kind === "thread" ? channelById(state, state.rhs.roomId) : undefined;
   setState(withPending(update));
-  sayIfGone(open, update);
+  // Le fil ouvert à droite peut être d’un autre canal (#1841) : lui aussi disparaît en le disant.
+  sayIfGone([open, thread], update);
+  closeGoneThread();
   openJoinedTeam();
   // Brouillons des canaux (#652) : lus une fois, pour marquer leur ligne d’un crayon.
   const listed = [...update.channels, ...(update.replaced ?? [])];
@@ -1909,7 +2000,8 @@ async function bind() {
     // dans le moteur, et rien ne relirait les mentions au retour. Affiché après une ouverture
     // refusée, il peut manquer à `openInEngine`.
     rightsChanged: (roomId) => {
-      if (state.channelId !== roomId && !openInEngine.has(roomId)) return;
+      const thread = state.rhs?.kind === "thread" && state.rhs.roomId === roomId;
+      if (state.channelId !== roomId && !openInEngine.has(roomId) && !thread) return;
       void loadRights(roomId);
       setState((s) => ({ membersVersion: s.membersVersion + 1 }));
     },
@@ -3049,6 +3141,7 @@ export function announce(message: string) {
 
 export async function boot() {
   await bind();
+  void loadErrorReports();
   try {
     onSession(await backend.sessionState());
     const rooms = await backend.roomsSnapshot();
@@ -3095,7 +3188,7 @@ function switchBackend(next: Backend) {
   unbind?.();
   unbind = null;
   backend = next;
-  sentActiveRoom = undefined;
+  sentOnScreen = undefined;
   forgetAccount();
   setState({ mode: next.mode, session: { kind: "loading" }, ...emptyAccount() });
 }
@@ -3290,7 +3383,10 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   const teamId = channel && !inTeam(channel, s.teamId) ? (channel.teamIds[0] ?? OTHER_TEAM) : s.teamId;
   const previous = s.channelId;
   if (heldUnread !== roomId) heldUnread = null;
-  const staleThread = s.rhs?.kind === "thread" && s.rhs.roomId !== roomId ? s.rhs : null;
+  // Au bureau, le fil ouvert à droite reste, comme dans Mattermost (#1841). Il se ferme là où il
+  // cacherait le canal choisi : au téléphone, et dans une fenêtre très étroite ou zoomée.
+  const covers = IS_MOBILE || isNarrow();
+  const staleThread = covers && s.rhs?.kind === "thread" && s.rhs.roomId !== roomId ? s.rhs : null;
   if (staleThread) void backend.timelineClose(staleThread.roomId, staleThread.rootId).catch(() => {});
   setState((st) => ({
     teamId,
@@ -3342,14 +3438,15 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
 }
 
 export async function openThread(roomId: string, rootId: string) {
-  const previous = state.rhs;
-  if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
-    void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
-  }
   if (state.channelId !== roomId) {
     await openChannel(roomId, true, true);
     // Canal quitté avant de s’ouvrir : son fil ne s’affiche pas à côté du nouveau (#1555).
     if (state.channelId !== roomId) return;
+  }
+  // Seulement maintenant : jusqu’ici, le fil d’avant était encore à l’écran (#1841).
+  const previous = state.rhs;
+  if (previous?.kind === "thread" && (previous.roomId !== roomId || previous.rootId !== rootId)) {
+    void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   }
   setState({ rhs: { kind: "thread", roomId, rootId } });
   restoreDraft(roomId, rootId);
@@ -3369,6 +3466,15 @@ export function closeRhs() {
   if (previous) lastRhs = previous;
   if (previous?.kind === "thread") void backend.timelineClose(previous.roomId, previous.rootId).catch(() => {});
   setState({ rhs: null });
+}
+
+/** Ferme le fil ouvert à droite si son canal n’est plus à nous : quitté, supprimé, ou redevenu une invitation (#1841). */
+function closeGoneThread() {
+  const rhs = state.rhs;
+  // Liste vide : elle se recharge.
+  if (rhs?.kind !== "thread" || !state.channels.length) return;
+  const channel = channelById(state, rhs.roomId);
+  if (!channel || channel.invited) closeRhs();
 }
 
 /** Le dernier panneau de droite fermé, que ⌘. rouvre (#740). */
@@ -3610,13 +3716,18 @@ const DRAFT_DELAY = 500;
 /** Zones de saisie dont le brouillon est gardé, par clé de timeline : sa lecture, et où il se range. */
 const draftPlaces = new Map<
   string,
-  { loaded: Promise<void>; save: (to: Backend, draft: Draft | null) => Promise<void> }
+  { loaded: Promise<void>; direct?: true; save: (to: Backend, draft: Draft | null) => Promise<void> }
 >();
 /** Ce que le moteur garde pour chaque zone : rien n’est réécrit tant que rien ne change. */
 const draftsKept = new Map<string, string>();
 const draftTimers = new Map<string, number>();
 /** Écritures une à une : un brouillon vidé à l’envoi n’est jamais remplacé par une écriture plus ancienne. */
 let draftWrites: Promise<void> = Promise.resolve();
+/**
+ * Celles des premiers messages (#1655), à part : le moteur les range sous le verrou des messages
+ * enregistrés, qu’un serveur lent retient. Chacune attend les écritures des canaux déjà demandées.
+ */
+let directWrites: Promise<void> = Promise.resolve();
 /** Change à chaque fin de session : une réponse qui arrive après est ignorée. */
 let draftTurn = 0;
 
@@ -3647,6 +3758,7 @@ function keepDirectDraft(person: Person, userId: string) {
   setState((s) => ({ directPeople: { ...s.directPeople, [key]: person } }));
   draftPlaces.set(key, {
     loaded: Promise.resolve(),
+    direct: true,
     save: (to, draft) => to.directDraftSave(person, draft?.text ?? null),
   });
 }
@@ -3704,12 +3816,15 @@ function writeDraft(key: string) {
   if (draftsKept.get(key) === value) return;
   draftsKept.set(key, value);
   const target = backend;
-  draftWrites = draftWrites
+  const before = place.direct ? Promise.all([directWrites, draftWrites]) : draftWrites;
+  const writing = before
     .then(() => place.save(target, draft))
     .catch(() => {
       // Pas rangé (session finie, salon quitté) : la prochaine frappe réessaiera.
       if (draftsKept.get(key) === value) draftsKept.delete(key);
     });
+  if (place.direct) directWrites = writing;
+  else draftWrites = writing;
 }
 
 /** Range tout de suite les brouillons en attente. */
@@ -4684,6 +4799,11 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   // par-dessus le canal : on les referme, sinon le message s’ouvre dessous, sans rien montrer
   // (#1538). Vers un fil, il prend leur place. Au bureau, le panneau reste ouvert.
   if (IS_MOBILE && !threadRoot && state.rhs && state.rhs.kind !== "search") closeRhs();
+  // Le fil est déjà ouvert à droite (la citation d’une de ses réponses) : on y va sans changer le
+  // canal affiché, qui peut être un autre (#1841).
+  const rhs = state.rhs;
+  const inPanel = !IS_MOBILE && rhs?.kind === "thread" && rhs.roomId === roomId && rhs.rootId === threadRoot;
+  if (inPanel) return showMessage(eventId, true);
   if (threadRoot) await openThread(roomId, threadRoot);
   else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!threadRoot && !(await answered(roomId))) return;
@@ -4702,6 +4822,39 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
   if (state.channelId !== roomId) return;
   showMessage(eventId, threadRoot !== null);
+}
+
+// --------------------------------------------------- le message visé par un lien (#1814)
+
+/** Une carte montrée de nouveau après ce délai relit son message : il a pu être modifié ou supprimé. */
+const LINKED_FRESH = 60_000;
+/** Lectures en même temps : un canal peut avoir beaucoup de liens à l’écran. */
+const LINKED_AT_ONCE = 4;
+/** Quand chaque message a été demandé, par `linkedKey`. */
+const linkedAsked = new Map<string, number>();
+const linkedWaiting: (() => void)[] = [];
+let linkedRunning = 0;
+
+export const linkedKey = (roomId: string, eventId: string) => `${roomId}|${eventId}`;
+
+/** Lit le message visé par un lien, pour sa carte. Un échec laisse le lien seul jusqu’à la prochaine fois. */
+export async function loadLinked(roomId: string, eventId: string) {
+  const key = linkedKey(roomId, eventId);
+  const now = Date.now();
+  if (now - (linkedAsked.get(key) ?? -Infinity) < LINKED_FRESH) return;
+  linkedAsked.set(key, now);
+  // Le changement de compte vide `linkedAsked` : ce qui répond après ne compte plus.
+  const current = () => linkedAsked.get(key) === now;
+  if (linkedRunning >= LINKED_AT_ONCE) await new Promise<void>((resume) => linkedWaiting.push(resume));
+  if (!current()) return void linkedWaiting.shift()?.();
+  linkedRunning++;
+  // Sans réponse du serveur, ce que la carte montrait reste.
+  const found = await backend.linkedMessage(roomId, eventId).catch(() => undefined);
+  linkedRunning--;
+  linkedWaiting.shift()?.();
+  if (!current()) return;
+  if (found === undefined) linkedAsked.delete(key);
+  setState((s) => ({ linked: { ...s.linked, [key]: found === undefined ? (s.linked[key] ?? null) : found } }));
 }
 
 // ---------------------------------------------------------------- aller à une date (#968)
@@ -4899,17 +5052,49 @@ function loadMentionLog() {
 // ---------------------------------------------------------------- ne pas déranger (#645)
 
 let doNotDisturbEnd: number | undefined;
+const MINUTE_MS = 60_000;
 
 /** « Ne pas déranger » en cours ; à son heure de fin, la marque s’efface d’elle-même. Rend ce qui est en cours. */
 function showDoNotDisturb(quiet: DoNotDisturb | null) {
   window.clearTimeout(doNotDisturbEnd);
   setState({ doNotDisturb: quiet });
+  refreshQuiet();
   if (quiet?.until != null) {
     // setTimeout ne va pas au-delà de 24 jours : on revérifie alors.
     const wait = Math.min(Math.max(0, quiet.until - Date.now()), 2 ** 31 - 1);
     doNotDisturbEnd = window.setTimeout(() => void loadDoNotDisturb(), wait);
   }
   return quiet;
+}
+
+/** Les heures choisies (#1813) ; null aussi quand les notifications sont coupées : rien ne reprendra. */
+let notifyHours: NotifyHours | null = null;
+let quietCheck: number | undefined;
+
+/**
+ * Ce que le menu du compte dit du silence en cours (#1813). Revu chaque minute tant qu’il dépend de
+ * l’heure : une minuterie posée jusqu’à la reprise prendrait le retard d’une mise en veille.
+ */
+function refreshQuiet() {
+  window.clearTimeout(quietCheck);
+  const now = Date.now();
+  const quiet = quietAt(state.doNotDisturb, notifyHours, now);
+  if (quiet?.until !== state.quiet?.until || quiet?.scheduled !== state.quiet?.scheduled) setState({ quiet });
+  if (notifyHours?.enabled || quiet?.until != null)
+    quietCheck = window.setTimeout(refreshQuiet, Math.min(MINUTE_MS, Math.max(0, (quiet?.until ?? Infinity) - now)));
+}
+
+function loadNotifyHours() {
+  const target = backend;
+  return Promise.resolve()
+    .then(() => target.notificationPrefs())
+    .then((prefs) => {
+      if (target !== backend) return;
+      notifyHours = (prefs.enabled && prefs.hours) || null;
+      refreshQuiet();
+    })
+    // Une réponse illisible compte aussi comme un échec : le menu n’annonce rien.
+    .catch((e) => console.warn("heures des notifications indisponibles\u00a0:", errorText(e)));
 }
 
 function loadDoNotDisturb() {
@@ -5140,6 +5325,8 @@ export async function leaveChannel(roomId: string): Promise<string | null> {
     return errorText(e);
   }
   setState({ modal: null, modalRoom: null });
+  // Un de ses fils ouvert à côté d’un autre canal (#1841) : il part avec lui.
+  if (state.rhs?.kind === "thread" && state.rhs.roomId === roomId) closeRhs();
   if (state.channelId === roomId) {
     closeChannel();
     const rest = state.channels.filter((c) => c.id !== roomId);
@@ -5265,7 +5452,11 @@ export async function removeMember(roomId: string, userId: string): Promise<stri
 export const loadRoomSettings = (roomId: string): Promise<RoomSettings> => backend.roomSettings(roomId);
 
 export const loadNotificationPrefs = (): Promise<NotificationPrefs> => backend.notificationPrefs();
-export const saveNotificationPrefs = (prefs: NotificationPrefs): Promise<void> => backend.setNotificationPrefs(prefs);
+export async function saveNotificationPrefs(prefs: NotificationPrefs): Promise<void> {
+  await backend.setNotificationPrefs(prefs);
+  notifyHours = (prefs.enabled && prefs.hours) || null;
+  refreshQuiet();
+}
 
 /** Linux (#993) : le moteur vient de montrer une bannière sans son ; la page joue son son. */
 function onNotificationSound(cue: SoundCue) {
@@ -5403,6 +5594,63 @@ export async function createChannel(input: NewChannel): Promise<boolean> {
     notify(errorText(e));
     return false;
   }
+}
+
+const idsOf = (people: Person[]) => people.flatMap((p) => p.userId ?? []);
+
+/** La conversation déjà ouverte avec exactement ces personnes (#1777), remplacée ou non ; null sinon. */
+export async function groupWith(people: Person[]): Promise<Channel | null> {
+  const id = await backend.groupRoom(idsOf(people)).catch(() => null);
+  return (id && channelById(state, state.replaced.find((c) => c.id === id)?.replacedBy ?? id)) || null;
+}
+
+/**
+ * Écrire à plusieurs (#1777) : Tchap refuse une conversation directe à plus de deux. Un canal hors
+ * équipe, sur invitation et chiffré, avec ces personnes, rangé dans les messages directs du compte ;
+ * s’il y en a déjà un avec exactement elles, il s’ouvre. Elles s’invitent après sa création : une
+ * invitation refusée se dit, sans faire recommencer le reste. Rend faux si rien n’est créé.
+ */
+export async function createChannelWith(people: Person[], name: string): Promise<boolean> {
+  if (!backend.createChannel) return false;
+  const author = account();
+  const existing = await groupWith(people);
+  if (account() !== author) return true;
+  if (existing) {
+    await openChannel(existing.id, true);
+    return true;
+  }
+  let id: string;
+  try {
+    const external = people.some((p) => p.external);
+    id = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external });
+  } catch (e) {
+    notify(errorText(e));
+    return false;
+  }
+  if (account() !== author) return true;
+  pendingOpen = { id, exact: false };
+  // Il existe : un second essai en créerait un autre.
+  setState({ modal: null });
+  // Sans l’attendre : un serveur en peine le ferait durer, et personne ne serait invité.
+  const filing = backend.markGroup(id, idsOf(people)).then(
+    () => true,
+    () => false,
+  );
+  const missing: string[] = [];
+  let reason = "";
+  for (const person of people) {
+    const failure = await invitePerson(id, person);
+    if (account() !== author) return true;
+    if (failure === null) continue;
+    missing.push(person.name);
+    reason = failure;
+  }
+  if (missing.length)
+    notify(
+      `Le canal est créé, mais sans ${frenchList(missing)} : ${reason.replace(/\.$/, "")}. Réessayez depuis la liste des membres, par « Inviter ».`,
+    );
+  else if (!(await filing) && account() === author) notify(`Le canal est créé, mais n’a pas pu être rangé dans « Messages directs ».`);
+  return true;
 }
 
 // ---------------------------------------------------------------- sections
@@ -5760,14 +6008,16 @@ export async function messagePerson(person: Person): Promise<string | null> {
   }
   keepDirectDraft(person, userId);
   const rhs = state.rhs;
-  if (rhs?.kind === "thread") void backend.timelineClose(rhs.roomId, rhs.rootId).catch(() => {});
+  // Le fil ouvert à droite reste, comme en changeant de canal (#1841).
+  const staleThread = (IS_MOBILE || isNarrow()) && rhs?.kind === "thread" ? rhs : null;
+  if (staleThread) void backend.timelineClose(staleThread.roomId, staleThread.rootId).catch(() => {});
   setState({
     view: "direct",
     directDraft: person,
     modal: null,
     modalRoom: null,
-    // Le panneau d’un canal (fil, membres) ne concerne pas ce brouillon.
-    rhs: rhs?.kind === "thread" || rhs?.kind === "members" ? null : rhs,
+    // Les membres d’un canal ne concernent pas ce brouillon.
+    rhs: staleThread || rhs?.kind === "members" ? null : rhs,
   });
   return null;
 }
@@ -5860,10 +6110,11 @@ export function setAutoOpen(value: boolean) {
   autoOpen = value;
 }
 
-/** Mobile : retour à la liste des canaux. */
+/** Mobile : retour à la liste des canaux. Bureau : le canal ouvert vient d’être quitté. */
 export function closeChannel() {
   const s = state;
-  if (s.rhs?.kind === "thread" || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
+  const thread = s.rhs?.kind === "thread" && (IS_MOBILE || s.rhs.roomId === s.channelId);
+  if (thread || (s.rhs?.kind === "members" && s.rhs.scope === "channel")) closeRhs();
   const left = s.channelId;
   if (left) {
     void closeInEngine(left).catch(() => {});

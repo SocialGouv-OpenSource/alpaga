@@ -171,6 +171,10 @@ class MainActivity : TauriActivity() {
     /** Dernière reprise après la mort du processus de rendu (`SystemClock.elapsedRealtime`). */
     private var lastRendererRestart = 0L
 
+    /** Le moteur relève le plantage de la page, si l'agent envoie les rapports d'erreur (`lib.rs`). */
+    @JvmStatic
+    external fun pageCrashed()
+
     /**
      * Le processus de rendu de la WebView est mort : plantage de Chromium, ou
      * arrêt par le système quand la mémoire manque. Sans réponse, Android
@@ -184,6 +188,9 @@ class MainActivity : TauriActivity() {
     fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
       val activity = view.context as? MainActivity ?: return false
       Log.w("alpaga", "processus de rendu de la WebView perdu (plantage : ${detail.didCrash()})")
+      // Un plantage est un défaut à signaler (#1696) ; un arrêt faute de mémoire, non.
+      // Un rapport manqué ne doit pas empêcher de rouvrir la page.
+      if (detail.didCrash()) runCatching { pageCrashed() }
       // Sans son processus de rendu, la WebView ne sert plus : Android demande
       // de la retirer de l'écran et de la détruire.
       (view.parent as? ViewGroup)?.removeView(view)

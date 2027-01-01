@@ -54,6 +54,15 @@ export const RECONNECT_MS = 180_000;
 /** Au-delà, on n'attend plus le serveur pour dire qu'on part. */
 const LEAVE_MS = 1_500;
 
+/** Le système a refusé le micro ou la caméra à l'app. */
+const denied = (error: unknown) => error instanceof Error && error.name === "NotAllowedError";
+const DENIED: Record<Device, string> = {
+  microphone:
+    "Alpaga n’a pas accès au micro\u00a0: on ne vous entend pas. Autorisez-le dans les réglages du système, puis cliquez sur «\u00a0Ouvrir le micro\u00a0».",
+  camera:
+    "Alpaga n’a pas accès à la caméra\u00a0: on ne vous voit pas. Autorisez-la dans les réglages du système, puis cliquez sur «\u00a0Ouvrir la caméra\u00a0».",
+};
+
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** Échoue si `what` n'a pas abouti à temps. */
@@ -69,7 +78,7 @@ export class Call {
   /** Le micro ou la caméra n'ont pas pu s'ouvrir. */
   problem = "";
   /** Ce qu'on veut envoyer, gardé d'une salle vidéo à la suivante. */
-  readonly sending = { microphone: true, camera: true };
+  readonly sending = { microphone: true, camera: false };
   /** Le micro et la caméra de la salle en cours. */
   private devices?: Devices;
   /** Court tant qu'on dit « Reconnexion… ». */
@@ -87,10 +96,11 @@ export class Call {
     this.set({ name: "ready" });
   }
 
-  async join(): Promise<void> {
+  /** `wanted` : ce qui s'ouvre à l'entrée, comme les cases le disent. */
+  async join(wanted: Readonly<Record<Device, boolean>> = { microphone: true, camera: false }): Promise<void> {
     if (!["ready", "left", "lost", "refused"].includes(this.phase.name)) return;
     const turn = ++this.turn;
-    this.sending.microphone = this.sending.camera = true;
+    Object.assign(this.sending, wanted);
     this.problem = "";
     this.set({ name: "joining" });
     try {
@@ -173,7 +183,8 @@ export class Call {
       if (devices !== this.devices) return;
       if (error instanceof EncryptionFailed) return void this.end(UNENCRYPTED);
       this.sending[device] = devices.sending(device);
-      this.problem = device === "microphone" ? "Le micro ne répond pas." : "La caméra ne répond pas.";
+      if (denied(error)) this.problem = DENIED[device];
+      else this.problem = device === "microphone" ? "Le micro ne répond pas." : "La caméra ne répond pas.";
     });
     if (devices !== this.devices) return;
     if (device === "microphone") this.deps.tell("micro", { ouvert: this.sending.microphone });
@@ -241,6 +252,9 @@ export class Call {
         this.check();
         this.deps.changed();
       })
+      .on(RoomEvent.ActiveSpeakersChanged, () => {
+        if (here()) this.deps.changed();
+      })
       .on(RoomEvent.TrackMuted, () => {
         if (here()) this.check();
       })
@@ -269,16 +283,19 @@ export class Call {
     const { devices, sending } = this;
     if (!devices) return;
     const failed: string[] = [];
+    const refused: string[] = [];
     for (const [device, name] of [["microphone", "le micro"], ["camera", "la caméra"]] as const) {
       await devices.apply(device).catch((error: unknown) => {
         if (devices !== this.devices) return;
         if (error instanceof EncryptionFailed) return void this.end(UNENCRYPTED);
         sending[device] = false;
-        failed.push(name);
+        if (denied(error)) refused.push(DENIED[device]);
+        else failed.push(name);
       });
     }
     if (devices !== this.devices) return;
-    if (failed.length) this.problem = `Impossible d’ouvrir ${failed.join(" ni ")}.`;
+    if (failed.length) refused.push(`Impossible d’ouvrir ${failed.join(" ni ")}.`);
+    if (refused.length) this.problem = refused.join(" ");
     this.deps.tell("micro", { ouvert: sending.microphone });
     this.deps.changed();
   }

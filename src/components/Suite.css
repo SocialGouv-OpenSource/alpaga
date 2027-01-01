@@ -35,6 +35,43 @@
   border-radius: 10px;
   background: var(--surface);
 }
+/* Message visé par un lien (#1814) : toute la carte y mène. Deux lignes, qu’elle soit là ou attendue :
+   la conversation ne saute pas quand elle arrive. */
+.linked-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.linked-messages > :first-child {
+  margin-top: 6px;
+}
+.linked-message {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+}
+button.linked-message {
+  cursor: pointer;
+}
+button.linked-message:hover {
+  background: var(--hover);
+}
+.linked-avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+.linked-head,
+.linked-text {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.linked-text {
+  color: var(--text-2);
+}
 .link-card-text {
   flex: 1;
   min-width: 0;
