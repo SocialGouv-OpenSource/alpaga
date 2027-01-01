@@ -139,6 +139,7 @@ async fn boucle(
         }
         let pause = appli.signal.echeance();
         let panne = appli.panne.echeance();
+        let endroit = appli.echeance_de_l_endroit();
         let action = tokio::select! {
             Some(evenement) = evenements.recv() => appli.recevoir(&evenement.nom, &evenement.json),
             Some(lu) = touches.next() => match lu? {
@@ -163,6 +164,8 @@ async fn boucle(
                 appli.panne.avancer(Instant::now(), panne::sans_reseau);
                 None
             }
+            // L'endroit rouvert se garde de nouveau, plus bas (#1821).
+            () = tokio::time::sleep_until(endroit.unwrap_or_else(Instant::now).into()), if endroit.is_some() => None,
             else => break,
         };
         if let Some(action) = action {
