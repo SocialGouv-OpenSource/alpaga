@@ -6154,6 +6154,9 @@ async function changeLayout(sections: Section[], sectionOrder: string[], save: (
   }
 }
 
+/** Nom d’une section personnelle, pour dire ce qu’elle devient (#1922). */
+const sectionName = (id: string) => state.sections.find((x) => x.id === id)?.name ?? "";
+
 /**
  * Nouvelle section, notée dans l’équipe affichée ; `roomId` : canal à y
  * ranger aussitôt. Renvoie le message d’erreur, ou null.
@@ -6162,33 +6165,43 @@ export async function createSection(name: string, roomId: string | null): Promis
   const teamId = state.teamId && state.teamId !== OTHER_TEAM ? state.teamId : null;
   try {
     await backend.createSection(name.trim(), teamId, roomId ? [roomId] : []);
+    const filed = channelById(state, roomId);
+    announce(`Section « ${name.trim()} » créée.${filed ? ` ${filed.name} y est rangé.` : ""}`);
     return null;
   } catch (e) {
     return errorText(e);
   }
 }
 
-export function renameSection(id: string, name: string): Promise<string | null> {
+export async function renameSection(id: string, name: string): Promise<string | null> {
   const n = name.trim();
+  const before = sectionName(id);
   const sections = state.sections.map((x) => (x.id === id ? { ...x, name: n } : x));
-  return changeLayout(sections, state.sectionOrder, () => backend.renameSection(id, n));
+  const failure = await changeLayout(sections, state.sectionOrder, () => backend.renameSection(id, n));
+  if (!failure) announce(`Section « ${before} » renommée « ${n} ».`);
+  return failure;
 }
 
-export function deleteSection(id: string): Promise<string | null> {
+export async function deleteSection(id: string): Promise<string | null> {
+  const name = sectionName(id);
   const sections = state.sections.filter((x) => x.id !== id);
   const order = state.sectionOrder.filter((x) => x !== id);
-  return changeLayout(sections, order, () => backend.deleteSection(id));
+  const failure = await changeLayout(sections, order, () => backend.deleteSection(id));
+  if (!failure) announce(`Section « ${name} » supprimée.`);
+  return failure;
 }
 
 /** Monte ou descend une section d’un cran parmi celles affichées (`shown`, dans l’ordre). */
 export async function moveSection(id: string, shown: string[], step: -1 | 1) {
   const neighbour = shown[shown.indexOf(id) + step];
   if (!shown.includes(id) || !neighbour) return;
+  const name = sectionName(id);
   const order = sectionOrderOf(state).filter((x) => x !== id);
   const at = order.indexOf(neighbour);
   order.splice(step < 0 ? at : at + 1, 0, id);
   const failure = await changeLayout(state.sections, order, () => backend.setSectionOrder(order));
   if (failure) notify(`Déplacement impossible : ${failure}`);
+  else announce(`Section « ${name} » ${step < 0 ? "montée" : "descendue"} d’un cran.`);
 }
 
 // ------------------------------------------------- conversations directes
