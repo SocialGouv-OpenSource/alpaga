@@ -78,3 +78,39 @@ test("« Emoji » : l'emoji choisi se dit, et le nombre trouvé n'est pas dit de
   await champ.fill("zzzzqq");
   await expect(selecteur.getByRole("status")).toHaveText(/^0 /);
 });
+
+test("« Emoji » : à chaque ouverture, le champ a le focus bien avant que la grille soit donnée au lecteur d'écran", async ({ page }) => {
+  // Le Narrateur restait en mode balayage dès la deuxième ouverture : champ et grille arrivaient ensemble.
+  await page.evaluate(() => {
+    const releve: { focus: number; cachee: boolean; donnee: number }[] = [];
+    Object.assign(window, { releve });
+    document.addEventListener("focusin", (e) => {
+      if ((e.target as Element).closest(".emoji-search")) releve.push({ focus: performance.now(), cachee: false, donnee: 0 });
+    });
+    new MutationObserver((changements) => {
+      const derniere = releve.at(-1);
+      for (const { type, target, addedNodes } of changements) {
+        const ajoutee = [...addedNodes].some((n) => n instanceof Element && (n.matches(".emoji-grid") || n.querySelector(".emoji-grid")));
+        if (derniere && ajoutee) derniere.cachee = document.querySelector(".emoji-grid")?.getAttribute("aria-hidden") === "true";
+        if (derniere && type === "attributes" && (target as Element).matches(".emoji-grid")) derniere.donnee = performance.now();
+      }
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-hidden"] });
+  });
+  const selecteur = page.getByRole("dialog", { name: "Emoji" });
+  for (let ouverture = 0; ouverture < 3; ouverture++) {
+    await page.getByRole("button", { name: "Insérer un emoji" }).click();
+    // À l'écran, les emojis sont là ; `option` ne les trouve qu'une fois donnés au lecteur d'écran.
+    await expect(selecteur.locator(".emoji-cell").first()).toBeVisible();
+    await expect(selecteur.getByRole("option").first()).toBeVisible();
+    await page.keyboard.type("coeur");
+    await expect(selecteur.getByRole("textbox")).toHaveValue("coeur");
+    await page.keyboard.press("Escape");
+    await expect(saisie(page)).toBeFocused();
+  }
+  const releve = await page.evaluate(() => (window as unknown as { releve: { focus: number; cachee: boolean; donnee: number }[] }).releve);
+  expect(releve).toHaveLength(3);
+  for (const { focus, cachee, donnee } of releve) {
+    expect(cachee).toBe(true);
+    expect(donnee - focus).toBeGreaterThan(900);
+  }
+});
