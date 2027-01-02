@@ -1291,7 +1291,7 @@ async fn reel_forum_cree_dans_une_equipe() {
         access: "forum".to_owned(),
         external: false,
     };
-    let CreatedChannel { id, filed } = bench.service.create_channel(forum).await.expect("forum créé par le moteur");
+    let CreatedChannel { id, filed, .. } = bench.service.create_channel(forum).await.expect("forum créé par le moteur");
     assert!(filed, "rangé dans l'équipe");
     salons_quand(&bench, "forum dans l'équipe, non chiffré", |salons| {
         channel(salons, &id).is_some_and(|c| {

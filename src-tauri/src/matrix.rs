@@ -536,6 +536,8 @@ pub struct MatrixService {
     ignored_cache: StdMutex<Option<(Vec<String>, Instant)>>,
     /// Un changement de cette liste à la fois : lire, modifier, envoyer.
     ignored_changes: AsyncMutex<()>,
+    /// Le canal dont la création est restée sans réponse (#1830). Une création à la fois.
+    unanswered_creation: AsyncMutex<Option<creation::Unanswered>>,
     stop_asking_recovery: AtomicBool,
     /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
     /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
@@ -651,6 +653,7 @@ impl MatrixService {
             access_asked: StdMutex::new(None),
             ignored_cache: StdMutex::new(None),
             ignored_changes: AsyncMutex::new(()),
+            unanswered_creation: AsyncMutex::new(None),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
@@ -2749,6 +2752,7 @@ impl MatrixService {
                 external: local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external),
                 name,
                 kind,
+                own_server_only: kind == "forum" && room.create_content().is_some_and(|create| !create.federate),
                 encrypted: room.encryption_state().is_encrypted(),
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
@@ -3062,8 +3066,8 @@ impl MatrixService {
         if creation::team_only(&input) {
             request.room_version = restricted_room_version(&client).await?;
         }
-        let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
-        let room_id = room.room_id().to_owned();
+        let mut unanswered = self.unanswered_creation.lock().await;
+        let (room_id, already) = creation::create_once(&client, &mut unanswered, &me, &input, request).await?;
 
         let mut filed = true;
         if let Some(space) = space {
@@ -3073,7 +3077,7 @@ impl MatrixService {
                 filed = false;
             }
         }
-        Ok(CreatedChannel { id: room_id.to_string(), filed })
+        Ok(CreatedChannel { id: room_id.to_string(), filed, already })
     }
 
     // ------------------------------------------------- conversations directes

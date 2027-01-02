@@ -74,6 +74,8 @@ export interface Channel {
   /** Avatar du salon ; pour un message direct, celui de l’autre personne. */
   avatar: string | null;
   kind: ChannelKind;
+  /** Forum fermé aux autres serveurs de Tchap, comme ceux d’Intradef (#1830). Absent : non. */
+  ownServerOnly?: boolean;
   /** Pour un message direct : l'identifiant Matrix de l'autre personne. */
   peer: string | null;
   external: boolean | null;
@@ -464,10 +466,14 @@ export interface NewChannel {
   external: boolean;
 }
 
-/** Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750). */
+/**
+ * Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750).
+ * `already` : un essai précédent, resté sans réponse, l’avait déjà créé (#1830).
+ */
 export interface CreatedChannel {
   id: string;
   filed: boolean;
+  already: boolean;
 }
 
 /** Rôle Tchap dans un canal : administrateur (100), modérateur (50) ou membre. */

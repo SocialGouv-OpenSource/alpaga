@@ -5806,15 +5806,14 @@ export async function openToExternals(roomId: string): Promise<boolean> {
 export async function createChannel(input: NewChannel): Promise<boolean> {
   if (!backend.createChannel) return false;
   try {
-    const { id, filed } = await backend.createChannel(input);
+    const { id, filed, already } = await backend.createChannel(input);
     pendingOpen = { id, exact: false };
     // Pas rangé dans l’équipe, il existe quand même : la fenêtre se ferme aussi, car un second
     // essai en créerait un autre, public pour un forum (#1750).
     setState({ modal: null });
-    if (!filed) {
-      const what = input.access === "forum" ? "Le forum" : "Le canal";
-      notify(`${what} « ${input.name} » a été créé, mais n’a pas pu être rangé dans l’équipe.`);
-    }
+    const what = `${input.access === "forum" ? "Le forum" : "Le canal"} « ${input.name} »`;
+    if (!filed) notify(`${what} a été créé, mais n’a pas pu être rangé dans l’équipe.`);
+    else if (already) notify(`${what} avait bien été créé à votre essai précédent : Alpaga l’ouvre.`);
     return true;
   } catch (e) {
     notify(errorText(e));

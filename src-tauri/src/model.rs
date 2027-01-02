@@ -111,7 +111,7 @@ pub struct TeamInvite {
 }
 
 /// Formulaire « Nouveau canal ».
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewChannel {
     /// Équipe (espace Tchap) où ranger le canal ; `None` : hors équipe.
@@ -132,6 +132,8 @@ pub struct CreatedChannel {
     /// Faux : il existe, mais son équipe a refusé de le ranger (#1750). Ce n'est pas une erreur :
     /// recommencer en créerait un second.
     pub filed: bool,
+    /// Vrai : un essai précédent, resté sans réponse, l'avait déjà créé (#1830).
+    pub already: bool,
 }
 
 /// Notifications d'un canal, au choix de la personne : les mêmes que dans
@@ -159,6 +161,8 @@ pub struct Channel {
     pub avatar: Option<String>,
     /// `team` (ouvert aux membres de l'espace), `invite`, `forum`, `dm` ou `group`.
     pub kind: &'static str,
+    /// Forum fermé aux autres serveurs (`m.federate` faux), comme ceux d'Intradef (#1830).
+    pub own_server_only: bool,
     /// Pour un message direct : l'identifiant de l'autre personne.
     pub peer: Option<String>,
     /// Règle Tchap « externes autorisés », si elle est connue.
