@@ -13,6 +13,14 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.36 — 2 janvier 2027
+
+- Vous pouvez créer un forum depuis « Nouveau canal ». Les agents de Tchap peuvent le trouver, le rejoindre sans invitation et lire tous ses messages ; sur le serveur Intradef, seuls les agents de ce serveur le peuvent. Un forum n'est pas chiffré : n'y écrivez rien de confidentiel. <!-- #1785 -->
+- Vous pouvez coller un tableau de tableur ou un texte mis en forme, et garder sa mise en forme. Pour coller le texte seul, faites Ctrl Maj V, ou ⌘ ⇧ V sur Mac. <!-- #1802 -->
+- Dans le panneau de recherche, « Fichiers » trouve un fichier par un mot de son nom ou de sa légende, dans tous vos canaux. Un clic vous mène au message qui le porte. <!-- #1898 -->
+- Tapez « @ » et au moins deux lettres pour citer aussi une personne que vous connaissez et qui n'est pas dans le canal. Alpaga vous dit qu'elle ne recevra pas de notification, et vous propose de l'inviter si vous en avez le droit. <!-- #1904 -->
+- Une liste à plusieurs niveaux collée dans un message garde ses niveaux. <!-- #1935 -->
+
 ## 0.4.35 — 2 janvier 2027
 
 - **Mise à jour sur Mac.** Si Alpaga reste figé après « Installer et redémarrer », forcez-le à quitter, puis rouvrez-le : la nouvelle version est déjà installée. Cette version change la façon dont Alpaga se relance. La mise à jour qui l’installe peut encore se figer ; nous saurons à la suivante si le blocage a disparu.
