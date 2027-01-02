@@ -5151,7 +5151,7 @@ export async function saveEdit(key: string, confirmed = false) {
     if (now && now.eventId !== edit.eventId) {
       // Une autre modification s’écrit ici : elle reste, et le texte refusé attend (#2078).
       refusedEdits.set(edit.eventId, { text, mentions: edit.mentions });
-      notify(`${failure} Modifiez de nouveau ce message pour retrouver votre texte.`);
+      notify(`${/[.!?…]$/.test(failure) ? failure : `${failure}.`} Modifiez de nouveau ce message pour retrouver votre texte.`);
       return;
     }
     // Le texte revient dans la zone de saisie, pour réessayer. Le même message déjà repris garde ce

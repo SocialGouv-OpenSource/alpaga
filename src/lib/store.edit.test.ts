@@ -7,7 +7,7 @@ import type { Message } from "./types";
 /** La modification partie attend cette réponse du serveur : un refus. */
 const engine = vi.hoisted(() => {
   vi.stubGlobal("window", globalThis);
-  return { refuse: () => {}, edits: [] as string[] };
+  return { refuse: () => {}, reason: "", edits: [] as string[] };
 });
 
 vi.mock("./demo", () => ({
@@ -16,7 +16,7 @@ vi.mock("./demo", () => ({
       {
         editMessage: (_room: string, _thread: string | null, _event: string, body: string) => {
           engine.edits.push(body);
-          return new Promise((_done, refused) => (engine.refuse = () => refused(new Error("le serveur l'a refusée."))));
+          return new Promise((_done, refused) => (engine.refuse = () => refused(new Error(engine.reason))));
         },
       },
       { get: (methods, name) => Reflect.get(methods, name) ?? (async () => undefined) },
@@ -63,7 +63,7 @@ describe("refusée par le serveur", () => {
 
   beforeEach(() => {
     onSession({ kind: "loggedOut", error: null, kept: false });
-    engine.edits = [];
+    Object.assign(engine, { edits: [], reason: "le serveur l'a refusée." });
   });
 
   it("le texte revient dans la zone de saisie", async () => {
@@ -77,12 +77,29 @@ describe("refusée par le serveur", () => {
     setEditText(ROOM, "b, un long texte");
     await refused();
     expect(editing()).toMatchObject({ eventId: "$b", text: "b, un long texte" });
-    expect(getState().toast).toContain("Modifiez de nouveau ce message");
+    expect(getState().toast).toMatch(/l'a refusée\. Modifiez de nouveau ce message pour retrouver votre texte\.$/);
     cancelEdit(ROOM);
     edit("$a");
     expect(editing()).toMatchObject({ original: "texte de $a", text: "a corrigé" });
     // Une seule fois : abandonné, il ne revient plus.
     cancelEdit(ROOM);
+    edit("$a");
+    expect(editing()?.text).toBe("texte de $a");
+  });
+
+  it("une erreur sans point final reste séparée de la consigne (#2078)", async () => {
+    engine.reason = "canal inconnu";
+    const refused = save();
+    edit("$b");
+    await refused();
+    expect(getState().toast).toMatch(/canal inconnu\. Modifiez de nouveau/);
+  });
+
+  it("le texte refusé s’oublie à la fin de la session (#2078)", async () => {
+    const refused = save();
+    edit("$b");
+    await refused();
+    onSession({ kind: "loggedOut", error: null, kept: false });
     edit("$a");
     expect(editing()?.text).toBe("texte de $a");
   });
