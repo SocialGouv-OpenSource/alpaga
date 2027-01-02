@@ -22,7 +22,7 @@ cargo audit --file src-tauri/Cargo.lock
 - [ ] Dernier audit du lundi (workflow « Audit des dépendances ») vert, ou vulnérabilités traitées.
 - [ ] Workflow « Vérifications » vert sur le commit de main qui sera la version : tous les jobs lancés pour ce commit, sous Linux comme sur Mac, ont réussi.
 
-Le workflow « Vérifications » tourne sur chaque PR et chaque commit de main. La version part donc d’un commit déjà vérifié sous Linux. Le build Windows du tag vérifie la construction dans un environnement propre, et l’audit tourne chaque lundi.
+Le workflow « Vérifications » tourne sur chaque PR et chaque commit de main. La version part donc d’un commit déjà vérifié sous Linux. Le build Windows du tag vérifie la construction dans un environnement propre, et l’audit tourne chaque jour.
 
 Les parcours du bureau (#116) et du téléphone (#117) et la non-régression des bugs corrigés (#118), en mode démo, vérifient l’interface seule, sans le moteur Rust, Tchap ni la fenêtre native. Ils essaient aussi les nouveautés de l’interface : sélecteur d’emoji, codes `:nom:` et raccourcis comme `:)`, réactions, recherche, tiroir des équipes du téléphone. Sur le téléphone, ils ne remplacent pas un vrai appareil : clavier à l’écran, geste retour d’iOS, encoche. Pour ces nouveautés, la partie à la main ne garde donc que ce que le mode démo ne voit pas : Tchap, le clavier et le doigt.
 

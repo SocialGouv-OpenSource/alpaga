@@ -162,9 +162,9 @@ Deux cas sortent de ce modèle :
 **E1. Une dépendance vulnérable ou piégée.**
 - **Défense.**
   - Les versions sont figées dans `package-lock.json` et `Cargo.lock`.
-  - `npm audit` et `cargo audit` tournent chaque lundi.
+  - `npm audit` et `cargo audit` tournent chaque jour, et sur une PR qui change une dépendance.
   - La revue des dépendances est faite (#37).
-- **À relire.** `.github/workflows/checks.yml`.
+- **À relire.** `.github/workflows/audit.yml`.
 
 **E2. La CI est détournée pour modifier un installateur.**
 - **Défense.**
