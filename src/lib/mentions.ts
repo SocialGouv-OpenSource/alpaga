@@ -76,7 +76,7 @@ export function channelQuery(text: string, cursor: number): { start: number; que
   const at = head.lastIndexOf("#");
   if (at < 0 || (at > 0 && /[\p{L}\p{N}_@#/]/u.test(head[at - 1]))) return null;
   const query = head.slice(at + 1);
-  if (!/^\p{L}/u.test(query) || query.length > 60 || /\n|\s$/.test(query) || query.split(/\s+/).length > 3) return null;
+  if (!/^\p{L}/u.test(query) || query.length > 60 || query.includes("\n") || /\s$/.test(query) || query.split(/\s+/).length > 3) return null;
   if (/[^\p{L}\p{M}\p{N}\s._'’-]/u.test(query)) return null;
   return { start: at, query };
 }
