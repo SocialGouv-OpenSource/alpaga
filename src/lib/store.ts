@@ -2421,14 +2421,18 @@ export async function removeReminder(key: string) {
   }
 }
 
-/** « à 15:30 », « demain à 09:00 », « le 23 décembre à 09:00 » : l’heure d’un rappel. */
+/**
+ * « à 15:30 », « demain à 09:00 », « le 23 décembre à 09:00 » : l’heure d’un rappel ou d’un envoi.
+ * L’année se dit quand ce n’est pas celle en cours : une faute de frappe se voit (#1987).
+ */
 export function reminderWhen(at: number, now = Date.now()): string {
   const day = (ts: number) => new Date(ts).toDateString();
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
   if (day(at) === day(now)) return `à ${formatTime(at)}`;
   if (day(at) === tomorrow.toDateString()) return `demain à ${formatTime(at)}`;
-  return `le ${new Date(at).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })} à ${formatTime(at)}`;
+  const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
+  return `le ${new Date(at).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year })} à ${formatTime(at)}`;
 }
 
 /** Ouvre le message d’un rappel : son canal ou son fil, et le message en vue, signalé. */

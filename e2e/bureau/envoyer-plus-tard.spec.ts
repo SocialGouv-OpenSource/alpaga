@@ -43,6 +43,7 @@ test("un message programmé attend dans sa liste ; on le modifie, puis on l'envo
   await expect(heure).not.toHaveAttribute("aria-invalid");
   await fenetre(page).getByRole("button", { name: "Programmer" }).click();
   // Le panneau est resté ouvert.
+  await expect(panneau(page)).toContainText("Envoi le 2 janvier 2096 à 10:30.");
   await panneau(page).getByRole("button", { name: "Envoyer maintenant" }).click();
   await expect(page.getByRole("main").locator(".msg[data-id]").last()).toContainText("Le compte rendu est prêt.");
   await expect(programmes).toHaveCount(0);
