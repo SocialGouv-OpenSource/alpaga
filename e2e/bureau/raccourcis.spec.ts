@@ -104,6 +104,12 @@ test("⌘1 à ⌘9 ouvrent l'équipe de ce rang, sur un clavier français aussi 
   // AltGr + 3 y écrit « # », et ⌘ 0 reste à la taille du texte ; un rang sans équipe ne change rien.
   expect(await toucheAzerty(page, { code: "Digit3", key: "#", altKey: true })).toBe(false);
   expect(await toucheAzerty(page, { code: "Digit0", key: "à" })).toBe(false);
+  // Sur un PC français, la touche du 6 écrit « - », et sur un clavier tchèque, celle du 1 « + » :
+  // elles règlent la taille du texte, et rien d'autre.
+  expect(await toucheAzerty(page, { code: "Digit6", key: "-" })).toBe(false);
+  expect(await toucheAzerty(page, { code: "Digit1", key: "+" })).toBe(false);
+  await ouverte(2);
+  expect(await toucheAzerty(page, { code: "Digit6", key: "6" })).toBe(true);
   await page.keyboard.press("ControlOrMeta+Digit9");
   await ouverte(2);
 
@@ -148,6 +154,9 @@ test("⌘U joint un fichier à la zone de saisie qui a le focus, sinon à celle 
   await expect(canal.getByRole("textbox", { name: "Modifier le message" })).toBeFocused();
   await page.keyboard.press("ControlOrMeta+u");
   await page.keyboard.press("Escape");
+  // Le focus revient à la zone de saisie à l'image suivante : sans l'attendre, il quitterait le
+  // bouton qui suit, et Entrée n'ouvrirait pas le fil.
+  await expect(saisie(page)).toBeFocused();
 
   await derniereLigne(page).getByRole("button", { name: "Répondre dans le fil" }).focus();
   await page.keyboard.press("Enter");

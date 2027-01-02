@@ -98,7 +98,9 @@ function useShortcuts() {
       // Alt : Ctrl Alt y est AltGr, qui écrit « # » ou « { ».
       // « Vérifier cette session » est une fenêtre aussi, et `s.modal` ne la connaît pas.
       if (mod && !e.altKey && !e.shiftKey && !document.querySelector('[aria-modal="true"]')) {
-        const rank = /^Digit([1-9])$/.exec(e.code)?.[1];
+        // Sauf un signe de la taille du texte (`zoom-clavier.js`), qui garde sa touche : sur un
+        // clavier français de PC, celle du 6 écrit « - ».
+        const rank = /^[-+=]$/.test(e.key) ? undefined : /^Digit([1-9])$/.exec(e.code)?.[1];
         if (rank) {
           e.preventDefault();
           const team = railTeams(s.teams, s.channels)[Number(rank) - 1];
