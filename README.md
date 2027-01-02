@@ -44,6 +44,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Recherche et mentions (un seul panneau, avec ses filtres), « Tous les fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
 | Messages enregistrés : retrouvés sur tous vos appareils, le texte chiffré sur chacun | ✅ |
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
+| Forums, comme dans le client Tchap : les agents de Tchap les trouvent et les rejoignent sans invitation (sur le serveur Intradef, seuls ceux de ce serveur), avec tout l’historique ; **non chiffrés**, sans externes | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
 | Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |
