@@ -172,6 +172,10 @@ html:not(.mobile) .rhs-sub-line {
   padding: 12px 16px;
   border-bottom: 1px solid var(--line-soft);
 }
+/* Il prend le focus quand son voisin s'en va (#1982) : l'anneau reste dans la liste. */
+.scheduled:focus-visible {
+  outline-offset: -2px;
+}
 .scheduled-fate {
   font-size: 13px;
   color: var(--muted);
