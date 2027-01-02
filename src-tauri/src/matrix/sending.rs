@@ -21,6 +21,12 @@
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
 //!
+//! Un refus du serveur (droits retirés, message trop long…) ne se relance pas : le
+//! message reste dans le canal avec « Échec de l'envoi », et laisse passer les suivants
+//! (`unsent.rs`, #1940). Le moteur le dit aussi dans un
+//! bandeau, avec le nom du canal (#1919) : l'utilisateur a pu en ouvrir un autre, et un
+//! lecteur d'écran ne lit pas une ligne qui change dans le fil.
+//!
 //! Une reprise qui rate deux fois de suite peut venir du cache d'événements
 //! (#562) : repris d'une ancienne version, il a renvoyé une erreur de sa base
 //! à chaque synchronisation (`QueryReturnedNoRows`), et l'app est restée hors
@@ -42,7 +48,8 @@ use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::{
     Client, Room,
     event_cache::EventCacheError,
-    send_queue::{RoomSendQueueUpdate, SendQueueUpdate},
+    ruma::{OwnedTransactionId, RoomId},
+    send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueUpdate},
 };
 use matrix_sdk_ui::{
     room_list_service,
@@ -50,7 +57,8 @@ use matrix_sdk_ui::{
 };
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
-use super::{Arc, MatrixService, sync_loops::Synchro};
+use super::{Arc, MatrixService, saved::LocalBase, sync_loops::Synchro};
+use crate::notifications;
 
 /// Premier délai avant une relance.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
@@ -122,14 +130,46 @@ pub(super) fn wake(room: &Room) {
     }
 }
 
+/// Le nom du salon dans un bandeau, comme dans la liste.
+pub(super) fn named(room: &Room) -> String {
+    let name = room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name());
+    let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
+    notifications::room_label(name.unwrap_or_else(|| room.room_id().to_string()), false, &direct)
+}
+
 impl MatrixService {
     /// La synchronisation marche (`true`) ou est en panne (#563).
     fn emit_sync_status(&self, online: bool) {
         let _ = self.app.emit("sync-status", online);
     }
 
+    /// Le serveur a refusé un envoi : le dire, si c'est un nouveau message (#1919). Une
+    /// modification et une suppression ont leur propre suivi (`edits.rs`) ; une réaction
+    /// n'est pas un message.
+    async fn tell_refused(
+        &self,
+        client: &Client,
+        room_id: &RoomId,
+        refused: OwnedTransactionId,
+        error: Arc<matrix_sdk::Error>,
+    ) {
+        // Un message en cours de déplacement (`unsent.rs`) manquerait à la file.
+        let _one = self.unsent_moves.lock().await;
+        let Some(room) = client.get_room(room_id) else { return };
+        let Ok((waiting, _)) = room.send_queue().subscribe().await else { return };
+        let Some(echo) = waiting.into_iter().find(|echo| echo.transaction_id == refused) else { return };
+        let LocalEchoContent::Event { serialized_event, .. } = echo.content else { return };
+        let (content, kind) = serialized_event.raw();
+        if !new_message(kind, content.json().get()) {
+            return;
+        }
+        self.notice(&not_sent(&named(&room), &error));
+    }
+
     /// Après une coupure : voir le haut du module.
-    pub(super) async fn recovery_task(self: Arc<Self>, client: Client, sync: Arc<Synchro>) {
+    /// `held` : ce qu'un refus retenait avant le lancement (#1940), à dire à l'agent.
+    pub(super) async fn recovery_task(self: Arc<Self>, base: LocalBase, sync: Arc<Synchro>, mut held: Option<String>) {
+        let client = base.client.clone();
         let mut errors = client.send_queue().subscribe_errors();
         let mut updates = client.send_queue().subscribe();
         let mut states = sync.state();
@@ -231,11 +271,38 @@ impl MatrixService {
                         // Écrit hors ligne dans un fil que l'on ne suivait plus (#1773).
                         self.spawn_in_session(self.clone().follow_written());
                     }
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Ok(SendQueueUpdate {
+                        room_id,
+                        update: RoomSendQueueUpdate::SendError { transaction_id, error, is_recoverable: false },
+                    }) => {
+                        let (this, base) = (self.clone(), base.clone());
+                        self.spawn_in_session(async move {
+                            this.tell_refused(&base.client, &room_id, transaction_id, error).await;
+                            this.unblock(&base, &room_id).await;
+                        });
+                    }
+                    // Un nouvel envoi, ou un refusé de moins : un autre refusé peut rester devant (#1940).
+                    Ok(SendQueueUpdate {
+                        room_id,
+                        update:
+                            RoomSendQueueUpdate::NewLocalEvent(_)
+                            | RoomSendQueueUpdate::CancelledLocalEvent { .. }
+                            | RoomSendQueueUpdate::RetryEvent { .. },
+                    }) => {
+                        let (this, base) = (self.clone(), base.clone());
+                        self.spawn_in_session(async move { this.unblock(&base, &room_id).await });
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(_)) => {
+                        self.spawn_in_session(self.clone().unblock_all(base.clone()));
+                    }
                     Err(RecvError::Closed) => return,
                 },
                 () = wait_until(stable) => {
                     stable_at = None;
+                    if let Some(held) = held.take() {
+                        self.notice(&held);
+                    }
                     queue_delay = FIRST_RETRY;
                     queue_retry = None;
                     client.send_queue().set_enabled(true).await;
@@ -297,6 +364,25 @@ fn describe(state: &State) -> String {
     }
 }
 
+/// La phrase du bandeau. Le SDK range avec les refus ce qui échoue sur le poste, chiffrement ou
+/// base locale : le serveur n'est nommé que s'il a répondu.
+fn not_sent(name: &str, error: &matrix_sdk::Error) -> String {
+    let why = match error.as_ruma_api_error() {
+        Some(_) => "\u{a0}: le serveur l’a refusé.",
+        None => ".",
+    };
+    format!("Message non envoyé dans «\u{a0}{name}\u{a0}»{why}")
+}
+
+/// Un message ou un sondage de plus dans le canal, et pas la modification d'un autre.
+pub(super) fn new_message(kind: &str, content: &str) -> bool {
+    if !matches!(kind, "m.room.message" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start") {
+        return false;
+    }
+    let content: serde_json::Value = serde_json::from_str(content).unwrap_or_default();
+    content["m.relates_to"]["rel_type"] != "m.replace"
+}
+
 /// Attend l'instant donné ; sans instant, jamais.
 async fn wait_until(at: Option<Instant>) {
     match at {
@@ -316,6 +402,25 @@ fn schedule(retry: &mut Option<Instant>, delay: &mut Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un échec sur le poste n'accuse pas le serveur (#1919). Son refus, lui, est joué en entier
+    /// dans `messages_tests`.
+    #[test]
+    fn a_local_failure_does_not_blame_the_server() {
+        let said = not_sent("général", &matrix_sdk::Error::InsufficientData);
+        assert_eq!(said, "Message non envoyé dans «\u{a0}général\u{a0}».");
+    }
+
+    /// Ce qu'un refus fait dire (#1919) : les messages nouveaux, pas ce qui change un autre message.
+    #[test]
+    fn only_a_new_message_counts() {
+        let reply = r#"{"m.relates_to":{"m.in_reply_to":{"event_id":"$a"},"rel_type":"m.thread","event_id":"$a"}}"#;
+        assert!(new_message("m.room.message", "{}"));
+        assert!(new_message("m.room.message", reply));
+        assert!(new_message("org.matrix.msc3381.poll.start", "{}"));
+        assert!(!new_message("m.room.message", r#"{"m.relates_to":{"rel_type":"m.replace","event_id":"$a"}}"#));
+        assert!(!new_message("m.reaction", "{}"));
+    }
 
     #[test]
     fn the_delay_doubles_up_to_one_minute() {

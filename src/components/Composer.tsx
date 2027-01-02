@@ -27,10 +27,15 @@ import { commandOptions, commandQuery, commandText, type Command } from "../lib/
 import { emoticonBefore } from "../lib/emoticones";
 import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
-import { mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
+import { channelQuery, distinctLabel, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
+import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
+  announce,
+  askSendLater,
+  canSendLater,
   addMention,
+  channelLink,
   attachFiles,
   cancelEdit,
   cancelReply,
@@ -55,6 +60,7 @@ import { openSheet } from "../mobile/nav";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { EmojiPicker } from "./EmojiPickerLazy";
 import {
+  IconAlert,
   IconAt,
   IconCheck,
   IconClip,
@@ -68,11 +74,14 @@ import {
   IconPen,
   IconQuote,
   IconQuoteReply,
+  IconClock,
   IconSend,
   IconSmile,
 } from "./icons";
+import { ChannelSuggestions, useChannelOptions, type ChannelOption } from "./ChannelSuggestions";
 import { CommandSuggestions } from "./CommandSuggestions";
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
+import { AbsentNotice } from "./AbsentNotice";
 import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { ComposerPreview } from "./LinkPreviews";
@@ -118,11 +127,13 @@ export function Composer({
   inPlace = false,
 }: Props) {
   const draft = useStore((s) => s.drafts[draftKey] ?? "");
+  const later = useStore((s) => canSendLater(s, draftKey));
   // Modification d'un de ses messages : sur place au bureau ; sur téléphone, dans la zone
   // du bas, où son texte prend la place du brouillon, qui attend.
   const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
   // Réponse citée en préparation (#603) : pas dans la modification sur place.
   const replying = useStore((s) => (inPlace ? undefined : s.replying[draftKey]));
+  const maybeSent = useStore((s) => !inPlace && !!s.maybeSent[draftKey]);
   /** Mentions choisies du brouillon, ou du message modifié : en étiquettes dans la zone (#552). */
   const mentionRefs = useStore((s) => (editing ? editing.mentions : s.mentionRefs[draftKey]) ?? NO_MENTIONS);
   const value = editing ? editing.text : draft;
@@ -156,6 +167,10 @@ export function Composer({
   const typedCode = useRef<{ start: number; query: string; erased: boolean } | null>(null);
   /** Changement en cours par `retype` : onChange ne le retransforme pas. */
   const retyping = useRef(false);
+  /** Le dernier collage mis en forme : la saisie avant et après, et son texte brut (#1775). */
+  const richPasted = useRef<{ before: string; after: string; from: number; to: number; text: string } | null>(null);
+  /** ⌘⇧V, Ctrl Maj V vient d’être tapé : le collage qui suit reste brut (#1775). */
+  const pastePlain = useRef(false);
 
   // Fichiers joints (#146) : dans un canal ou un fil, pas pendant une modification.
   const canAttach = Boolean(roomId) && !inPlace && !editing;
@@ -177,27 +192,32 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   const token = roomId && focused && cursor >= 0 ? mentionQuery(value, cursor) : null;
   const { options, direct } = useMentionOptions(roomId, token ? token.query : null);
+  // Canaux (#1812) : leur liste quand un « # » en début de mot est suivi d’une lettre.
+  const channelToken = !token && roomId && focused && cursor >= 0 ? channelQuery(value, cursor) : null;
+  const channelOptions = useChannelOptions(channelToken ? channelToken.query : null);
   // Codes « :nom: » (#286) : liste d’emojis quand un « : » en début de mot précède deux
   // lettres au moins, comme dans Mattermost. Une mention passe avant.
-  const emojiToken = !token && focused && cursor >= 0 ? emojiQuery(value, cursor) : null;
+  const emojiToken = !token && !channelToken && focused && cursor >= 0 ? emojiQuery(value, cursor) : null;
   const { options: emojis, all: emojiList } = useEmojiOptions(emojiToken ? emojiToken.query : null);
   // Commandes « / » (#742) : la liste tant que le premier mot du message se tape.
   const commandTyped =
-    !token && !emojiToken && roomId && !editing && focused && cursor >= 0 ? commandQuery(value, cursor) : null;
+    !token && !channelToken && !emojiToken && roomId && !editing && focused && cursor >= 0 ? commandQuery(value, cursor) : null;
   const commandToken = commandTyped === null ? null : { start: 0, query: commandTyped };
   const commands = useMemo(() => (commandTyped === null ? [] : commandOptions(commandTyped)), [commandTyped]);
-  /** Ce qui se tape depuis « @ », « : » ou « / », avec sa liste. */
-  const typing = token ?? emojiToken ?? commandToken;
+  /** Ce qui se tape depuis « @ », « # », « : » ou « / », avec sa liste. */
+  const typing = token ?? channelToken ?? emojiToken ?? commandToken;
   const open = !!token && dismissed !== token.start && options.length > 0;
+  const channelOpen = !!channelToken && dismissed !== channelToken.start && channelOptions.length > 0;
   const emojiOpen = !!emojiToken && dismissed !== emojiToken.start && emojis.length > 0;
   const commandOpen = !!commandToken && dismissed !== commandToken.start && commands.length > 0;
-  const suggesting = open || emojiOpen || commandOpen;
-  const count = open ? options.length : emojiOpen ? emojis.length : commands.length;
+  const suggesting = open || channelOpen || emojiOpen || commandOpen;
+  const count = open ? options.length : channelOpen ? channelOptions.length : emojiOpen ? emojis.length : commands.length;
   const active = Math.min(selected, count - 1);
   const listId = `${id}-mentions`;
+  const channelListId = `${id}-canaux`;
   const emojiListId = `${id}-emojis`;
   const commandListId = `${id}-commandes`;
-  const shownList = open ? listId : emojiOpen ? emojiListId : commandListId;
+  const shownList = open ? listId : channelOpen ? channelListId : emojiOpen ? emojiListId : commandListId;
   const mentioning = !!token;
   /** Sélecteur d’emoji ouvert. */
   const [picking, setPicking] = useState(false);
@@ -326,6 +346,34 @@ export function Composer({
     setValue(el.value);
     setCursor(caret);
     typedCode.current = null;
+  };
+
+  /**
+   * Un tableau ou un texte mis en forme, collé, devient du Markdown (#1775). Une annulation rend
+   * le texte brut (`undoRich`), une seconde l’enlève. Pas en deux insertions à la suite : sur Mac,
+   * WebKit confie ses annulations au système, qui réunit celles d’un même geste, et une seule
+   * enlèverait tout.
+   */
+  const pasteRich = (el: HTMLTextAreaElement, html: string, text: string) => {
+    const { selectionStart: from, selectionEnd: to, value: before } = el;
+    const rich = inFence(before.slice(0, from)) ? null : richPaste(html);
+    if (!rich) return false;
+    retype(el, from, to, insertion(rich, before.slice(0, from), before.slice(to)));
+    richPasted.current = text ? { before, after: el.value, from, to, text } : null;
+    if (live && !editing) noteTyping(live, el.value);
+    return true;
+  };
+
+  /** Une annulation vient d’enlever le collage mis en forme : son texte brut prend la place. */
+  const undoRich = (el: HTMLTextAreaElement, previous: string) => {
+    const pasted = richPasted.current;
+    // La même saisie avant et après l’annulation : sinon, elle a défait autre chose.
+    if (!pasted || previous !== pasted.after || el.value !== pasted.before) return;
+    richPasted.current = null;
+    // À l’image suivante : l’annulation est finie, même si elle défait aussi la frappe d’avant.
+    requestAnimationFrame(() => {
+      if (ref.current === el && el.value === pasted.before) retype(el, pasted.from, pasted.to, pasted.text);
+    });
   };
 
   /** Le blanc qui vient d’être tapé suit-il un raccourci ? Celui-ci devient son emoji. */
@@ -478,6 +526,16 @@ export function Composer({
     insert(a > 0 && !/\s/.test(value[a - 1]) ? " @" : "@");
   };
 
+  /** Remplace ce qui se tape depuis `start` (le mot entier) par `label`, suivi d’une espace. */
+  const complete = (el: HTMLTextAreaElement, start: number, label: string) => {
+    const rest = value.slice(cursor);
+    const word = /^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0;
+    const space = rest.slice(word).startsWith(" ") ? "" : " ";
+    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
+    el.focus({ preventScroll: true });
+    retype(el, start, cursor + word, label + space, start + label.length + 1);
+  };
+
   /**
    * La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une
    * espace. Comme un emoji choisi : par l’édition du navigateur, et le clavier reste ouvert.
@@ -486,13 +544,20 @@ export function Composer({
     const el = ref.current;
     if (!token || !el) return;
     const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
-    const rest = value.slice(cursor);
-    const word = /^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0;
-    const space = rest.slice(word).startsWith(" ") ? "" : " ";
     if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
-    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
-    el.focus({ preventScroll: true });
-    retype(el, token.start, cursor + word, label + space, token.start + label.length + 1);
+    complete(el, token.start, label);
+  };
+
+  /** Le canal choisi, de même : « #nom », qui part en lien vers lui (#1812). */
+  const chooseChannel = ({ channel, label }: ChannelOption) => {
+    const el = ref.current;
+    if (!channelToken || !el) return;
+    const href = channelLink(channel);
+    // Sans le nom en cours de frappe, qui va être remplacé.
+    const rest = `${value.slice(0, channelToken.start)} ${value.slice(cursor)}`;
+    const inserted = distinctLabel(label, href, rest, mentionRefs);
+    addMention(draftKey, { label: inserted, href }, !!editing);
+    complete(el, channelToken.start, inserted);
   };
 
   /**
@@ -547,7 +612,7 @@ export function Composer({
     if (target && roomId) {
       if (live) stopTyping(live);
       const reactWith = (key: string) => {
-        toggleReaction(roomId, threadRoot, target, key);
+        toggleReaction(roomId, threadRoot, target, key, true);
         setDraft(draftKey, "");
       };
       const now = reactionShortcut(text, emojiList ?? null);
@@ -577,6 +642,7 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+    pastePlain.current = e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v";
     if (suggesting) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -586,6 +652,7 @@ export function Composer({
       if ((e.key === "Enter" || e.key === "Tab") && plain && !e.nativeEvent.isComposing) {
         e.preventDefault();
         if (open) choose(options[active]);
+        else if (channelOpen) chooseChannel(channelOptions[active]);
         else if (emojiOpen) chooseEmoji(emojis[active]);
         else chooseCommand(commands[active]);
         return;
@@ -733,6 +800,17 @@ export function Composer({
             onChoose={choose}
           />
         )}
+        {channelOpen && channelToken && (
+          <ChannelSuggestions
+            id={channelListId}
+            options={channelOptions}
+            selected={active}
+            query={channelToken.query}
+            roomId={roomId}
+            onHover={setSelected}
+            onChoose={chooseChannel}
+          />
+        )}
         {emojiOpen && (
           <EmojiSuggestions id={emojiListId} options={emojis} selected={active} onHover={setSelected} onChoose={chooseEmoji} />
         )}
@@ -808,6 +886,10 @@ export function Composer({
             </button>
           </div>
         )}
+        {maybeSent && !editing && <MaybeSentNotice key={`${draftKey}-maybe`} />}
+        {roomId && (
+          <AbsentNotice key={draftKey} roomId={roomId} text={value} refs={mentionRefs} onInvited={() => ref.current?.focus()} />
+        )}
         <label htmlFor={id} className="sr-only">
           {editing ? "Modifier le message" : label}
         </label>
@@ -836,6 +918,7 @@ export function Composer({
             if (retyping.current) return;
             const el = e.target;
             const typed = e.nativeEvent as InputEvent;
+            if (typed.inputType === "historyUndo") undoRich(el, value);
             const text = typed.inputType === "insertText" ? (typed.data ?? "") : "";
             const blank = typed.inputType === "insertLineBreak" || typed.inputType === "insertParagraph" || /^\s$/u.test(text);
             const done =
@@ -859,9 +942,21 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
+            const data = e.clipboardData;
+            const html = data.getData("text/html");
+            const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
+            const bare = pastePlain.current;
+            pastePlain.current = false;
+            // Un tableur met aussi une image de ses cellules dans le presse-papiers : le texte suffit.
+            const cells = !!text.trim() && /<table[\s>]/i.test(html);
             // Une image collée (⌘V) se joint au message.
-            const pasted = [...(e.clipboardData?.files ?? [])];
-            if (!canAttach || !pasted.length) return;
+            const pasted = cells ? [] : [...data.files];
+            if (!pasted.length) {
+              // ⌘⇧V, Ctrl Maj V : le texte brut, que le navigateur colle lui-même.
+              if (html && !bare && pasteRich(e.currentTarget, html, text)) e.preventDefault();
+              return;
+            }
+            if (!canAttach) return;
             e.preventDefault();
             void attachFiles(draftKey, pasted);
           }}
@@ -998,6 +1093,18 @@ export function Composer({
               <span className="hint send-hint">
                 {sendWithModifier ? `${keys("⌘", "Ctrl")} + Entrée : envoyer` : "Maj + Entrée : nouvelle ligne"}
               </span>
+              {/* Au bureau seulement (#1776) : un téléphone endort l’app, l’heure serait toujours manquée. */}
+              {!IS_MOBILE && !editing && roomId && later && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Envoyer plus tard"
+                  title="Envoyer plus tard"
+                  onClick={() => askSendLater(roomId, threadRoot)}
+                >
+                  <IconClock />
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-icon"
@@ -1032,6 +1139,19 @@ export function Composer({
       ) : (
         writers && writers.length > 0 && <TypingLine names={writers} />
       )}
+    </div>
+  );
+}
+
+const MAYBE_SENT = "Ce message est peut-être déjà parti. Vérifiez dans la conversation avant de l’envoyer.";
+
+/** Message programmé repris alors que son envoi est incertain (#1962) : « Modifier » ne fait pas oublier le doublon. */
+function MaybeSentNotice() {
+  useEffect(() => announce(MAYBE_SENT), []);
+  return (
+    <div className="composer-context composer-absent">
+      <IconAlert size={16} />
+      <span className="grow">{MAYBE_SENT}</span>
     </div>
   );
 }

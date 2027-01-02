@@ -323,3 +323,43 @@ describe("brouillon en HTML", () => {
     );
   });
 });
+
+describe("canal cité avec « # » (#1812)", () => {
+  const href = "https://matrix.to/#/!salon:exemple.fr?via=exemple.fr&via=exemple.org";
+  const general = { label: "#général", href };
+  const marie = { label: "@Marie", userId: "@marie:exemple.fr" };
+
+  it("se retrouve dans un brouillon repris et un message modifié, avec son lien", () => {
+    const text = "@Marie : #général puis #général";
+    const back = editableMentions(text, draftHtml(text, [general, marie]));
+    expect(back.text).toBe(text);
+    expect(back.refs).toEqual([marie, general, general]);
+  });
+
+  it("un lien tapé en Markdown vers un canal reste comme il est écrit", () => {
+    for (const shown of ["le canal", "#général"]) {
+      const text = `Voir [${shown}](${href})`;
+      const html = `Voir <a href="${href.replace("&", "&amp;")}">${shown}</a>`;
+      expect(editableMentions(text, html)).toEqual({ text, refs: [] });
+    }
+  });
+
+  it("à côté d’un lien tapé vers un canal du même nom, le canal choisi garde le sien (#1910)", () => {
+    const autre = "https://matrix.to/#/!autre:exemple.fr";
+    for (const typed of [`[#général](${autre})`, `[#général](${href})`, `[voir #général](${autre})`]) {
+      const shown = typed.slice(1, typed.indexOf("]"));
+      const link = typed.slice(typed.indexOf("(") + 1, -1).replace("&", "&amp;");
+      const text = `${typed} et #général`;
+      const sent = `<a href="${link}">${shown}</a> et <a href="${href.replace("&", "&amp;")}">#général</a>`;
+      // Le message envoyé, puis le brouillon.
+      for (const html of [sent, draftHtml(text, [general])]) expect(editableMentions(text, html), typed).toEqual({ text, refs: [general] });
+    }
+    // En code, le lien tapé n’en est pas un dans le message envoyé.
+    const code = `\`[#général](${autre})\` et #général`;
+    const html = `<code>[#général](${autre})</code> et <a href="${href.replace("&", "&amp;")}">#général</a>`;
+    expect(editableMentions(code, html)).toEqual({ text: code, refs: [general] });
+    // Entre crochets, sans adresse : ce n’est pas un lien tapé.
+    const text = "[#général] à lire";
+    expect(editableMentions(text, draftHtml(text, [general])).refs).toEqual([general]);
+  });
+});

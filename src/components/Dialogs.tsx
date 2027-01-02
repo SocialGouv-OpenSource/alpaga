@@ -4,8 +4,8 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { dayStart } from "../lib/commands";
 import { isNarrow } from "../lib/drawer";
 import { backToComposer, focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
-import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, mondayAtNine, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { HIT_LIMIT, longEnough, nameScore, searchHits, shownText, snippet, type Hit } from "../lib/search";
 import {
   channelById,
   announce,
@@ -19,6 +19,7 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  confirmResend,
   confirmRoomNotice,
   answerTeamInvite,
   confirmReport,
@@ -72,9 +73,11 @@ import {
   previewNotificationSound,
   railTeams,
   removeAvatar,
+  reminderWhen,
   renameSection,
   resetNotificationSound,
   saveAutostart,
+  scheduleMessage,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
@@ -103,6 +106,7 @@ import {
   type UpdateStatus,
   useStore,
 } from "../lib/store";
+import { closedForumsOf } from "../lib/servers";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
 import { DEFAULT_HOURS, overnight, WEEK } from "../lib/notifyhours";
@@ -125,6 +129,7 @@ import type {
   Channel,
   Members,
   MessageVersion,
+  NewChannel,
   NotificationPrefs,
   NotifyHours,
   NotifyMode,
@@ -157,7 +162,7 @@ import { SideWidthSetting } from "./PanelResizer";
 import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
-import { useListField } from "./useListField";
+import { followFocus, useListField } from "./useListField";
 import { usePeople } from "./usePeople";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
@@ -489,7 +494,7 @@ export function QuickSwitcher() {
             <IconClose />
           </button>
         </div>
-        <div className="switch-list" id="switch-list" role="listbox" aria-label="Résultats" ref={list}>
+        <div className="switch-list" id="switch-list" role="listbox" aria-label="Résultats" ref={list} onFocus={followFocus(setIndex)}>
           {items.map((item, i) => [
             // Intitulés avant la première équipe et la première personne de chaque groupe.
             i === rooms.length && item.kind === "team" && (
@@ -552,7 +557,7 @@ export function QuickSwitcher() {
                     {item.h.threadRoot ? " · dans un fil" : ""}
                   </span>
                   <span className="switch-msg-body ellipsis">
-                    <Marked text={snippet(quotePreview(item.h.m.body), text)} query={text} />
+                    <Marked text={snippet(quotePreview(shownText(item.h.m)), text)} query={text} />
                   </span>
                 </span>
                 <span className="switch-team">
@@ -805,10 +810,13 @@ export function CreateChannelDialog() {
   const inTeam = teamId !== "" && teamId !== OTHER_TEAM;
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
-  const [choice, setChoice] = useState<"team" | "invite">("team");
-  const access = inTeam ? choice : "invite";
+  const [choice, setChoice] = useState<NewChannel["access"]>("team");
   const [external, setExternal] = useState(false);
   const other = useStore(onOtherServer);
+  // Un forum n’existe que sur Tchap (#1750) ; un canal d’équipe, que dans une équipe.
+  const access = (choice === "team" && !inTeam) || (choice === "forum" && other) ? "invite" : choice;
+  const forum = access === "forum";
+  const closed = useStore((s) => (s.session.kind === "ready" ? closedForumsOf(s.session.userId) : undefined));
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
   const ready = hasVisibleText(name) && available && allowed && !busy;
@@ -816,7 +824,13 @@ export function CreateChannelDialog() {
   const submit = async () => {
     if (!ready) return;
     setBusy(true);
-    await createChannel({ teamId: inTeam ? teamId : null, name: name.trim(), topic: topic.trim(), access, external });
+    await createChannel({
+      teamId: inTeam ? teamId : null,
+      name: name.trim(),
+      topic: topic.trim(),
+      access,
+      external: external && !forum,
+    });
     setBusy(false);
   };
 
@@ -877,37 +891,53 @@ export function CreateChannelDialog() {
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
-          {inTeam ? (
+          {inTeam || !other ? (
             <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
               <legend className="label" style={{ padding: 0 }}>
                 Qui peut le rejoindre ?
               </legend>
-              <label className={`choice${access === "team" ? " on" : ""}`}>
-                <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
-                <span>
-                  <span className="choice-title">Toute l’équipe</span>
-                  <span className="choice-desc">
-                    Visible dans « Parcourir les canaux ». Les membres de {isolated(team || "l’équipe")} le rejoignent
-                    en un clic, sans invitation.
+              {inTeam && (
+                <label className={`choice${access === "team" ? " on" : ""}`}>
+                  <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
+                  <span>
+                    <span className="choice-title">Toute l’équipe</span>
+                    <span className="choice-desc">
+                      Visible dans « Parcourir les canaux ». Les membres de {isolated(team || "l’équipe")} le rejoignent
+                      en un clic, sans invitation.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+              )}
               <label className={`choice${access === "invite" ? " on" : ""}`}>
                 <input type="radio" name="access" checked={access === "invite"} onChange={() => setChoice("invite")} />
                 <span>
                   <span className="choice-title">Sur invitation</span>
                   <span className="choice-desc">
-                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
+                    {inTeam ? "Invisible pour les autres membres : vous" : "Vous"} y invitez ensuite qui vous voulez.
                   </span>
                 </span>
               </label>
+              {!other && (
+                <label className={`choice${forum ? " on" : ""}`}>
+                  <input type="radio" name="access" checked={forum} onChange={() => setChoice("forum")} />
+                  <span>
+                    <span className="choice-title">Forum</span>
+                    <span className="choice-desc">
+                      {closed
+                        ? sentence`Les agents du serveur ${closed} peuvent le trouver et le rejoindre sans invitation. Ceux des autres serveurs de Tchap ne pourront jamais le rejoindre.`
+                        : "Tous les agents de Tchap peuvent le trouver et le rejoindre sans invitation."}{" "}
+                      Il n’est pas chiffré.
+                    </span>
+                  </span>
+                </label>
+              )}
             </fieldset>
           ) : (
             <p className="field-hint" style={{ margin: 0 }}>
               Hors équipe, un canal est toujours sur invitation.
             </p>
           )}
-          {!other && (
+          {!other && !forum && (
             <label className="choice" style={{ border: "none", padding: 0 }}>
               <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
               <span>
@@ -919,16 +949,26 @@ export function CreateChannelDialog() {
               </span>
             </label>
           )}
-          <div className="note">
-            <IconLock size={14} />
-            <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
-          </div>
+          {forum ? (
+            <div className="note warn">
+              <IconAlert />
+              <span>
+                Son nom et son objet sont publics dès la création. N’y écrivez rien de confidentiel : les nouveaux
+                membres voient tous les messages, même anciens. Les externes n’y ont pas accès.
+              </span>
+            </div>
+          ) : (
+            <div className="note">
+              <IconLock size={14} />
+              <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
+            </div>
+          )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
             </button>
             <button type="submit" className="btn btn-primary" disabled={!ready}>
-              {busy ? "Création…" : "Créer le canal"}
+              {busy ? "Création…" : forum ? "Créer le forum" : "Créer le canal"}
             </button>
           </div>
         </form>
@@ -2720,6 +2760,8 @@ function OpenModal() {
   if (modal === "error-reports") return <ErrorReportsDialog />;
   if (modal === "release-notes") return <ReleaseNotesDialog onClose={closeModal} />;
   if (modal === "remind") return <RemindDialog />;
+  if (modal === "send-later") return <SendLaterDialog />;
+  if (modal === "send-again") return <SendAgainDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "digest") return <DigestSetupDialog />;
@@ -2954,6 +2996,97 @@ function RemindDialog() {
               Programmer
             </button>
           </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- envoyer plus tard (#1776)
+
+/** « Envoyer plus tard » : l’heure, d’un clic, ou une heure choisie. C’est l’app qui envoie, et elle le dit. */
+function SendLaterDialog() {
+  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
+  const id = useId();
+  const [tomorrow, monday] = [tomorrowAtNine(), mondayAtNine()];
+  const chosen = new Date(custom).getTime();
+  const valid = Number.isFinite(chosen) && chosen > Date.now();
+  return (
+    <Overlay label="Envoyer plus tard" top={56}>
+      <div className="dialog">
+        <DialogHead title="Envoyer plus tard" sub="Le message attend sur cet ordinateur, chiffré." />
+        <div className="dialog-body">
+          <div className="note">
+            <IconAlert />
+            <span>
+              Alpaga doit être ouvert et l’ordinateur allumé à l’heure choisie. Sinon, le message ne part pas : Alpaga
+              vous prévient, et vous décidez.
+            </span>
+          </div>
+          <div className="quiet-choices" role="group" aria-label="Quand">
+            <button type="button" className="btn btn-secondary" autoFocus onClick={() => void scheduleMessage(tomorrow)}>
+              Demain à 9 h
+            </button>
+            {monday !== tomorrow && (
+              <button type="button" className="btn btn-secondary" onClick={() => void scheduleMessage(monday)}>
+                Lundi à 9 h
+              </button>
+            )}
+          </div>
+          <label className="label" htmlFor={`${id}-at`}>
+            Une autre heure
+          </label>
+          <div className="remind-custom">
+            <input
+              id={`${id}-at`}
+              className="field"
+              type="datetime-local"
+              autoComplete="off"
+              value={custom}
+              min={localInput(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void scheduleMessage(chosen)}>
+              Programmer
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Le message est peut-être déjà dans la conversation : le renvoyer se confirme. */
+function SendAgainDialog() {
+  const message = useStore((s) => s.resending);
+  const id = useId();
+  if (!message) return null;
+  return (
+    <Overlay label="Renvoyer le message" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>Renvoyer le message ?</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Il est peut-être déjà parti : vérifiez d’abord dans la conversation. S’il y est, le renvoyer peut
+            l’afficher deux fois.
+          </p>
+          <blockquote className="confirm-quote">
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-text">{quotePreview(message.text)}</div>
+            </div>
+          </blockquote>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-primary" onClick={confirmResend}>
+            Renvoyer
+          </button>
         </div>
       </div>
     </Overlay>
@@ -3700,7 +3833,8 @@ export function NotifyRoomDialog() {
         </div>
         <div className="dialog-body">
           <p id={`${id}-text`}>
-            Avec « @room », {edit ? "cette modification" : "ce message"} envoie une notification à tout le canal.
+            Avec « @room », {edit ? "cette modification" : "ce message"}{" "}
+            {notice.at ? `enverra une notification à tout le canal ${reminderWhen(notice.at)}` : "envoie une notification à tout le canal"}.
           </p>
         </div>
         <div className="dialog-foot">
@@ -3708,7 +3842,7 @@ export function NotifyRoomDialog() {
             Annuler
           </button>
           <button type="button" className="btn btn-primary" onClick={confirm}>
-            {edit ? "Enregistrer" : "Envoyer"}
+            {edit ? "Enregistrer" : notice.at ? "Programmer" : "Envoyer"}
           </button>
         </div>
       </div>
@@ -4327,7 +4461,7 @@ export function ChannelPicker({
           }}
         />
       </div>
-      <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
+      <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list} onFocus={followFocus(setIndex)}>
         {options.length === 0 && <NoMatch className="forward-empty">Aucun canal ni conversation ne correspond.</NoMatch>}
         {options.map((c, i) => (
           <button
@@ -4434,6 +4568,8 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ .", "Ctrl .")], "Fermer ou rouvrir le panneau de droite"],
       [[key("⌘ ⇧ L", "Ctrl Maj L")], "Revenir à la zone de saisie"],
       [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["F6", "Maj F6"], "Zone suivante, précédente : équipes, canaux, messages, saisie, panneau de droite"],
+      [["↑", "↓"], "Dans la liste des canaux : passer d’une ligne à l’autre"],
       [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
     ],
   },
@@ -4448,6 +4584,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
       [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
       [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
+      [[key("⌘ ⇧ V", "Ctrl Maj V")], "Coller sans mise en forme"],
       [["@"], "Mentionner quelqu’un"],
       [[":pou"], "Proposer des emojis, ici 👍"],
     ],
@@ -4588,6 +4725,8 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
 const gaveUpChannels = new Set<string>();
 /** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
 const RECHERCHE = "Recherche d’une salle Visio déjà associée…";
+/** Le temps de lire `RECHERCHE` : dit plus tôt, le résultat la couperait (#1870). */
+const RECHERCHE_LUE_MS = 2500;
 
 /**
  * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
@@ -4641,10 +4780,15 @@ export function VisioDialog() {
   // seulement quand la fenêtre a attendu. Le paragraphe visible n’est pas une région `status` :
   // montée avec son texte, elle n’est pas toujours lue, ou l’est deux fois (#1474).
   const waited = useRef(false);
+  /** Quand la recherche a été dite ; 0 : elle a fini avant. */
+  const searchSaidAt = useRef(0);
   useEffect(() => {
     if (!waiting) return;
     waited.current = true;
-    const dit = window.setTimeout(() => announce(RECHERCHE), 500);
+    const dit = window.setTimeout(() => {
+      searchSaidAt.current = Date.now();
+      announce(RECHERCHE);
+    }, 500);
     return () => window.clearTimeout(dit);
   }, [waiting]);
   // Un résultat se dit une fois : la salle qui arrive met fin à l’attente et se dit, lue ou pas ;
@@ -4654,8 +4798,16 @@ export function VisioDialog() {
   useEffect(() => {
     if (waiting || !waited.current || result === null || said.current === result) return;
     if (said.current !== null && !room) return;
-    said.current = result;
-    announce(result);
+    // Un autre résultat qui arrive pendant ce délai prend la place du premier ; la fenêtre fermée,
+    // rien ne se dit plus.
+    const dit = window.setTimeout(
+      () => {
+        said.current = result;
+        announce(result);
+      },
+      Math.max(0, searchSaidAt.current + RECHERCHE_LUE_MS - Date.now()),
+    );
+    return () => window.clearTimeout(dit);
   }, [result, waiting, room]);
   // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
   // de « Fermer », premier bouton de la fenêtre.

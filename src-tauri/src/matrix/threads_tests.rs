@@ -23,7 +23,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, user_id};
+use super::session_tests::{Bench, PATIENCE, open_for, user_id};
 
 /// Le salon du faux serveur, déjà rejoint par l'utilisateur.
 pub(super) const ROOM: &str = "!fils-essai:localhost";
@@ -152,7 +152,7 @@ async fn thread_requests(server: &MatrixMockServer) -> usize {
 /// « Mes fils » tels que l'interface les reçoit, une fois la passe sur les
 /// salons finie.
 pub(super) async fn participated(bench: &Bench) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let update = serde_json::to_value(bench.service.clone().participated_threads().await.unwrap()).unwrap();
         if update["loading"] == json!(false) {
@@ -304,7 +304,7 @@ async fn accuse_de_lecture_du_canal() {
 
     // Le canal affiché jusqu'à son dernier message, puis lu.
     let timeline = bench.service.timeline(ROOM, None).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let shown: Vec<String> =
             timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
@@ -565,7 +565,7 @@ async fn thread_served(server: &MatrixMockServer, root: &str, newest_first: Vec<
 /// Messages de la timeline d'un fil, une fois `count` messages affichés.
 async fn thread_shown(bench: &Bench, root: &str, count: usize) {
     let timeline = bench.service.timeline(ROOM, Some(root)).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let shown = timeline.items().await.iter().filter(|item| item.as_event().is_some()).count();
         if shown == count {
@@ -686,7 +686,7 @@ async fn fil_plus_long_qu_une_page() {
         .await;
 
     let timeline = bench.service.timeline(ROOM, Some(ROOT_LONG)).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let shown: Vec<String> =
             timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
@@ -762,7 +762,7 @@ async fn fil_troue_par_la_synchronisation() {
     let expected: Vec<String> =
         std::iter::once(ROOT_GAP.to_owned()).chain((1..=5).map(|i| format!("$reponse-trouee-{i}"))).collect();
     let timeline = bench.service.timeline(ROOM, Some(ROOT_GAP)).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let shown: Vec<String> =
             timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
@@ -906,7 +906,7 @@ async fn mes_fils_d_un_canal_arrive_pendant_la_recherche() {
     liste("arrive-apres", ailleurs).mount(server.server()).await;
 
     bench.service.clone().participated_threads().await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while thread_requests(&server).await == 0 {
         assert!(Instant::now() < deadline, "recherche jamais partie");
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -991,7 +991,7 @@ async fn tous_les_fils_des_canaux_de_l_equipe() {
         .await;
     let salons = vec![ROOM.to_owned(), REFUSE.to_owned()];
     bench.service.clone().all_threads(salons).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     let update = loop {
         if let Some(update) = bench.emitted("all-threads").pop().filter(|update| update["loading"] == json!(false)) {
             break update;

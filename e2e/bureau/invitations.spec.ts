@@ -76,6 +76,7 @@ test("« Refuser » retire l'invitation ; la section disparaît avec la dernièr
   // L'app revient au canal général, prête à écrire : le focus n'est pas perdu avec le bouton.
   await expect(titre(page)).toHaveText("#général");
   await expect(saisie(page)).toBeFocused();
+  await expect(page.locator(".live-region")).toHaveText("Invitation refusée.");
   // L'autre invitation attend toujours.
   await expect(rangees(page, "Invitations")).toHaveCount(1);
 

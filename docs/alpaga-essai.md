@@ -2,7 +2,7 @@
 
 « Alpaga Essai » est une seconde application, pour les équipes qui développent Alpaga. Elle ouvre un compte Matrix qui n’est pas sur Tchap. Elle a ses propres données : votre Alpaga habituel reste connecté à Tchap, et les deux peuvent être ouvertes ensemble.
 
-Il vous faut l’adresse du serveur, votre identifiant, votre mot de passe et la clé de récupération de ce compte. S’il est neuf, ouvrez-le d’abord dans Element et activez-y la récupération : Alpaga ne crée pas la clé.
+Il vous faut l’adresse du serveur, votre compte sur ce serveur et sa clé de récupération. S’il est neuf, ouvrez-le d’abord dans Element et activez-y la récupération : Alpaga ne crée pas la clé.
 
 ## Installer
 
@@ -15,7 +15,12 @@ Depuis la version 0.4.31-essai.2, l’application propose elle-même les version
 ## Se connecter
 
 1. Sous « Votre compte n’est pas sur Tchap ? », choisissez « Autre serveur ».
-2. Remplissez « Adresse du serveur » (par exemple `https://matrix.exemple.fr`), « Identifiant » et « Mot de passe », puis « Se connecter ». N’utilisez pas ici le mot de passe de votre compte Tchap.
+2. Remplissez « Adresse du serveur » (par exemple `https://matrix.exemple.fr`).
+3. Connectez-vous de l’une de ces deux façons :
+   - **Avec un mot de passe.** Remplissez « Identifiant » et « Mot de passe », puis « Se connecter ». N’utilisez pas ici le mot de passe de votre compte Tchap.
+   - **Par le navigateur**, si votre compte n’a pas de mot de passe. Choisissez « Se connecter par le navigateur », terminez sur la page du serveur, puis acceptez d’ouvrir Alpaga Essai.
+
+Si le serveur ne propose pas l’une de ces façons, l’écran le dit : essayez l’autre.
 
 ## Vérifier la session
 
@@ -32,7 +37,6 @@ Sur Tchap, un antivirus analyse chaque fichier avant qu’il n’arrive. Un autr
 
 ## Ce qui ne marche pas encore
 
-- **Connexion par le navigateur** : seul le mot de passe est accepté. Un compte qui n’en a pas ne peut pas entrer.
 - **Téléphone** : « Autre serveur » n’existe que sur ordinateur.
 
 Une gêne, un message illisible ? Ouvrez un [ticket](https://github.com/SocialGouv-OpenSource/alpaga/issues), sans y écrire l’adresse du serveur ni un nom de compte.

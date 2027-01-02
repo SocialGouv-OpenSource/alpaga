@@ -1,7 +1,7 @@
 // Mention en cours de saisie dans la zone de saisie (#22, #504).
 
 import { describe, expect, it } from "vitest";
-import { filterPeople, mentionQuery, mentionRanges } from "./mentions";
+import { channelQuery, distinctLabel, filterPeople, mentionQuery, mentionRanges, withMentions } from "./mentions";
 
 const at = (text: string) => mentionQuery(text, text.length);
 
@@ -25,6 +25,72 @@ describe("mentionQuery", () => {
     expect(at("@Marie Dupont !")).toBeNull();
     expect(at("@Marie Dupont :")).toBeNull();
     expect(at("@Marie, tu")).toBeNull();
+  });
+});
+
+describe("channelQuery (#1812)", () => {
+  const channelAt = (text: string) => channelQuery(text, text.length);
+
+  it("suit ce qui est tapé depuis « # », dès une lettre", () => {
+    expect(channelAt("Voir #gen")).toEqual({ start: 5, query: "gen" });
+    expect(channelAt("#équipe-pro")).toEqual({ start: 0, query: "équipe-pro" });
+    expect(channelAt("(#veille num")).toEqual({ start: 1, query: "veille num" });
+  });
+
+  it("laisse les titres, les numéros et les adresses", () => {
+    for (const text of ["#", "# ", "# Titre", "## Titre", "##titre", "ticket #12", "page#accueil", "https://exemple.fr/#accueil"])
+      expect(channelAt(text), text).toBeNull();
+  });
+
+  it("s’arrête à une espace finale, une ponctuation ou un retour à la ligne", () => {
+    for (const text of ["#gen ", "#gen, voir", "#gen\nsuite"]) expect(channelAt(text), text).toBeNull();
+  });
+});
+
+describe("canal cité (#1812)", () => {
+  const href = "https://matrix.to/#/!salon:exemple.fr?via=exemple.fr&via=exemple.org";
+  const general = { label: "#général", href };
+  const marie = { label: "@Marie", userId: "@marie:exemple.fr" };
+
+  it("part en lien, avec « #nom » dans le texte, et ne notifie personne", () => {
+    expect(withMentions("Voir #général.", [general])).toEqual({
+      markdown: `Voir [\\#général](<${href}>).`,
+      mentions: { plain: "Voir #général.", userIds: [], room: false },
+    });
+    expect(withMentions("@Marie, voir #général", [general, marie]).mentions?.userIds).toEqual(["@marie:exemple.fr"]);
+  });
+
+  it("ni dans le code, ni sans avoir été choisi", () => {
+    expect(withMentions("`#général`", [general]).mentions).toBeNull();
+    expect(withMentions("#général", []).mentions).toBeNull();
+  });
+});
+
+describe("canaux du même nom dans un message (#1910)", () => {
+  const un = { label: "#général", href: "https://matrix.to/#/!un:exemple.fr?via=exemple.fr" };
+  const deux = "https://matrix.to/#/!deux:exemple.fr?via=exemple.fr";
+  const typed = "[#général](https://matrix.to/#/!tape:exemple.fr)";
+
+  it("le second reçoit un texte à lui, et chacun garde son lien", () => {
+    const label = distinctLabel("#général", deux, "Voir #général et ", [un]);
+    expect(label).toBe("#général (2)");
+    const { markdown } = withMentions(`Voir #général et ${label}.`, [un, { label, href: deux }]);
+    expect(markdown).toBe(`Voir [\\#général](<${un.href}>) et [\\#général (2)](<${deux}>).`);
+    expect(distinctLabel("#général (Studio)", deux, "#général (Studio)", [{ ...un, label: "#général (Studio)" }])).toBe("#général (Studio, 2)");
+  });
+
+  it("le même canal cité deux fois, ou un choix effacé, ne prend pas de numéro", () => {
+    expect(distinctLabel("#général", "https://matrix.to/#/!un:exemple.fr", "#général", [un])).toBe("#général");
+    expect(distinctLabel("#général", deux, "Voir ", [un])).toBe("#général");
+    expect(distinctLabel("#général", deux, "#général et #général (2)", [un, { label: "#général (2)", href: deux }])).toBe("#général (2)");
+  });
+
+  it("un lien tapé à la main garde son adresse à côté du canal choisi", () => {
+    const text = `${typed} et #général`;
+    expect(withMentions(text, [un]).markdown).toBe(`${typed} et [\\#général](<${un.href}>)`);
+    expect(mentionRanges(text, [un])).toEqual([[text.length - 8, text.length]]);
+    const inside = "[voir #général ici](https://exemple.fr)";
+    expect(withMentions(inside, [un])).toEqual({ markdown: inside, mentions: null });
   });
 });
 

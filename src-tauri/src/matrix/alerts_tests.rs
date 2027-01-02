@@ -135,7 +135,7 @@ async fn banner(bench: &Bench, room_id: &str, content: Value) -> bool {
 /// juge à jour : le moteur la recalcule un quart de seconde après les
 /// changements.
 async fn rooms_when(bench: &Bench, ready: impl Fn(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
         if ready(&rooms) {

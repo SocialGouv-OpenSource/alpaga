@@ -201,7 +201,7 @@ L'interface dispose de 65 commandes, dont les deux de « Mes fils » (#59), les 
 - **Liens épinglés.** Seulement en `https:` ou `http:`. Le titre et l'adresse sont échappés dans le HTML envoyé (test : `pinned_link_title_cannot_inject_html`).
 - **Moteur d'IA (ordinateur, #1019).** `iterion_state` et `iterion_install` ne prennent aucun paramètre : la page ne choisit ni l'adresse du téléchargement, ni le fichier, ni ce qui est lancé. Le moteur télécharge le binaire d'iterion épinglé dans `iterion/pin.rs`, le refuse s'il n'a pas la taille et l'empreinte SHA-384 attendues, et le lance pour lire sa version, avec un environnement réduit à quelques variables du système, dans un dossier où un `.env` vide l'empêche de charger ceux du poste. Pour une synthèse (#1021), le moteur le lance aussi sur un workflow, avec en plus l'adresse et la clé du service dans son environnement : voir « Synthèse, exécution » plus haut. Rien ne confine ce programme : voir E5 dans [modele-de-menaces.md](modele-de-menaces.md). Essais : `iterion::desktop::tests`, `iterion::desktop::workflow::tests`.
 - **Serveur d'identité.** Son adresse est fixe : celui de Tchap. Une adresse e-mail n'y part que sous forme d'empreinte SHA-256, salée par le serveur.
-- **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Avec Tchap, le moteur ouvre la page de connexion du serveur dans le navigateur ; Alpaga ne voit jamais le mot de passe. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), ou présente d'office dans la version d'essai « Alpaga Essai », permet de se connecter à un autre serveur Matrix : dans ce cas seulement, le mot de passe est tapé dans l'app et envoyé à ce serveur, en HTTPS (sauf sur cet ordinateur). Alpaga ne le garde pas et ne l'écrit pas au journal.
+- **Serveur de connexion.** Il est choisi dans la liste des serveurs Tchap de l'écran de connexion (`servers.ts`). Le moteur ne revérifie pas ce choix, ce qui est sans conséquence : la commande est refusée quand une session est déjà ouverte. Avec Tchap, le moteur ouvre la page de connexion du serveur dans le navigateur ; Alpaga ne voit jamais le mot de passe. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), ou présente d'office dans la version d'essai « Alpaga Essai », permet de se connecter à un autre serveur Matrix, en HTTPS (sauf sur cet ordinateur), de deux façons : par la page de ce serveur, dans le navigateur, comme avec Tchap (#1856) ; ou par mot de passe. Dans ce dernier cas seulement, le mot de passe est tapé dans l'app et envoyé à ce serveur. Alpaga ne le garde pas et ne l'écrit pas au journal.
 
 ### Écran, micro, caméra et dictée dans un onglet
 
@@ -258,7 +258,7 @@ Cela ne ferme pas tout :
 
 **Un poste peut demander à garder la clé lui-même, sans compte** : `"sans_compte": true` dans la configuration de la source, par exemple `grist.json`. C'est fait pour un écran partagé, où aucun compte n'est ouvert. Avant la saisie, les réglages le disent.
 
-- **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion par le navigateur, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne s'efface, et une page qui s'ouvre ne montre rien. Une page déjà ouverte garde ce qu'elle montrait jusqu'à sa prochaine lecture. Une connexion par mot de passe, à un autre serveur, ne se voit qu'une fois le compte ouvert : jusque-là, la clé sert encore.
+- **Quand elle sert** : seulement s'il est sûr qu'aucun compte n'est ouvert. Au lancement, pendant une connexion par le navigateur, ou après une session perdue, on ne sait pas : rien ne se lit, rien ne s'efface, et une page qui s'ouvre ne montre rien. Une page déjà ouverte garde ce qu'elle montrait jusqu'à sa prochaine lecture. Une connexion à un autre serveur ne se voit pas dès le départ : par mot de passe, une fois le compte ouvert ; par le navigateur, quand sa page s'ouvre. Jusque-là, la clé sert encore.
 - **Quand elle s'efface** : dès qu'un compte s'ouvre, avec les données gardées. Une page déjà ouverte cesse de les montrer, et une lecture en cours s'arrête. Si l'app est quittée avant la fin, l'effacement reprend au lancement suivant. Si le fichier qui dit à qui est la clé ne se lit pas à ce moment-là, un antivirus le tient par exemple, Alpaga ne montre rien, le relit pendant une minute environ, puis toutes les dix minutes, et le note au journal.
 - **Ce qu'on perd** : plus aucune déconnexion ne l'efface. Toute personne qui ouvre cette session de l'ordinateur voit les données, sans se connecter à Alpaga : « Ouvrir … », dans le menu, les montre même sur l'écran de connexion.
 - **Ce qui protège encore** : la session de l'ordinateur, le bouton « Supprimer la clé et les données lues », et la clé elle-même. Elle doit être celle d'un compte du service réservé à ce poste, en lecture seule, sur ce seul document.
@@ -333,13 +333,14 @@ Première analyse de `main` (`f4614c2b`) : 162 000 lignes, 485 signalements, don
 
 CodeQL est l'analyse statique de GitHub. Elle suit une donnée depuis son entrée (un message reçu, un lien, une valeur d'un événement) jusqu'à l'endroit où elle devient une faille : une commande, un chemin de fichier, une page. Le workflow « CodeQL » (`.github/workflows/codeql.yml`) lance trois analyses : TypeScript et JavaScript, Rust, et les workflows eux-mêmes.
 
-- **Quand** : à chaque commit sur `main`, chaque lundi, et à la demande (`gh workflow run codeql.yml`). Pas sur les PR ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à la fois. Seule une PR qui touche le workflow ou sa configuration l'essaie.
+- **Quand** : chaque nuit sur `main`, et à la demande (`gh workflow run codeql.yml`). Une alerte arrive donc jusqu'à un jour après la fusion (#1846) : « Avant une version », plus bas, dit comment ne pas l'attendre. Avant le 2 janvier 2027, c'était à chaque commit, et le suivant annulait souvent l'analyse. Pas sur les PR ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à la fois. Seule une PR qui touche le workflow ou sa configuration l'essaie.
+- **Une analyse de `main` commencée va au bout** : aucun envoi ne l'annule. Si elle échoue, le workflow ouvre le ticket « P1 — Analyse CodeQL de main en échec », et le ferme à la prochaine analyse réussie.
 - **Il ne bloque aucune fusion** : ce n'est pas une vérification exigée.
 - **Les résultats** se lisent dans l'onglet Security, « Code scanning ». Seules les personnes qui ont le droit d'écriture sur le dépôt les voient.
 - **Les requêtes** : la suite par défaut, plus `security-extended`. D'après la documentation de GitHub, cette suite ajoute des requêtes un peu moins précises et moins graves : elle peut signaler plus de faux positifs. Pas `security-and-quality` : la maintenabilité est l'affaire de Sonar.
 - **Ce qui est écarté** (`.github/codeql/codeql-config.yml`) : les copies de ruma et le code généré pour Android, comme dans Sonar, et les fichiers d'essais : ceux de Rust, ceux de `e2e/` (#1450) et ceux de l'interface, `src/**/*.test.ts` et `.test.tsx` (#1761). Un essai écrit dans le fichier du code qu'il éprouve reste analysé : un signalement s'y écarte à la main, avec le motif « used in tests ».
 - **Rust sans compilation** : c'est le mode `none`, le seul que CodeQL propose pour Rust. CodeQL télécharge quand même les dépendances, puis compile et lance leurs scripts de build et leurs macros. Le job n'a donc aucun secret, et son seul droit d'écriture est celui des alertes.
-- **Aucun cache** (`trap-caching: false`) : `main` en écrirait un à chaque commit, que seule l'analyse d'une PR relirait, dans les 10 Gio de caches du dépôt (#1223).
+- **Aucun cache** (`trap-caching: false`) : `main` en écrirait un à chaque analyse, que seule l'analyse d'une PR relirait, dans les 10 Gio de caches du dépôt (#1223).
 - **Durées**, mesurées le 26/12 sur toute une branche : Rust 14 min, TypeScript et JavaScript 1 min 16 s, les workflows 32 s.
 - **Le journal de la CI est public** : il ne donne que le nom des requêtes lancées, la même ligne qu'une requête ait trouvé quelque chose ou non.
 
@@ -351,6 +352,32 @@ Limites :
 - Ni le Kotlin de l'app Android, qui demanderait un build Gradle, ni les scripts shell, que CodeQL ne sait pas lire, ni le script Python ne sont analysés.
 - CodeQL lit notre code, pas celui des dépendances : leurs failles connues sont l'affaire de `audit.yml`.
 - Un signalement se vérifie avant de se corriger. Un faux positif s'écarte dans l'onglet Security, avec sa raison.
+
+**Avant une version** (#1846). ALPAGA analyse la tête de `main`, juste avant de préparer la PR de version :
+
+1. Lancer l'analyse. Elle prend de 12 à 17 minutes, plus l'attente d'une machine :
+
+   ```bash
+   gh workflow run codeql.yml -R SocialGouv-OpenSource/alpaga --ref main
+   ```
+
+2. Lire son commit et son résultat. Il faut `completed` et `success` :
+
+   ```bash
+   gh run list -R SocialGouv-OpenSource/alpaga --workflow codeql.yml --event workflow_dispatch --branch main --limit 1 --json headSha,status,conclusion,url
+   ```
+
+3. Lire les alertes ouvertes dans l'onglet Security : une analyse réussie peut en avoir trouvé.
+4. Une fois la version étiquetée, vérifier que rien d'autre n'est entré depuis l'analyse. La commande répond « rien d'autre » si seuls ont changé les numéros, le CHANGELOG, le guide (`docs/guide.md`), la recette (`docs/recette.md`) et les ajouts (`docs/ajouts/`) :
+
+   ```bash
+   git fetch origin main --tags
+   outils/version-seule.sh <commit analysé> vX.Y.Z && echo "rien d'autre" || echo "du code est entré après l'analyse"
+   ```
+
+Si l'analyse n'a pas réussi, ou si du code est entré après elle, les notes de la version le disent, avec le commit analysé.
+
+**Le tri des alertes.** QUALITE lit les alertes ouvertes chaque jour où l'équipe travaille, et les trie sous un jour. Aucun ticket ne les annonce : elles se lisent dans l'onglet Security, et ALPAGA les relit avant chaque version. Une alerte haute ou critique confirmée donne un correctif et une version. Une alerte ne se décrit jamais dans un ticket public : `SECURITY.md` dit où en parler.
 
 ### Failles connues des dépendances (2026-12-27)
 
@@ -431,6 +458,7 @@ Certains fichiers décident de la connexion, de la session, du chiffrement, des 
 - Sur une PR de version, le workflow « Chemins sensibles » l'écrit en commentaire. C'est un signalement : il n'empêche pas la fusion.
 - Pour `matrix.rs` et `lib.rs`, que presque chaque version touche, seules comptent les fonctions sensibles changées (connexion, reprise de session, vérification, bases locales), pas le fichier entier.
 - Mesuré sur les versions 0.4.0 à 0.4.12 : 9 versions sur 13 sont signalées.
+- Le contenu compte aussi, dans n'importe quel fichier (#1961) : une ligne ajoutée qui ouvre directement la base de la session, écrit un fichier ou garde quelque chose dans la page est signalée, avec son texte. Les essais et les commentaires ne comptent pas. Un signalement demande une relecture : il ne dit pas que la ligne est fautive.
 - Un fichier sensible nouveau s'ajoute à la liste dans la PR qui le crée. Un fichier renommé fait échouer la vérification de la liste, jusqu'à sa mise à jour.
 
 ## Revues

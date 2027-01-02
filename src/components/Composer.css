@@ -168,6 +168,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Personne citée et absente du canal (#1824), message peut-être déjà parti (#1962) : la phrase se lit en entier, le bouton reste à droite. */
+.composer-absent {
+  padding-right: 8px;
+  color: var(--text-2);
+}
+.composer-absent > svg {
+  color: var(--warn-text);
+}
+.composer-absent > .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.composer-absent .btn {
+  flex: none;
+}
 /* Modification sur place dans une zone étroite (panneau du fil) : Annuler et
    Enregistrer passent ensemble à la ligne, à droite ; l'aide se coupe avant. */
 .msg-edit .composer-bar {

@@ -13,6 +13,9 @@ const engine = vi.hoisted(() => ({
   /** La commande échoue, comme dans une app plus ancienne. */
   broken: false,
   sent: [] as string[][],
+  /** Les adresses ouvertes dans le navigateur, et comment la connexion finit. */
+  browsed: [] as string[],
+  ending: null as null | (() => void),
   /** Les serveurs Tchap demandés. */
   logins: [] as string[],
 }));
@@ -34,6 +37,12 @@ vi.mock("../lib/tauri", () => ({
         loginPassword: async (...args: string[]) => {
           engine.sent.push(args);
           throw "Identifiant ou mot de passe refusé par le serveur.";
+        },
+        loginBrowser: (address: string) => {
+          engine.browsed.push(address);
+          return new Promise<void>((_, reject) => {
+            engine.ending = () => reject("Connexion annulée.");
+          });
         },
       } as Record<string, unknown>,
       { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
@@ -93,7 +102,7 @@ describe("serveur Tchap retenu (#1336)", () => {
 describe("autre serveur (#1179)", () => {
   beforeEach(() => {
     (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
-    Object.assign(engine, { allowed: null, broken: false, sent: [] });
+    Object.assign(engine, { allowed: null, broken: false, sent: [], browsed: [], ending: null });
     localStorage.clear();
   });
   afterEach(() => act(async () => root.unmount()));
@@ -131,6 +140,48 @@ describe("autre serveur (#1179)", () => {
 
     await act(async () => button("Retour")!.click());
     expect(text()).toContain("Votre serveur Tchap");
+  });
+
+  it("par le navigateur (#1856) : l’adresse suffit, et un échec y ramène", async () => {
+    engine.allowed = { adresse: "" };
+    await show();
+    await act(async () => button("Autre serveur")!.click());
+    const browse = () => button("Se connecter par le navigateur")!;
+    expect(browse().disabled).toBe(true);
+    await fill("other-server", "https://matrix.exemple.test");
+    await fill("other-password", PASSWORD);
+    await act(async () => browse().click());
+    expect(engine.browsed).toEqual(["https://matrix.exemple.test"]);
+    expect(engine.sent).toEqual([]);
+    expect(field("other-password").value).toBe("");
+    expect(browse().disabled).toBe(true);
+
+    // La page s’ouvre : l’écran d’attente remplace celui-ci, puis la personne annule.
+    await act(async () => root.render(<p>En attente du navigateur…</p>));
+    await act(async () => root.render(<LoginScreen error="Connexion annulée." />));
+    await act(async () => engine.ending!());
+    expect(field("other-server").value).toBe("https://matrix.exemple.test");
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain("Connexion annulée.");
+
+    // De retour chez Tchap, ni cette erreur ni cette adresse ne restent.
+    await act(async () => button("Retour")!.click());
+    expect(text()).toContain("Votre serveur Tchap");
+    expect(text()).not.toContain("Connexion annulée.");
+    await act(async () => root.unmount());
+    await show();
+    expect(text()).toContain("Votre serveur Tchap");
+  });
+
+  it("par le navigateur, un refus avant la page se lit sur place", async () => {
+    engine.allowed = { adresse: "https://matrix.exemple.test" };
+    await show();
+    await act(async () => button("Autre serveur")!.click());
+    await act(async () => button("Se connecter par le navigateur")!.click());
+    await act(async () => engine.ending!());
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain("Connexion annulée.");
+    expect(button("Se connecter par le navigateur")!.disabled).toBe(false);
+    expect(document.activeElement).toBe(field("other-server"));
+    await act(async () => button("Retour")!.click());
   });
 });
 

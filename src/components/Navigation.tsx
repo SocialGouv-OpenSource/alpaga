@@ -3,10 +3,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { unreadDigests } from "../lib/digest";
+import { onChannelListKey, useChannelList } from "../lib/channellist";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, initials, plural, quietText } from "../lib/format";
 import {
+  canHide,
   channelById,
   announce,
   byName,
@@ -18,6 +20,8 @@ import {
   isExternal,
   logout,
   moveSection,
+  moveTeam,
+  placeTeam,
   openChannel,
   openMembers,
   openFiles,
@@ -26,6 +30,7 @@ import {
   stopDoNotDisturb,
   openMentions,
   openPanel,
+  undecided,
   firstTeam,
   OTHER_TEAM,
   placeChannel,
@@ -40,6 +45,7 @@ import {
   type HeldPlace,
   type SectionSort,
   setChannelUnread,
+  setConversationHidden,
   setState,
   showDigest,
   showThreads,
@@ -78,6 +84,7 @@ import {
   IconMessage,
   IconMore,
   IconPen,
+  IconSend,
   IconPlus,
   IconSearch,
   IconSettings,
@@ -105,6 +112,28 @@ export function TeamRail() {
   const teamId = useStore((s) => s.teamId);
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
   const waiting = useThreads(teamsWithUnreadThreads);
+  // Équipe glissée (#1816), et où elle irait : avant une équipe, ou à la fin (`before` nul).
+  // Au clavier : « Monter » et « Descendre », dans le menu de l’équipe.
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ over: string; after: boolean } | null>(null);
+  const ids = teams.map((t) => t.id);
+  const beforeOf = (at: { over: string; after: boolean }) => (at.after ? (ids[ids.indexOf(at.over) + 1] ?? null) : at.over);
+  /** Lâchée là, elle ne bougerait pas. */
+  const still = (at: { over: string; after: boolean }) => {
+    const before = beforeOf(at);
+    return dragged === before || (!!dragged && (ids[ids.indexOf(dragged) + 1] ?? null) === before);
+  };
+  const release = () => {
+    setDragged(null);
+    setDrop(null);
+  };
+  // Sa rangée change de place dans la page : si elle avait le focus, elle le reprend.
+  const placed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = placed.current;
+    placed.current = null;
+    if (id && focusLost()) document.querySelector<HTMLElement>(`[data-team="${CSS.escape(id)}"]`)?.focus();
+  }, [teams]);
 
   return (
     <nav className="rail" aria-label="Équipes">
@@ -116,10 +145,45 @@ export function TeamRail() {
           const mentions = inside.reduce((n, c) => n + mentionCount(c), 0);
           // Ou un de « Mes fils » qui attend dans cette équipe, et qu’on ne voit pas d’ici (#1643).
           const unread = inside.some((c) => c.unread || c.invited) || waiting.has(t.id);
+          const mark = drop?.over === t.id && (drop.after ? " drop-after" : " drop-before");
           return (
-            <div key={t.id} role="listitem">
+            <div
+              key={t.id}
+              role="listitem"
+              className={`rail-slot${mark || ""}${dragged === t.id ? " dragging" : ""}`}
+              onDragOver={(e) => {
+                if (!dragged || t.id === OTHER_TEAM || !e.dataTransfer.types.includes(TEAM_DRAG_TYPE)) return;
+                const box = e.currentTarget.getBoundingClientRect();
+                const at = { over: t.id, after: e.clientY > box.top + box.height / 2 };
+                if (still(at)) return setDrop(null);
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                setDrop((cur) => (cur?.over === at.over && cur.after === at.after ? cur : at));
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                setDrop((cur) => (cur?.over === t.id ? null : cur));
+              }}
+              onDrop={(e) => {
+                const id = e.dataTransfer.getData(TEAM_DRAG_TYPE);
+                const at = drop;
+                release();
+                if (!id || !at) return;
+                e.preventDefault();
+                if (document.activeElement?.getAttribute("data-team") === id) placed.current = id;
+                void placeTeam(id, beforeOf(at));
+              }}
+            >
               <button
                 type="button"
+                data-team={t.id}
+                draggable={CAN_DRAG && t.id !== OTHER_TEAM && teams.length > 1}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(TEAM_DRAG_TYPE, t.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  setDragged(t.id);
+                }}
+                onDragEnd={release}
                 className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
                 style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
                 aria-pressed={t.id === teamId}
@@ -372,6 +436,8 @@ function UserMenu() {
 /** Menu de l’équipe, sous son nom, comme dans Mattermost. */
 function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: string }) {
   const { open, setOpen, ref } = useMenu();
+  const at = useStore((s) => s.teams.findIndex((t) => t.id === teamId));
+  const last = useStore((s) => s.teams.length - 1);
   const pick = (action: () => void) => () => {
     setOpen(false);
     action();
@@ -409,6 +475,32 @@ function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: st
             <IconSettings />
             Paramètres de l’équipe
           </button>
+          {/* Sa place dans la colonne des équipes (#1816). Aux extrémités, le choix reste dans le
+              menu, estompé, comme pour une section (#172). */}
+          {last > 0 && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                aria-disabled={at <= 0 || undefined}
+                onClick={at <= 0 ? undefined : pick(() => moveTeam(teamId, -1))}
+              >
+                <IconArrowUp />
+                <span>Monter l’équipe</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                aria-disabled={at >= last || undefined}
+                onClick={at >= last ? undefined : pick(() => moveTeam(teamId, 1))}
+              >
+                <IconArrowDown />
+                <span>Descendre l’équipe</span>
+              </button>
+            </>
+          )}
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("mark-all-read", teamId))}>
             <IconCheck />
@@ -467,7 +559,8 @@ export function buildSections(
   unreadFirst: UnreadFirst | null = null,
   sorts: Record<string, SectionSort> = {},
 ) {
-  const visible = channels.filter((c) => inTeam(c, teamId));
+  // Masquée de la liste (#1825) : elle se retrouve par « Aller à… ».
+  const visible = channels.filter((c) => inTeam(c, teamId) && !c.hidden);
   const invites = visible.filter((c) => c.invited);
   const unread = unreadFirst
     ? visible.filter((c) => !c.invited && (unreadFirst.held[c.id] ?? isUnread(c)))
@@ -532,6 +625,8 @@ export function placementOf(c: Channel, sections: Section[]): Placement {
 
 /** Type des données d’un canal glissé (#743) : rien d’autre, ni fichier ni texte, ne se dépose. */
 const DRAG_TYPE = "application/x-alpaga-canal";
+/** Une équipe glissée dans sa colonne (#1816). */
+const TEAM_DRAG_TYPE = "application/x-alpaga-equipe";
 
 /**
  * Où va un canal glissé sur une section (#743), ou `null` si elle ne le prend pas : ni
@@ -636,6 +731,16 @@ const focusLost = () => !document.activeElement || document.activeElement === do
 let refocusRow: { id: string; until: number; main?: boolean } | null = null;
 
 /**
+ * La rangée voisine de celle d’un canal, qui reprend le focus quand il sort de la liste (#1825) :
+ * la suivante, sinon la précédente.
+ */
+function neighbourRow(id: string): string | null {
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-row]")].map((row) => row.dataset.row ?? "");
+  const at = rows.indexOf(id);
+  return at < 0 ? null : (rows[at + 1] ?? rows[at - 1] ?? null);
+}
+
+/**
  * Glisser une rangée (#743) : à la souris ou au pavé, pas au doigt, où l'appui long d'iOS la
  * soulèverait. Au clavier comme au doigt, « Ranger dans » fait la même chose.
  */
@@ -702,6 +807,7 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         // dans le menu « … » de la rangée.
         ref={main}
         data-row={c.id}
+        data-stop={`canal:${c.id}`}
         draggable={CAN_DRAG && !c.invited}
         onDragStart={(e) => {
           e.dataTransfer.setData(DRAG_TYPE, c.id);
@@ -965,10 +1071,32 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
         </span>
         Notifications…
       </button>
+      {!c.invited && <div className="menu-sep" />}
+      {/* On n’en sort pas : elle revient au message suivant (#1825). */}
+      {canHide(c) && (
+        <button
+          type="button"
+          role="menuitem"
+          className="menu-item"
+          onClick={() => {
+            const next = neighbourRow(c.id);
+            onClose();
+            void setConversationHidden(c.id, true);
+            // Après le menu, qui cherche la rangée masquée et ne la trouve pas.
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                if (next && focusLost()) document.querySelector<HTMLElement>(`[data-row="${CSS.escape(next)}"]`)?.focus();
+              }),
+            );
+          }}
+        >
+          <span className="menu-check" />
+          Masquer de la liste
+        </button>
+      )}
       {/* Après une confirmation, qui dit comment revenir (#604). */}
       {!c.invited && (
         <>
-          <div className="menu-sep" />
           <button
             type="button"
             role="menuitem"
@@ -1052,7 +1180,10 @@ function SectionMenu({ id, name, shown, custom }: { id: string; name: string; sh
               role="menuitemradio"
               aria-checked={choice.sort === sort}
               className="menu-item"
-              onClick={pick(() => setSectionSort(id, choice.sort))}
+              onClick={pick(() => {
+                setSectionSort(id, choice.sort);
+                announce(`Section « ${name} » triée ${choice.label.toLowerCase()}.`);
+              })}
             >
               <span className="menu-check">{choice.sort === sort && <IconCheck />}</span>
               {choice.label}
@@ -1176,6 +1307,7 @@ function TeamInviteRow({ invite }: { invite: TeamInvite }) {
       <button
         type="button"
         className="srow unread"
+        data-stop={`equipe:${invite.id}`}
         aria-label={`Équipe ${invite.name}, invitation à rejoindre`}
         title={invite.topic || invite.name}
         onClick={() => openModal("team-invite", invite.id)}
@@ -1227,6 +1359,7 @@ export function Sidebar() {
   // La zone Favoris s’ouvre au-dessus des autres sections : la liste défile d’autant, pour que la
   // section visée ne glisse pas sous le pointeur, puis revient.
   const scroller = useRef<HTMLDivElement>(null);
+  useChannelList(scroller);
   const zonesOpen = !!dragged && zones;
   useLayoutEffect(() => {
     const box = scroller.current;
@@ -1269,6 +1402,7 @@ export function Sidebar() {
   // La Synthèse (#1022) n’a sa ligne qu’une fois activée.
   const digestOn = useStore((st) => st.digest.enabled);
   const freshDigests = useStore((st) => unreadDigests(st.digest));
+  const scheduled = useStore((st) => st.scheduled);
   const quick = [
     ...(digestOn
       ? [
@@ -1335,6 +1469,21 @@ export function Sidebar() {
       page: false,
       onClick: () => openPanel("reminders"),
     },
+    // Messages à envoyer plus tard (#1776) : seulement s’il y en a.
+    ...(scheduled.length
+      ? [
+          {
+            key: "scheduled",
+            label: "Programmés",
+            icon: <IconSend />,
+            count: undecided(scheduled),
+            unread: plural(undecided(scheduled), "à décider", "à décider"),
+            active: s.rhs?.kind === "scheduled",
+            page: false,
+            onClick: () => openPanel("scheduled"),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -1370,12 +1519,18 @@ export function Sidebar() {
         </button>
       </div>
       {/* Pendant le geste, pas d’ancrage du défilement par le navigateur : il compterait double. */}
-      <div className="side-scroll" ref={scroller} style={zones ? { overflowAnchor: "none" } : undefined}>
+      <div
+        className="side-scroll"
+        ref={scroller}
+        onKeyDown={onChannelListKey}
+        style={zones ? { overflowAnchor: "none" } : undefined}
+      >
         <div role="list">
           {quick.map((q) => (
             <div key={q.key} role="listitem">
               <button
                 type="button"
+                data-stop={`vue:${q.key}`}
                 className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
                 aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
                 aria-current={q.page && q.active ? "page" : undefined}
@@ -1437,6 +1592,7 @@ export function Sidebar() {
                   <button
                     type="button"
                     className="section-toggle"
+                    data-stop={`section:${section.id}`}
                     aria-expanded={open}
                     onClick={() => toggleSection(section.id)}
                   >

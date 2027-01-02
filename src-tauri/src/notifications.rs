@@ -977,8 +977,8 @@ impl Alerts {
     }
 
     /// `reply` : la bannière d'un message. Un clic ouvre son canal, et son fil s'il
-    /// est dans un fil (#1646). Sur Mac seulement pour l'instant, on peut y répondre
-    /// sans ouvrir Alpaga (#967).
+    /// est dans un fil (#1646). Sur Mac (#967) et sous Windows (#1826), on peut y
+    /// répondre sans ouvrir Alpaga.
     fn banner(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
         let thread_root = reply.and_then(|reply| reply.thread_root.as_deref());
         #[cfg(test)]
@@ -998,7 +998,11 @@ impl Alerts {
         if !tauri::is_dev() {
             let link =
                 room_id.map_or_else(crate::matrix::app_link, |room_id| crate::matrix::room_link(room_id, thread_root));
-            match crate::toast::show(&app.config().identifier, title, body, &link, sound) {
+            let answer = reply.zip(room_id).map(|(reply, room_id)| {
+                let (app, room_id, root) = (app.clone(), room_id.to_owned(), reply.thread_root.clone());
+                move |typed: &str| send_reply(&app, room_id.clone(), root.clone(), typed)
+            });
+            match crate::toast::show(&app.config().identifier, title, body, &link, sound, answer) {
                 Ok(()) => {
                     self.flash();
                     return;
@@ -1518,7 +1522,7 @@ fn banner_thread(id: &str) -> Option<&str> {
 
 /// Le texte tapé dans le champ « Répondre », sans blancs autour ; rien s'il
 /// est vide.
-#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+#[cfg(any(all(any(target_os = "macos", windows), not(sans_tauri)), test))]
 fn reply_text(typed: &str) -> Option<String> {
     let text = typed.trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -1529,7 +1533,7 @@ fn reply_text(typed: &str) -> Option<String> {
 /// fois dans la file d'envoi, il suit son sort habituel (hors ligne, il part
 /// au retour du réseau). S'il n'y entre pas (session fermée, canal quitté),
 /// une bannière le dit et rend le texte : un clic ouvre le canal.
-#[cfg(all(target_os = "macos", not(sans_tauri)))]
+#[cfg(all(any(target_os = "macos", windows), not(sans_tauri)))]
 fn send_reply(app: &AppHandle, room_id: String, thread_root: Option<String>, typed: &str) {
     let Some(text) = reply_text(typed) else { return };
     let service = app.state::<std::sync::Arc<crate::matrix::MatrixService>>().inner().clone();
@@ -1906,6 +1910,7 @@ mod tests {
             name: kind.to_owned(),
             avatar: None,
             kind,
+            own_server_only: false,
             peer: None,
             external: None,
             encrypted: true,
@@ -1924,6 +1929,7 @@ mod tests {
             invited: false,
             order: 0,
             section: None,
+            hidden: false,
             aliases: Vec::new(),
             replaced_by: None,
         }

@@ -13,13 +13,63 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.37 — 2 janvier 2027
+
+- **Envoi.** Quand le serveur refuse un message après l’avoir accepté, Alpaga vous le dit, avec le nom du canal, même si vous en avez changé.
+  - Un message refusé par le serveur ne bloque plus les suivants. Vous pouvez le renvoyer ou le supprimer.
+  - Sur ordinateur, l’horloge à côté d’« Envoyer » programme votre message pour plus tard. Alpaga doit être ouvert à l’heure choisie ; sinon le message ne part pas, et Alpaga vous prévient.
+- **Saisie.** Tapez « # » et le début d’un nom pour citer un canal : Alpaga propose ceux de l’équipe ouverte d’abord, puis les autres, et le canal cité devient un lien. Citer un canal ne notifie personne.
+- **Équipes.** Vous pouvez choisir l’ordre des équipes dans la colonne de gauche, en les glissant ou avec « Monter l’équipe » et « Descendre l’équipe » dans le menu de l’équipe. Le téléphone suit cet ordre.
+- **Conversations privées.** « Masquer de la liste » retire une conversation sans la quitter : elle revient au message suivant, ou dès que vous l’ouvrez.
+- **Canaux.** Si le serveur ne répond pas pendant la création d’un canal, un second essai ouvre le canal déjà créé au lieu d’en créer un deuxième.
+- **Fils de discussion.** Une réponse lue dans un fil ouvert ne repasse plus en non lue quand l’horloge de l’ordinateur retarde.
+- **Accessibilité.** Quand vous supprimez un de vos messages au clavier, le focus reste sur ce message.
+  - Sous Windows, dans « Emoji », la grille n’est donnée aux lecteurs d’écran qu’une seconde après son affichage. Dans « Aller à… » et « Transférer le message », la ligne choisie suit le résultat sur lequel se pose le lecteur d’écran. Nous ne savons pas encore si cela règle la saisie avec le Narrateur.
+- **Android.** Un tiroir ou une fenêtre rouvert aussitôt après sa fermeture se ferme de nouveau avec le bouton Retour, sans mettre Alpaga en arrière-plan.
+- **Version terminal.** Les messages s’affichent avec leur mise en forme : gras, listes, citations, code et tableaux.
+  - Un canal signale le fil qui a de nouvelles réponses.
+  - Ctrl+G ouvre le canal non lu suivant, Ctrl+T revient au canal précédent.
+
+## 0.4.36 — 2 janvier 2027
+
+- **Canaux.** Vous pouvez créer un forum depuis « Nouveau canal ». Les agents de Tchap peuvent le trouver, le rejoindre sans invitation et lire tous ses messages ; sur le serveur Intradef, seuls les agents de ce serveur le peuvent. Un forum n’est pas chiffré : n’y écrivez rien de confidentiel.
+- **Saisie.** Vous pouvez coller un tableau de tableur ou un texte mis en forme, et garder sa mise en forme. Pour coller le texte seul, faites Ctrl Maj V, ou ⌘ ⇧ V sur Mac.
+  - Une liste à plusieurs niveaux, collée depuis Word par exemple, garde ses niveaux.
+  - Tapez « @ » et au moins deux lettres pour citer aussi une personne que vous connaissez et qui n’est pas dans le canal. Alpaga vous dit qu’elle ne recevra pas de notification, et vous propose de l’inviter si vous en avez le droit.
+- **Recherche.** Dans le panneau de recherche, « Fichiers » trouve un fichier par un mot de son nom ou de sa légende, dans tous vos canaux. Un clic vous mène au message qui le porte. Au téléphone, la recherche ne porte que sur les messages chargés sur l’appareil.
+- **Connexion.** Seulement sur un poste réglé pour un autre serveur que Tchap : l’écran « Autre serveur » propose aussi « Se connecter par le navigateur ». Rien ne change pour Tchap.
+- **Fils de discussion.** Un fil que vous venez de lire ne reste plus marqué non lu quand l’horloge de l’ordinateur retarde.
+- **Accessibilité.** Dans « Réunion Visio », Alpaga attend un moment avant d’annoncer le résultat de la recherche aux lecteurs d’écran, pour laisser finir l’annonce précédente.
+- **Version terminal.** Un message reçu garde ses tabulations et le retrait de ses lignes.
+  - Dans iTerm2, WezTerm, Ghostty, kitty et foot, Alpaga demande au terminal une notification du système quand on vous mentionne, sans le texte du message.
+
+## 0.4.35 — 2 janvier 2027
+
+- **Mise à jour sur Mac.** Si Alpaga reste figé après « Installer et redémarrer », forcez-le à quitter, puis rouvrez-le : la nouvelle version est déjà installée. Cette version change la façon dont Alpaga se relance. La mise à jour qui l’installe peut encore se figer ; nous saurons à la suivante si le blocage a disparu.
+- **Fils de discussion.** Vous pouvez suivre un fil sans y écrire, ou cesser de le suivre, sur ordinateur comme au téléphone. Le choix est gardé avec votre compte.
+  - « Tous les fils » n’attend plus que vous ouvriez vos canaux : il montre les 20 fils les plus récemment actifs de chaque canal de l’équipe ouverte.
+- **Messages.** « @room » dans un canal d’au moins 20 membres vous demande confirmation avant de prévenir tout le monde.
+- **Affichage.** Dans « Brouillons », « Enregistrés » et « Rappels », un nom long ne passe plus sous le bouton de droite.
+  - Un clic sur la poignée d’un panneau, sans glisser, ne fait plus oublier la largeur que vous aviez choisie.
+  - Au téléphone, la ligne « … écrit » ne cache plus le dernier message.
+- **Accessibilité sous Windows.** Dans « Aller à… », « Transférer le message » et « Emoji », le champ est devenu un simple champ de texte, et le résultat choisi est annoncé avec son rang. Avec le Narrateur, la saisie passe maintenant dans « Aller à… » et « Transférer le message », mais elle se bloque après deux ouvertures de « Emoji » : écrivez alors une lettre dans la zone de saisie du canal pour la débloquer. La correction est en cours (constat du 2 janvier).
+- **Version terminal.** « N » dans la liste crée un canal.
+  - Un message envoyé depuis un appareil non vérifié est signalé.
+  - Une tabulation collée s’affiche.
+
 ## 0.4.34 — 1er janvier 2027
 
 - **Fils de discussion.** Sur ordinateur, le fil ouvert à droite reste affiché quand vous changez de canal : il se ferme par sa croix, ou quand vous ouvrez un autre fil ou un autre panneau.
   - « Fils de discussion » ne montre plus que les fils de l’équipe ouverte et de vos conversations privées ; un point signale les fils qui attendent dans une autre équipe.
+- **Messages.** Sur ordinateur, « Nouveau message » vous permet d’écrire à plusieurs personnes à la fois : Alpaga crée un canal chiffré avec elles, et le rouvre la fois suivante.
+  - Sous un lien vers un message, vous voyez qui l’a écrit, dans quel canal, et le début de son texte. Un clic vous y mène.
+  - Un message chiffré par un appareil que son propriétaire n’a pas vérifié porte une marque grise, sur ordinateur comme au téléphone.
+  - Quand une personne lit plus loin dans un canal, sa pastille « Lu par » descend jusqu’au nouveau message.
+- **Liste des canaux.** Sur ordinateur, sa largeur se règle : glissez sa limite avec la conversation, ou utilisez « Rétrécir » et « Élargir » dans « Apparence ». Un double clic rend la largeur de départ.
+- **Notifications.** « Me prévenir seulement à ces heures », dans « Notifications », limite les bannières et le son aux jours et aux heures que vous choisissez. Le réglage est éteint par défaut.
 - **Images.** Sur ordinateur, une flèche sous chaque image la replie, et « Replier les images », dans « Apparence », les replie toutes.
 - **Brouillons.** Quand le serveur est lent, le brouillon d’un premier message à quelqu’un ne retarde plus l’enregistrement de vos autres brouillons.
-- **Version terminal.** Alpaga rouvre l’équipe et le canal où vous étiez. Ctrl+J passe à la ligne, pour écrire un message de plusieurs lignes. Un message commencé n’est plus perdu si le terminal se ferme d’un coup.
+- **Version terminal.** Alpaga rouvre l’équipe et le canal où vous étiez. Ctrl+J passe à la ligne, pour écrire un message de plusieurs lignes. Un message commencé s’enregistre pendant la frappe, au plus tard deux secondes après un changement.
 
 ## 0.4.33 — 1er janvier 2027
 
@@ -28,7 +78,7 @@ de description à la version publiée.
   - Sur ordinateur, « Voir dans le canal », en haut d’un fil, ouvre le canal sur le message qui a lancé ce fil.
 - **Images.** Une image ouverte en grand se voit en entier, même plus haute que la fenêtre, sur ordinateur comme au téléphone. Sur Mac, les boutons de la fenêtre ne recouvrent plus le nom du fichier.
 - **Brouillons.** Le premier message d’une nouvelle conversation directe est gardé si Alpaga se ferme avant l’envoi : vous le retrouvez dans « Brouillons ».
-- **Recherche.** Sous Windows, avec le Narrateur, vous pouvez de nouveau taper dans « Aller à ou rechercher » (Ctrl K).
+- **Recherche.** Sous Windows, avec le Narrateur, Échap ferme « Aller à ou rechercher » (Ctrl K) au premier appui. La saisie y reste bloquée : la correction est en cours.
 - **Longs canaux.** Dans un canal dont vous avez remonté l’historique, les nouveaux messages s’affichent plus vite.
 - **En cas d’erreur.** Si une partie d’Alpaga rencontre une erreur, le reste continue de fonctionner, et « Réessayer » la réaffiche.
 - **Version terminal.** Choisissez un message, puis « o » ouvre son lien, « c » copie son texte et « l » copie le lien vers ce message.
