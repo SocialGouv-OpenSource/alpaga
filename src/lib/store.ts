@@ -88,6 +88,7 @@ import type {
   Draft,
   ErrorReports,
   EngineProgress,
+  FoundMessages,
   MacNeeds,
   Member,
   MemberRole,
@@ -169,6 +170,8 @@ export interface SearchFilters {
   before: string | null;
   after: string | null;
   on: string | null;
+  /** Des fichiers, par leur nom ou leur légende, au lieu des messages (#1829). */
+  files: boolean;
 }
 
 export const NO_FILTERS: SearchFilters = {
@@ -180,6 +183,7 @@ export const NO_FILTERS: SearchFilters = {
   before: null,
   after: null,
   on: null,
+  files: false,
 };
 
 export type Modal =
@@ -297,6 +301,9 @@ export interface RoomNotice {
 export interface Mentionable {
   people: Member[];
   canMentionRoom: boolean;
+  /** Pour inviter une personne citée qui n’y est pas (#1824), aux règles de la fenêtre « Inviter ». */
+  canInvite: boolean;
+  externalAllowed: boolean;
   loadedAt: number;
   /** `membersVersion` au chargement : une invitation, une arrivée, un départ ou un rôle changé le rend périmé. */
   version: number;
@@ -533,7 +540,7 @@ export interface State {
    * Derniers résultats de l’index de l’appareil (#672), pour les mots et le canal de `key`
    * (`indexKey`) : `searchHits` les ajoute aux messages chargés.
    */
-  indexHits: { key: string; hits: SavedMessage[] } | null;
+  indexHits: ({ key: string } & FoundMessages) | null;
   /**
    * Fichiers des canaux (#671), gardés pour la séance : rouvrir le panneau est immédiat.
    * `loading` : une page d’historique est en train de remonter.
@@ -1276,6 +1283,13 @@ function serverUnread(s: State, p: ParticipatedThread): boolean {
   const readAt = s.threadsRead[p.root.eventId];
   return readAt === undefined || readAt < (p.root.thread?.latestTs ?? 0);
 }
+
+/**
+ * Jusqu’où un fil lu à l’instant est lu : au moins sa dernière réponse connue. Elle porte l’heure
+ * du serveur : sur un ordinateur qui retarde, elle est dans le futur, et le fil resterait non lu.
+ */
+const threadReadAt = (s: State, rootId: string) =>
+  Math.max(Date.now(), ...s.participated.filter((p) => p.root.eventId === rootId).map((p) => p.root.thread?.latestTs ?? 0));
 
 /** Le plus récent de deux résumés d’un même fil (canal chargé, liste du serveur). */
 function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | null {
@@ -2041,7 +2055,7 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
       // Marqué non lu entre-temps (#498, #741) : l'accusé prévu avant ne part plus.
       if (!threadRoot && roomId === heldUnread) return;
       // Fil lu ici : sa pastille s'efface sans attendre la prochaine liste du serveur.
-      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: Date.now() } }));
+      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: threadReadAt(s, threadRoot) } }));
       void backend.markRead(roomId, threadRoot).catch(() => {});
     }, 800),
   );
@@ -3954,16 +3968,16 @@ export const INDEX_DELAY = 300;
 let indexTimer: number | undefined;
 let indexTurn = 0;
 
-/** Clé d’une recherche dans l’index : ses mots (sans filtres) et son canal. */
-export const indexKey = (text: string, roomId: string | null) => `${roomId ?? ""}|${text}`;
+/** Clé d’une recherche dans l’index : ses mots (sans filtres), son canal, et « Fichiers » ou non. */
+export const indexKey = (text: string, roomId: string | null, files = false) => `${files ? "fichiers" : ""}|${roomId ?? ""}|${text}`;
 
 /**
  * Recherche dans l’index de l’appareil (#672), quand la frappe se pose : `text`, les mots
  * sans les filtres tapés. La réponse arrivée trop tard pour la frappe en cours est laissée.
  */
-export function askIndex(text: string, roomId: string | null) {
+export function askIndex(text: string, roomId: string | null, files = false) {
   window.clearTimeout(indexTimer);
-  const key = indexKey(text, roomId);
+  const key = indexKey(text, roomId, files);
   if (state.indexHits?.key === key) return;
   const turn = ++indexTurn;
   if (text.trim().length < 2) {
@@ -3971,9 +3985,10 @@ export function askIndex(text: string, roomId: string | null) {
     return;
   }
   indexTimer = window.setTimeout(() => {
-    backend.searchMessages(text, roomId).then(
-      (hits) => {
-        if (turn === indexTurn) setState({ indexHits: { key, hits } });
+    // Un accent collé à part de sa lettre (nom copié depuis un Mac) : d’un seul tenant, comme tapé.
+    backend.searchMessages(text.normalize("NFC"), roomId, files).then(
+      (found) => {
+        if (turn === indexTurn) setState({ indexHits: { key, ...found } });
       },
       // Index indisponible : la recherche garde les messages chargés.
       () => {},
@@ -4917,15 +4932,19 @@ export function addMention(key: string, ref: MentionRef, editing: boolean) {
 
 const mentionableLoading = new Set<string>();
 
+/** Les membres lus pour les mentions sont à jour : aucun changement depuis, et moins de 5 minutes. */
+export function mentionableFresh(s: State, roomId: string): boolean {
+  const known = s.mentionable[roomId];
+  return !!known && known.version === s.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
+}
+
 /**
  * Membres d’un canal pour la liste des mentions : à la première « @ », puis après un changement
  * de membres ou de rôle (`membersVersion`), et au plus toutes les 5 minutes. Un changement survenu
  * pendant une lecture attend la suivante : celle-ci range l’ancienne version.
  */
 export async function loadMentionable(roomId: string) {
-  const known = state.mentionable[roomId];
-  const fresh = known && known.version === state.membersVersion && Date.now() - known.loadedAt < 5 * 60_000;
-  if (fresh || mentionableLoading.has(roomId)) return;
+  if (mentionableFresh(state, roomId) || mentionableLoading.has(roomId)) return;
   mentionableLoading.add(roomId);
   try {
     const version = state.membersVersion;
@@ -4933,6 +4952,8 @@ export async function loadMentionable(roomId: string) {
     const entry: Mentionable = {
       people: members.members,
       canMentionRoom: members.canMentionRoom,
+      canInvite: members.canInvite,
+      externalAllowed: members.externalAllowed,
       loadedAt: Date.now(),
       version,
     };
@@ -5965,9 +5986,15 @@ export async function openToExternals(roomId: string): Promise<boolean> {
 export async function createChannel(input: NewChannel): Promise<boolean> {
   if (!backend.createChannel) return false;
   try {
-    const id = await backend.createChannel(input);
+    const { id, filed } = await backend.createChannel(input);
     pendingOpen = { id, exact: false };
+    // Pas rangé dans l’équipe, il existe quand même : la fenêtre se ferme aussi, car un second
+    // essai en créerait un autre, public pour un forum (#1750).
     setState({ modal: null });
+    if (!filed) {
+      const what = input.access === "forum" ? "Le forum" : "Le canal";
+      notify(`${what} « ${input.name} » a été créé, mais n’a pas pu être rangé dans l’équipe.`);
+    }
     return true;
   } catch (e) {
     notify(errorText(e));
@@ -6001,7 +6028,7 @@ export async function createChannelWith(people: Person[], name: string): Promise
   let id: string;
   try {
     const external = people.some((p) => p.external);
-    id = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external });
+    ({ id } = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external }));
   } catch (e) {
     notify(errorText(e));
     return false;

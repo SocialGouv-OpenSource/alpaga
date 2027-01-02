@@ -428,6 +428,17 @@ export interface SavedMessage {
   ts: number;
 }
 
+/** Un résultat de l’index (#672), avec sa pièce jointe (#1829) : `body` est alors la légende, sinon le nom du fichier. */
+export interface FoundMessage extends SavedMessage {
+  attachment: Attachment | null;
+}
+
+/** Ce que rend l’index ; `partial` : il s’est arrêté à une limite avant la fin, d’autres messages répondent peut-être. */
+export interface FoundMessages {
+  hits: FoundMessage[];
+  partial: boolean;
+}
+
 export interface BrowseItem {
   id: string;
   name: string;
@@ -443,8 +454,15 @@ export interface NewChannel {
   teamId: string | null;
   name: string;
   topic: string;
-  access: "team" | "invite";
+  /** `forum` : ouvert à tous les agents de Tchap, non chiffré (#1750). Sur Tchap seulement. */
+  access: "team" | "invite" | "forum";
   external: boolean;
+}
+
+/** Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750). */
+export interface CreatedChannel {
+  id: string;
+  filed: boolean;
 }
 
 /** Rôle Tchap dans un canal : administrateur (100), modérateur (50) ou membre. */
@@ -1098,7 +1116,7 @@ export interface Backend {
    * Recherche dans l’index de l’appareil (#672), dans un canal ou partout : des messages de
    * tout l’historique indexé, des plus récents aux plus anciens. Vide hors du bureau.
    */
-  searchMessages(text: string, roomId: string | null): Promise<SavedMessage[]>;
+  searchMessages(text: string, roomId: string | null, files: boolean): Promise<FoundMessages>;
   /** Où en est l’index de l’appareil. */
   searchIndexState(): Promise<SearchIndex>;
   /** Rappels à venir (#661), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
@@ -1251,7 +1269,7 @@ export interface Backend {
    */
   setActiveRoom(roomId: string | null, thread: { roomId: string; rootId: string } | null): Promise<void>;
   /** Création de canal (absente d’un moteur qui ne la gère pas). */
-  createChannel?(input: NewChannel): Promise<string>;
+  createChannel?(input: NewChannel): Promise<CreatedChannel>;
   /** Conversation directe déjà ouverte avec cette personne (à deux), s’il y en a une. */
   directRoom(userId: string): Promise<string | null>;
   /** Conversation à plusieurs déjà ouverte avec exactement ces personnes (#1777), s’il y en a une. */

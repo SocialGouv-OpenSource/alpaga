@@ -28,7 +28,8 @@ export default defineConfig<Options>({
   forbidOnly: !!process.env.CI,
   // Dans la CI, la suite s'arrête d'elle-même à 25 minutes, avant que GitHub ne coupe le job à 30 :
   // un job coupé ne garde aucun journal. Le journal dit alors quels essais tournaient. La suite
-  // prend 16 minutes au plus sur les Mac de GitHub ; la limite de chaque essai ne change pas.
+  // y est jouée en deux lots sur les Mac de GitHub, trop lents pour la finir à temps en un seul
+  // (#1924, checks.yml) ; la limite de chaque essai ne change pas.
   globalTimeout: process.env.CI ? 25 * 60_000 : 0,
   reporter: process.env.CI ? [["list"], ["./e2e/essais-en-cours.ts"]] : "list",
   // Captures de référence (#119) : une image par vue, thème et projet, à la taille

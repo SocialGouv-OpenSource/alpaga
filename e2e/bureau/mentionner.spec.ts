@@ -204,3 +204,34 @@ test("« @room » ajouté en modifiant un message demande aussi, et garde la mod
   await expect(messages(page).last().locator(".md")).toContainText("@room point à 10 h");
   await expect(saisie(page)).toBeFocused();
 });
+
+test("citer une personne absente du canal : la liste et un avis le disent, « Inviter » l'invite (#1824)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  // Une conversation privée avec elle la fait connaître ; elle n'est pas dans #général.
+  await saisie(page).focus();
+  await page.keyboard.type("Merci @nad");
+  await expect(personnes(page).getByRole("option")).toHaveText([/Nadia Haddad.*pas dans ce canal/]);
+  await expect(personnes(page).getByText("Pas dans ce canal", { exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(saisie(page)).toHaveValue("Merci @Nadia Haddad ");
+
+  const avis = page.locator(".composer-absent");
+  await expect(avis).toContainText("n’est pas dans ce canal et ne recevra pas de notification.");
+  await expect(page.getByRole("status").filter({ hasText: "Nadia Haddad n’est pas dans ce canal" })).toHaveCount(1);
+  // Rien ne part sans le clic ; ensuite l'avis s'en va, et l'on continue d'écrire.
+  await avis.getByRole("button", { name: "Inviter Nadia Haddad dans ce canal" }).click();
+  await expect(avis).toHaveCount(0);
+  await expect(page.getByText("Invitation envoyée à Nadia Haddad.")).toBeVisible();
+  await expect(saisie(page)).toBeFocused();
+  await page.keyboard.type("pour la relecture");
+  await page.keyboard.press("Enter");
+  await expect(messages(page).last().locator("a.pill")).toHaveAttribute("href", "https://matrix.to/#/@nh:demo");
+
+  // Invitée, elle se cite désormais comme les membres, sans avis.
+  await page.keyboard.type("@nad");
+  await expect(personnes(page).getByRole("option")).toHaveText([/Nadia Haddad/]);
+  await expect(personnes(page).getByText("Pas dans ce canal", { exact: true })).toHaveCount(0);
+});

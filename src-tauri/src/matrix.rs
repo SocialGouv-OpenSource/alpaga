@@ -74,7 +74,7 @@ use matrix_sdk::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
                 history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
-                join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
+                join_rules::JoinRule,
                 member::MembershipState,
                 message::{
                     EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType, ReplyWithinThread,
@@ -83,7 +83,7 @@ use matrix_sdk::{
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
             },
-            space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
+            space::child::SpaceChildEventContent,
             tag::{TagInfo, TagName},
         },
         room::{JoinRuleSummary, RoomType},
@@ -137,6 +137,7 @@ mod calls_tests;
 #[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;
+mod creation;
 mod dates;
 pub(crate) mod digest;
 pub(crate) mod drafts;
@@ -3018,11 +3019,9 @@ impl MatrixService {
         Ok(())
     }
 
-    /// Crée un canal avec les réglages du client officiel Tchap (tchap-web-v4,
-    /// `createTchapRoom.ts`) : chiffré, historique visible à partir de l'arrivée,
-    /// règle d'accès Tchap (externes ou non), rangé dans l'équipe et ouvert à ses
-    /// membres, ou sur invitation.
-    pub async fn create_channel(&self, input: NewChannel) -> Result<String> {
+    /// Crée un canal ou un forum, avec les réglages du client officiel Tchap
+    /// (`creation.rs`), et le range dans l'équipe.
+    pub async fn create_channel(&self, input: NewChannel) -> Result<CreatedChannel> {
         let client = self.client().await?;
         let name = input.name.trim();
         if name.is_empty() {
@@ -3040,62 +3039,23 @@ impl MatrixService {
             }
             None => None,
         };
-        let team_only = space.is_some() && input.access == "team";
-
-        // Règle d'accès Tchap : « restricted » ferme le canal aux externes,
-        // « unrestricted » le leur ouvre (le serveur interdit ensuite de revenir en arrière).
-        let rule = if input.external { "unrestricted" } else { "restricted" };
-        let mut initial_state = vec![
-            InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::new(
-                EventEncryptionAlgorithm::MegolmV1AesSha2,
-            ))
-            .to_raw_any(),
-            InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(HistoryVisibility::Invited))
-                .to_raw_any(),
-        ];
-        if !self.on_other_server() {
-            initial_state.push(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
-                "type": ACCESS_RULES_EVENT,
-                "state_key": "",
-                "content": { "rule": rule },
-            }))?));
+        let team = space.as_ref().map(|space| space.room_id());
+        let mut request = creation::request(&input, name, team, &server, !self.on_other_server())?;
+        if creation::team_only(&input) {
+            request.room_version = restricted_room_version(&client).await?;
         }
-        let mut room_version = None;
-        if let Some(space) = &space {
-            let mut parent = SpaceParentEventContent::new(vec![server.clone()]);
-            parent.canonical = true;
-            initial_state.push(InitialStateEvent::new(space.room_id().to_owned(), parent).to_raw_any());
-            if team_only {
-                let allow = vec![AllowRule::room_membership(space.room_id().to_owned())];
-                initial_state.push(
-                    InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::restricted(allow)).to_raw_any(),
-                );
-                room_version = restricted_room_version(&client).await?;
-            }
-        }
-        if !team_only {
-            initial_state.push(
-                InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(JoinRule::Invite)).to_raw_any(),
-            );
-        }
-
-        let mut request = create_room::v3::Request::new();
-        request.name = Some(name.to_owned());
-        request.topic = Some(input.topic.trim().to_owned()).filter(|t| !t.is_empty());
-        request.preset = Some(RoomPreset::PrivateChat);
-        request.creation_content =
-            Some(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({ "m.federate": true }))?));
-        request.initial_state = initial_state;
-        request.room_version = room_version;
         let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
         let room_id = room.room_id().to_owned();
 
+        let mut filed = true;
         if let Some(space) = space {
-            space.send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server])).await.with_context(
-                || format!("le canal «\u{a0}{name}\u{a0}» a été créé, mais n'a pas pu être rangé dans l'équipe"),
-            )?;
+            let child = SpaceChildEventContent::new(vec![server]);
+            if let Err(e) = space.send_state_event_for_key(&room_id, child).await {
+                tracing::warn!("canal créé, mais pas rangé dans son équipe : {e}");
+                filed = false;
+            }
         }
-        Ok(room_id.to_string())
+        Ok(CreatedChannel { id: room_id.to_string(), filed })
     }
 
     // ------------------------------------------------- conversations directes

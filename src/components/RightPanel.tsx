@@ -7,7 +7,7 @@ import { focusBeforeRemoval, focusComposer, focusIsLost, usePanelFocus } from ".
 import { formatSize, UNSCANNED } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
-import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
+import { countLabel, hasQuery, mentionsOnly, queryText, searchHits, shownText, stoppedLabel, stoppedShort } from "../lib/search";
 import {
   channelById,
   channelTitle,
@@ -54,9 +54,19 @@ import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
-import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, openHit, pickTypedDay } from "./Search";
+import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, SearchKind, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
-import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconTrash, IconUserPlus } from "./icons";
+import {
+  IconAlert,
+  IconClose,
+  IconDownload,
+  IconExpand,
+  IconFile,
+  IconImage,
+  IconMore,
+  IconTrash,
+  IconUserPlus,
+} from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
@@ -391,7 +401,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   );
   // L’index de l’appareil (#672) : ses résultats pour ces mots et ce canal, à la pause de la frappe.
   const indexText = queryText(filters.text);
-  useEffect(() => askIndex(indexText, filters.room), [indexText, filters.room]);
+  useEffect(() => askIndex(indexText, filters.room, filters.files), [indexText, filters.room, filters.files]);
   // Demandée d’ailleurs (« Aller à… », ⌘ Entrée) : le champ reprend le focus.
   useEffect(() => {
     if (asked) input.current?.focus();
@@ -399,7 +409,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   const pure = mentionsOnly(filters);
   const unreadRooms = pure ? channels.filter((c) => c.mentions > 0) : [];
   const unreadId = useId();
-  const count = countLabel(filters, hits.length);
+  const partial = stoppedShort({ indexHits }, filters, hits.length);
+  const count = countLabel(filters, hits.length, partial);
   // Annoncé quand la frappe se pose, pas à chaque lettre : le lecteur d'écran ne
   // coupe pas la saisie, et ne dit que le dernier nombre (#174).
   const spoken = useSettled(count, JSON.stringify(filters), 1000);
@@ -411,7 +422,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
       status={spoken}
     >
       <div className="rhs-search">
-        <label htmlFor="search">Rechercher dans les messages</label>
+        <label htmlFor="search">{filters.files ? "Rechercher un fichier" : "Rechercher dans les messages"}</label>
         <input
           ref={input}
           id="search"
@@ -433,11 +444,13 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           }}
         />
         <FilterSuggestions filters={filters} onChange={onChange} field={input} />
+        {/* « Mentions de moi » ne cherche que des messages. */}
+        {!filters.mentions && <SearchKind filters={filters} onChange={onChange} />}
         <SearchFilterBar filters={filters} onChange={onChange} />
         <IndexNote />
       </div>
       <div className="rhs-list">
-        {before}
+        {!filters.files && before}
         {unreadRooms.length > 0 && (
           <div className="rhs-group">
             <div className="result-where" id={unreadId}>
@@ -462,8 +475,14 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
             </div>
           </div>
         )}
+        {partial && (
+          <div className="note" style={{ margin: "12px 16px" }}>
+            <IconAlert size={16} />
+            <span>{stoppedLabel(filters)}</span>
+          </div>
+        )}
         {hits.length > 0 && (
-          <div role="list" aria-label="Messages trouvés">
+          <div role="list" aria-label={filters.files ? "Fichiers trouvés" : "Messages trouvés"}>
             {hits.map((h) => (
               <Result
                 key={h.m.eventId ?? h.m.id}
@@ -473,7 +492,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
                 senderName={h.m.senderName}
                 senderAvatar={h.m.senderAvatar}
                 ts={h.m.ts}
-                body={h.m.body}
+                body={shownText(h.m)}
                 query={queryText(filters.text)}
                 onOpen={() => openHit(h)}
               />
@@ -482,6 +501,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
         )}
         {hasQuery(filters) &&
           hits.length === 0 &&
+          // La note le dit déjà, et « ne correspond » serait faux.
+          !partial &&
           unreadRooms.length === 0 &&
           (pure ? (
             <EmptyState pose="lunettes">
@@ -489,7 +510,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
               tous vos canaux.
             </EmptyState>
           ) : (
-            <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>
+            <EmptyState pose="perplexe">{filters.files ? "Aucun fichier ne correspond." : "Aucun message ne correspond."}</EmptyState>
           ))}
       </div>
     </Panel>

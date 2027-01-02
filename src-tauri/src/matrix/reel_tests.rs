@@ -44,6 +44,7 @@ use matrix_sdk::{
     ruma::{
         EventId, OwnedEventId, OwnedTransactionId, RoomId, RoomVersionId,
         api::client::{
+            directory::get_public_rooms_filtered::v3::Request as Annuaire,
             membership::{joined_rooms, leave_room},
             room::{
                 create_room::v3::{Request as NewRoom, RoomPreset},
@@ -66,7 +67,7 @@ use serde_json::{Value, json};
 
 use super::{AccessRule, MatrixService, drafts::Draft, rooms_tests::channel, session_tests::Bench};
 use crate::{
-    model::NewChannel,
+    model::{CreatedChannel, NewChannel},
     storage::{StoredSession, random_hex},
 };
 
@@ -1161,7 +1162,7 @@ async fn canal_chiffre_avec_bob(bench: &Bench, bob: &Client) -> (String, Room) {
         access: "invite".to_owned(),
         external: false,
     };
-    let id = bench.service.create_channel(canal).await.expect("canal créé par le moteur");
+    let id = bench.service.create_channel(canal).await.expect("canal créé par le moteur").id;
     salons_quand(bench, "canal chiffré dans la liste du moteur", |salons| {
         channel(salons, &id).is_some_and(|c| c["encrypted"] == true)
     })
@@ -1263,6 +1264,56 @@ async fn reel_banniere_d_un_message_chiffre() {
     assert_eq!(banniere.room_id.as_deref(), Some(id.as_str()), "un clic ouvre le canal du message");
 }
 
+/// Un forum créé par le moteur dans une équipe (#1750) : le serveur accepte ses réglages, le
+/// publie dans l'annuaire et le range dans l'équipe ; bob, qui n'est pas de l'équipe, le
+/// rejoint sans invitation et lit en clair ce qui a été écrit avant son arrivée.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "vrai Synapse : outils/synapse-essai.sh, job bout-en-bout.yml"]
+async fn reel_forum_cree_dans_une_equipe() {
+    let serveur = serveur();
+    let bench = alpaga(&serveur).await;
+    let alice = bench.service.client().await.unwrap();
+    let bob = bob(&serveur).await;
+    let mut demande = NewRoom::new();
+    demande.name = Some(format!("Équipe {}", random_hex(4).unwrap()));
+    demande.creation_content = Some(Raw::new(&json!({ "type": "m.space" })).unwrap().cast_unchecked());
+    let equipe = alice.create_room(demande).await.expect("équipe créée").room_id().to_string();
+    salons_quand(&bench, "équipe créée", |salons| {
+        salons["teams"].as_array().is_some_and(|equipes| equipes.iter().any(|e| e["id"] == equipe.as_str()))
+    })
+    .await;
+
+    let nom = format!("Forum {}", random_hex(4).unwrap());
+    let forum = NewChannel {
+        team_id: Some(equipe.clone()),
+        name: nom.clone(),
+        topic: "Questions et réponses".to_owned(),
+        access: "forum".to_owned(),
+        external: false,
+    };
+    let CreatedChannel { id, filed } = bench.service.create_channel(forum).await.expect("forum créé par le moteur");
+    assert!(filed, "rangé dans l'équipe");
+    salons_quand(&bench, "forum dans l'équipe, non chiffré", |salons| {
+        channel(salons, &id).is_some_and(|c| {
+            c["kind"] == "forum" && c["encrypted"] == false && c["teamIds"] == json!([equipe.as_str()])
+        })
+    })
+    .await;
+    let salon_id = RoomId::parse(&id).unwrap();
+    let salon = alice.get_room(&salon_id).unwrap();
+    let avant = salon.send(RoomMessageEventContent::text_plain("Écrit avant bob")).await.expect("message envoyé");
+    let avant = avant.response.event_id;
+
+    // Synapse crée le salon même quand il refuse de le publier : c'est l'annuaire qui le dit.
+    // Par la recherche, comme Tchap web : la simple lecture part sans connexion, et Synapse la refuse.
+    let annuaire = bob.public_rooms_filtered(Annuaire::new()).await.expect("annuaire lu par bob");
+    let publie = annuaire.chunk.iter().find(|salon| salon.room_id == salon_id).expect("forum dans l'annuaire");
+    assert_eq!(publie.name.as_deref(), Some(nom.as_str()));
+
+    let chez_bob = bob.join_room_by_id(&salon_id).await.expect("bob rejoint le forum sans invitation");
+    assert_eq!(type_sur_le_serveur(&bob, &chez_bob, &avant).await, "m.room.message");
+}
+
 /// La règle d'accès Tchap d'un salon, contre un vrai serveur (#845, #735) :
 /// posée à la création par le moteur, elle se lit et s'affiche ; absente d'un
 /// salon créé par un autre client, le serveur répond `M_NOT_FOUND`, et le
@@ -1283,7 +1334,7 @@ async fn reel_regle_d_acces_posee_puis_absente() {
         access: "invite".to_owned(),
         external: true,
     };
-    let ouvert = bench.service.create_channel(canal).await.expect("canal créé par le moteur");
+    let ouvert = bench.service.create_channel(canal).await.expect("canal créé par le moteur").id;
     // La règle se lit sur le serveur, puis l'interface en est prévenue (`room-meta`) : la
     // liste des salons, elle, ne la porte qu'à son prochain calcul.
     bench

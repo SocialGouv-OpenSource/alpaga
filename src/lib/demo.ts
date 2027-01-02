@@ -2106,7 +2106,7 @@ export function createDemoBackend(): Backend {
     // La démo garde tout son historique chargé : ses mentions s’y trouvent déjà.
     mentionsList: async () => [],
     // Pas d’index dans la démo : la recherche porte sur ses messages, tous chargés.
-    searchMessages: async () => [],
+    searchMessages: async () => ({ hits: [], partial: false }),
     searchIndexState: async () => ({ kind: "none" }),
     // Rappels (#661), en mémoire : la démo n’en montre pas la bannière.
     remindersList: async () => [...reminders],
@@ -2385,7 +2385,7 @@ export function createDemoBackend(): Backend {
     directDraftSave: async (person, text) => directDrafts.save(person, text),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
-        .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")
+        .filter((c) => c.teamIds.includes(spaceId) && (c.kind === "team" || c.kind === "forum"))
         .map((c) => ({
           id: c.id,
           name: c.name,
@@ -2566,6 +2566,7 @@ export function createDemoBackend(): Backend {
           name: input.name,
           kind: input.access,
           external: input.external,
+          encrypted: input.access !== "forum",
           topic: input.topic,
           memberCount: 1,
           order: 0,
@@ -2573,7 +2574,7 @@ export function createDemoBackend(): Backend {
       );
       messages[id] = [];
       later(emitRooms);
-      return id;
+      return { id, filed: true };
     },
     directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
     groupRoom: async (userIds) => Object.keys(groups).find((id) => groups[id] === groupKey(userIds)) ?? null,

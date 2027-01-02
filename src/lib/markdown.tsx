@@ -36,7 +36,7 @@ const node = (tag: string, children: RichNode[] = [], attrs?: Record<string, str
   attrs ? { tag, children, attrs } : { tag, children };
 
 /** Seuls ces liens s'ouvrent, dans le navigateur ou la messagerie du système. */
-const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
+export const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
 
 /**
  * Lien d'un message : une pastille pour une personne ou un salon Tchap (lien
@@ -257,7 +257,7 @@ const INDENTED = /^ {4}/;
  * niveaux, citations et listes ne s'imbriquent plus : chaque niveau est un
  * appel de fonction, et des milliers de « > » feraient déborder la pile.
  */
-const MAX_MARKDOWN = 10_000;
+export const MAX_MARKDOWN = 10_000;
 const MAX_DEPTH = 16;
 
 /**
