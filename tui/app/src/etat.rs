@@ -52,6 +52,7 @@ use crate::{
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
+    suivant::Tour,
     transferer::{Depuis, Destination, Transfert},
     trouve::Vise,
 };
@@ -739,6 +740,8 @@ pub struct Appli {
     pub fil_ouvert: Option<Vue>,
     /// Le dernier canal ouvert garde sa place dans la liste (#857, #928).
     pub tenu: Option<Tenu>,
+    /// Le tour des canaux non lus, et le canal d'avant (#1885).
+    pub(crate) tour: Tour,
     /// Le message en cours d'écriture.
     pub brouillon: String,
     /// Ce qui reste derrière le curseur, en octets (#1763) : voir `curseur.rs`.
@@ -886,6 +889,7 @@ impl Appli {
             zone: Zone::Liste,
             canal_ouvert: None,
             tenu: None,
+            tour: Tour::default(),
             fil_ouvert: None,
             brouillon: String::new(),
             derriere: 0,
@@ -1192,6 +1196,7 @@ impl Appli {
                         self.aide = false;
                         self.avis = None;
                         self.tenu = None;
+                        self.tour = Tour::default();
                         self.recherche = None;
                         self.fils = None;
                         self.aller = None;
@@ -1473,6 +1478,10 @@ impl Appli {
         // « Clore ce sondage ? » : « o » le clôt, toute autre touche referme.
         if let Some(cloture) = self.cloture.take() {
             return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Clore(cloture));
+        }
+        // Ctrl+G et Ctrl+T : le canal non lu suivant, et le canal d'avant (#1885).
+        if ouverte && let Some(action) = self.touche_du_tour(cle, ctrl) {
+            return action;
         }
         if ouverte && self.aller.is_some() {
             return self.touche_aller(cle, ctrl);
@@ -1763,6 +1772,8 @@ impl Appli {
 
     /// Referme tout ce qui est ouvert par-dessus la liste et les canaux.
     pub(crate) fn fermer_les_fenetres(&mut self) {
+        // Sinon un « o » écrit ensuite dans un message déconnecterait.
+        self.confirmer_deconnexion = false;
         self.aller = None;
         self.recherche = None;
         self.fils = None;
@@ -2151,6 +2162,7 @@ impl Appli {
             let place = self.salons.channels.iter().find(|c| c.id == room_id).map_or(Place::Section, Place::de);
             self.tenu = Some(Tenu { room_id: room_id.clone(), place });
         }
+        self.tour.ouvert(&room_id);
         self.canal_ouvert = Some(Vue::new(room_id.clone(), None));
         Some(Action::Ouvrir { room_id, thread_root: None, fermer })
     }

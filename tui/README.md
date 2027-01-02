@@ -201,6 +201,8 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
 | Touche | Effet |
 |---|---|
 | Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
+| Ctrl+G | ouvrir le canal non lu suivant, de toutes les équipes : ceux où l'on vous mentionne d'abord |
+| Ctrl+T | rouvrir le canal d'avant ; de nouveau : revenir |
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
 | Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
 

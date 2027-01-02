@@ -145,7 +145,7 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                     "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : changer de ligne   Ctrl+U : effacer   Échap : retour"
                 }
                 Zone::Canal => {
-                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+G : non lu suivant   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   Ctrl+J : à la ligne   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -303,6 +303,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
+    ("Ctrl+G", "ouvrir le canal non lu suivant ; Ctrl+T : le canal d’avant"),
     ("/", "rechercher dans les messages"),
     ("p", "parcourir les canaux de l’équipe, en rejoindre un"),
     ("n et N", "nouveau message direct, et nouveau canal"),
@@ -318,8 +319,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("z", "ne pas déranger : une mention ne sonne plus"),
     ("t", "montrer aux autres quand vous écrivez, ou non"),
     ("v et c", "vérifier cette session, et donner la clé de récupération"),
-    ("d", "se déconnecter"),
-    ("q", "quitter la TUI"),
+    ("d et q", "se déconnecter, et quitter la TUI"),
 ];
 
 /// « Joindre un fichier » (Ctrl+F, #937) : la fin du chemin, s'il est long.
