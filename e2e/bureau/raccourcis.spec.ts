@@ -66,6 +66,8 @@ test("« +:+1: » envoyé seul réagit au dernier message, sans l'envoyer (#740)
   const reagi = page.getByRole("main").locator(`.msg[data-id="${id}"]`);
   await expect(reagi.getByRole("button", { name: /^👍.*vous/ })).toBeVisible();
   await expect(saisie(page)).toHaveValue("");
+  // Le focus reste dans la zone de saisie : rien d'autre ne dit que la réaction est partie (#1960).
+  await expect(page.locator(".live-region")).toHaveText("Réaction 👍 ajoutée.");
   // Rien n'est parti : ce message est toujours le dernier, et aucun ne dit « +:+1: ».
   await expect(derniereLigne(page)).toHaveAttribute("data-id", id);
   await expect(page.getByRole("main").locator(".msg").filter({ hasText: "+:+1:" })).toHaveCount(0);

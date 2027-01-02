@@ -442,6 +442,7 @@ test("« Me le rappeler » : programmer un rappel, le voir, l'annuler (#661)", a
   await expect(rappel).toContainText(/Rappel (demain )?à \d\d:\d\d/);
   await rappel.getByRole("button", { name: /^Annuler le rappel/ }).click();
   await expect(panneau.getByRole("listitem")).toHaveCount(0);
+  await expect(page.locator(".live-region")).toHaveText("Rappel annulé.");
   await expect(panneau).toContainText("Aucun rappel");
 });
 

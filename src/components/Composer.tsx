@@ -612,7 +612,7 @@ export function Composer({
     if (target && roomId) {
       if (live) stopTyping(live);
       const reactWith = (key: string) => {
-        toggleReaction(roomId, threadRoot, target, key);
+        toggleReaction(roomId, threadRoot, target, key, true);
         setDraft(draftKey, "");
       };
       const now = reactionShortcut(text, emojiList ?? null);
