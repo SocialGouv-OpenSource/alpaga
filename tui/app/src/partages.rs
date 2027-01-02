@@ -210,7 +210,8 @@ impl Appli {
             KeyCode::Up => partages.choisi = partages.choisi.saturating_sub(1),
             KeyCode::Down if partages.choisi + 1 < partages.trouves.files.len() => partages.choisi += 1,
             KeyCode::Char('p') if !ctrl && !partages.trouves.at_start => return self.chercher_des_fichiers(true),
-            KeyCode::Char('s') if !ctrl => return self.telecharger_le_fichier(),
+            KeyCode::Char('s') if !ctrl => return self.telecharger_le_fichier(Action::Enregistrer),
+            KeyCode::Char('f') if !ctrl => return self.telecharger_le_fichier(Action::OuvrirLeFichier),
             KeyCode::Enter => {
                 let fichier = partages.trouves.files.get(partages.choisi)?;
                 let resultat = Resultat {
@@ -229,11 +230,11 @@ impl Appli {
 
     /// Le moteur redemande toujours le feu vert de l'antivirus avant de
     /// télécharger ; un fichier déjà refusé ne lui est pas même demandé.
-    fn telecharger_le_fichier(&mut self) -> Option<Action> {
+    fn telecharger_le_fichier(&mut self, action: fn(String) -> Action) -> Option<Action> {
         let partages = self.partages.as_ref()?;
         let message = &partages.trouves.files.get(partages.choisi)?.message;
         let event_id = message.event_id.clone().filter(|_| message.enregistrable())?;
-        let enregistrer = Action::Enregistrer(event_id.clone());
+        let enregistrer = action(event_id.clone());
         match self.fichiers_connus.analyses.get(&event_id) {
             Some(Analyse::Bloque) => {
                 self.avis = Some("Ce fichier est bloqué par l’antivirus de Tchap : il ne se télécharge pas.".into());
@@ -426,6 +427,8 @@ mod tests {
         assert!(ecran(&appli).contains("bloqué par l’antivirus de Tchap"));
         assert_eq!(appli.touche(KeyCode::Char('s').into()), None);
         assert!(appli.avis.as_deref().unwrap().contains("ne se télécharge pas"));
+        assert_eq!(appli.touche(KeyCode::Char('f').into()), None, "ni ne s'ouvre");
+        assert!(appli.avis.as_deref().unwrap().contains("bloqué par l’antivirus"));
 
         appli.recevoir(VERDICT, r#"{"eventId": "$b", "erreur": "antivirus injoignable"}"#);
         assert!(ecran(&appli).contains("analyse antivirus impossible : antivirus injoignable"));
@@ -435,6 +438,7 @@ mod tests {
 
         appli.recevoir(VERDICT, r#"{"eventId": "$b", "verdict": "clean"}"#);
         assert!(!ecran(&appli).contains("par l’antivirus"));
+        assert_eq!(appli.touche(KeyCode::Char('f').into()), Some(Action::OuvrirLeFichier("$b".into())));
         assert_eq!(appli.touche(KeyCode::Char('s').into()), Some(enregistrer()));
         appli.recevoir(INFO, "Enregistré dans Téléchargements : plan (1).pdf");
         assert!(ecran(&appli).contains("plan (1).pdf"));
