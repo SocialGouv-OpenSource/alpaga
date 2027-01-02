@@ -21,6 +21,8 @@ const ROOM = "!canal:exemple.org";
 let events: BackendEvents | null = null;
 /** Réponse de l'antivirus, donnée par l'essai. */
 let verdict: (v: MediaVerdict) => void = () => {};
+/** Ce que la page demande pour un message refusé. */
+const unsent: unknown[][] = [];
 
 vi.mock("../lib/demo", () => ({
   createDemoBackend: (): Backend =>
@@ -37,6 +39,11 @@ vi.mock("../lib/demo", () => ({
         savedList: async () => [],
         avatarSrc: (mxc: string) => `https://exemple.org/${mxc.slice("mxc://".length)}`,
         mediaSrc: (eventId: string) => `https://exemple.org/${eventId}`,
+        resendMessage: async (...asked: unknown[]) => {
+          unsent.push(["renvoyer", ...asked]);
+          throw new Error("ce message n’est plus en échec.");
+        },
+        discardMessage: async (...asked: unknown[]) => void unsent.push(["supprimer", ...asked]),
         mediaScan: () => new Promise<MediaVerdict>((resolve) => (verdict = resolve)),
       } as Record<string, unknown>,
       { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
@@ -231,6 +238,16 @@ describe("un message déjà affiché change (#1489)", () => {
       expect(after).toBe(await fresh());
     });
   }
+
+  it("refusé, il se renvoie ou se supprime, et un échec se dit (#1940)", async () => {
+    await receive(list({ own: true, eventId: null, sendState: "failed" }));
+    const bouton = (nom: string) => [...container.querySelectorAll<HTMLButtonElement>(".msg-state.failed button")].find((b) => b.textContent === nom)!;
+    await act(async () => bouton("Renvoyer").click());
+    expect(getState().toast).toBe("ce message n’est plus en échec.");
+    await act(async () => bouton("Supprimer").click());
+    expect(unsent).toEqual([["renvoyer", ROOM, null, "m1"], ["supprimer", ROOM, null, "m1"]]);
+    expect(getState().spoken).toBe("Message supprimé.");
+  });
 
   it("pièce jointe : le verdict de l'antivirus arrive sans que le message change", async () => {
     const items = list({ kind: "image", body: "photo.png", attachment: photo });

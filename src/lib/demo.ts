@@ -2096,6 +2096,9 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // La démo accepte tout : aucun message n’y est refusé.
+    resendMessage: async () => {},
+    discardMessage: async () => {},
     // Comme sur Tchap : chacun supprime ses messages, les administrateurs ceux des autres.
     roomRights: async (roomId) => {
       let admin = false;

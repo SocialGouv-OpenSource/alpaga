@@ -140,6 +140,8 @@ export function createTauriBackend(): Backend {
     editMessage: (roomId, threadRoot, eventId, body, mentions) =>
       invoke("message_edit", { roomId, threadRoot, eventId, body, mentions: mentions ?? null }),
     redactMessage: (roomId, threadRoot, eventId) => invoke("message_redact", { roomId, threadRoot, eventId }),
+    resendMessage: (roomId, threadRoot, id) => invoke("message_resend", { roomId, threadRoot, id }),
+    discardMessage: (roomId, threadRoot, id) => invoke("message_discard", { roomId, threadRoot, id }),
     reportMessage: (roomId, eventId, reason) => invoke("report_message", { roomId, eventId, reason }),
     messageVersions: (roomId, eventId) => invoke("message_versions", { roomId, eventId }),
     linkedMessage: (roomId, eventId) => invoke("linked_message", { roomId, eventId }),

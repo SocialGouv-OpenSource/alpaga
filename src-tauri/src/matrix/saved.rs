@@ -275,28 +275,53 @@ impl MatrixService {
     /// la base, ou créée au premier usage, puis gardée en mémoire jusqu'à la fin
     /// de la session.
     pub(super) async fn saved_store(&self) -> Result<SavedStore<'_>> {
-        let (client, store_dir, passphrase) = {
+        let base = {
             let active = self.active.lock().await;
             let active = active.as_ref().context("non connecté")?;
-            (active.client.clone(), active.store_dir.clone(), active.passphrase.clone())
+            LocalBase {
+                client: active.client.clone(),
+                store_dir: active.store_dir.clone(),
+                passphrase: active.passphrase.clone(),
+            }
         };
         let mut turn = self.saved_cipher.lock().await;
+        let cipher = base.open(&mut turn).await?;
+        Ok(SavedStore { service: self, client: base.client, cipher, _turn: turn })
+    }
+
+    /// Le chiffrement seul, pour une session qui s'ouvre encore (`unsent.rs`).
+    pub(super) async fn device_cipher(&self, base: &LocalBase) -> Result<Arc<StoreCipher>> {
+        base.open(&mut *self.saved_cipher.lock().await).await
+    }
+}
+
+/// La base d'une session, et de quoi en ouvrir la clé.
+#[derive(Clone)]
+pub(super) struct LocalBase {
+    pub(super) client: Client,
+    pub(super) store_dir: PathBuf,
+    pub(super) passphrase: String,
+}
+
+impl LocalBase {
+    async fn open(&self, kept: &mut Option<Cipher>) -> Result<Arc<StoreCipher>> {
         // La clé gardée en mémoire ne vaut que pour la base de cette session.
-        if let Some(open) = turn.as_ref().filter(|open| open.store_dir == store_dir) {
-            let cipher = open.cipher.clone();
-            return Ok(SavedStore { service: self, client, cipher, _turn: turn });
+        if let Some(open) = kept.as_ref().filter(|open| open.store_dir == self.store_dir) {
+            return Ok(open.cipher.clone());
         }
-        let stored = client.state_store().get_custom_value(CIPHER_KEY).await.context("lecture de la clé")?;
+        let store = self.client.state_store();
+        let stored = store.get_custom_value(CIPHER_KEY).await.context("lecture de la clé")?;
+        let passphrase = self.passphrase.clone();
         // La phrase de passe passe par un dérivateur lent (PBKDF2) : hors des tâches asynchrones.
         let (cipher, created) = tauri::async_runtime::spawn_blocking(move || open_cipher(&passphrase, stored))
             .await
             .context("ouverture de la clé")??;
         if let Some(exported) = created {
-            client.state_store().set_custom_value_no_read(CIPHER_KEY, exported).await.context("écriture de la clé")?;
+            store.set_custom_value_no_read(CIPHER_KEY, exported).await.context("écriture de la clé")?;
         }
         let cipher = Arc::new(cipher);
-        *turn = Some(Cipher { store_dir, cipher: cipher.clone() });
-        Ok(SavedStore { service: self, client, cipher, _turn: turn })
+        *kept = Some(Cipher { store_dir: self.store_dir.clone(), cipher: cipher.clone() });
+        Ok(cipher)
     }
 }
 

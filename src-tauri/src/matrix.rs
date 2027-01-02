@@ -246,6 +246,9 @@ pub(crate) mod unmarked;
 mod unread_tests;
 #[cfg(test)]
 mod unreadable_events_tests;
+pub(crate) mod unsent;
+#[cfg(test)]
+mod unsent_tests;
 pub(crate) mod uploads;
 #[cfg(test)]
 mod verification_tests;
@@ -506,6 +509,8 @@ pub struct MatrixService {
     section_writes: AsyncMutex<()>,
     /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
     follow_writes: AsyncMutex<()>,
+    /// Un changement à la fois parmi les envois refusés (#1940).
+    unsent_moves: AsyncMutex<()>,
     /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
     /// s'il ne les suivait plus (#1773).
     written_threads: StdMutex<HashMap<String, String>>,
@@ -642,6 +647,7 @@ impl MatrixService {
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             follow_writes: AsyncMutex::new(()),
+            unsent_moves: AsyncMutex::new(()),
             written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -1200,6 +1206,10 @@ impl MatrixService {
                 }
             });
         }
+        // Avant qu'un canal s'ouvre : ses messages y ont alors leur état du moment (#1940).
+        let base =
+            saved::LocalBase { client: client.clone(), store_dir: store_dir.clone(), passphrase: passphrase.clone() };
+        let held = self.unblock_at_start(&base).await;
         // Relevées avant la synchronisation : celles que la base gardait (#1169).
         let invitations = client.invited_rooms();
         sync.start().await;
@@ -1231,7 +1241,7 @@ impl MatrixService {
             }),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
-            tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
+            tauri::async_runtime::spawn(self.clone().recovery_task(base, sync.clone(), held)),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
             tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
         ];

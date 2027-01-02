@@ -1447,6 +1447,8 @@ pub fn run() {
             matrix::digest::digest_room_dismiss,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
+            matrix::unsent::message_resend,
+            matrix::unsent::message_discard,
             matrix::edits::room_rights,
             matrix::history::message_versions,
             matrix::linked::linked_message,

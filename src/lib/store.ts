@@ -4998,6 +4998,25 @@ export async function confirmDelete(): Promise<string | null> {
   return null;
 }
 
+/** Renvoie un message refusé par le serveur (#1940) ; refusé de nouveau, le moteur le redit. Vrai si c’est fait. */
+export const resendMessage = (roomId: string, threadRoot: string | null, id: string) =>
+  onUnsent(backend.resendMessage(roomId, threadRoot, id), "Envoi en cours…");
+
+/** Supprime un message refusé : il n’a jamais quitté l’appareil. Vrai si c’est fait. */
+export const discardMessage = (roomId: string, threadRoot: string | null, id: string) =>
+  onUnsent(backend.discardMessage(roomId, threadRoot, id), "Message supprimé.");
+
+async function onUnsent(done: Promise<void>, said: string): Promise<boolean> {
+  try {
+    await done;
+  } catch (e) {
+    notify(errorText(e));
+    return false;
+  }
+  announce(said);
+  return true;
+}
+
 /** Chargements d'historique en cours : un second appel attend la fin du premier. */
 const paginating = new Map<string, Promise<void>>();
 // ---------------------------------------------------------------- aller au message (#614)
