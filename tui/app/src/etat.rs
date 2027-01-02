@@ -55,6 +55,7 @@ use crate::{
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
     suivant::Tour,
+    tardifs::{TARDIF, Tardifs},
     transferer::{Depuis, Destination, Transfert},
     trouve::Vise,
 };
@@ -899,6 +900,8 @@ pub struct Appli {
     pub transfert: Option<Transfert>,
     /// « + » : le choix d'une réaction (#1889).
     pub reaction: Option<ChoixDeReaction>,
+    /// Les refus arrivés après coup (#1949).
+    pub tardifs: Tardifs,
     /// La vue « Mentions », ouverte par « m » depuis la liste des canaux.
     pub mentions: Option<ListeMentions>,
     /// Une nouvelle conversation directe, ouverte par « n ».
@@ -996,6 +999,7 @@ impl Appli {
             aller: None,
             transfert: None,
             reaction: None,
+            tardifs: Tardifs::default(),
             mentions: None,
             direct: None,
             quitter: false,
@@ -1018,6 +1022,10 @@ impl Appli {
         }
         if nom == AVIS {
             return self.refus(json);
+        }
+        if nom == TARDIF {
+            self.tardifs.recu(json, Instant::now());
+            return None;
         }
         if nom == BROUILLON {
             self.brouillon_garde(json);
@@ -1220,6 +1228,7 @@ impl Appli {
                         self.suppression = None;
                         self.transfert = None;
                         self.reaction = None;
+                        self.tardifs = Tardifs::default();
                         self.jointe = None;
                         self.position = None;
                         self.info = None;
@@ -1322,6 +1331,7 @@ impl Appli {
     pub fn touche(&mut self, cle: KeyEvent) -> Option<Action> {
         // L'agent a la main : plus rien ne se rouvre tout seul (#1767).
         self.reprise.faite |= matches!(self.session, Session::Ready { .. });
+        self.tardifs.touche(Instant::now());
         self.suivre_la_saisie(|appli| {
             let action = appli.appliquer(cle)?;
             Some(appli.envoyer_au_direct(action))

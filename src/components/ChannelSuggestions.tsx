@@ -2,7 +2,8 @@
 // mentions. Ceux de l’équipe ouverte d’abord, puis les autres ; jamais une conversation privée.
 
 import { Fragment, useMemo } from "react";
-import { byName, inTeam, isDirect, useStore } from "../lib/store";
+import { byName, byRecency, inTeam, isDirect, useStore } from "../lib/store";
+import { plural } from "../lib/format";
 import { matchesName } from "../lib/mentions";
 import type { Channel, Team } from "../lib/types";
 import { Marked, mentionOptionId, SuggestionHint } from "./Mentions";
@@ -17,11 +18,22 @@ export interface ChannelOption {
   here: boolean;
   /** Son équipe, dite pour un canal d’une autre équipe ; vide s’il n’en a pas. */
   team: string;
-  /** Texte inséré : « #nom », suivi de l’équipe si un autre canal proposé porte le même nom. */
+  /** Texte inséré : « #nom », suivi de l’équipe si un canal d’une autre équipe porte le même nom. */
   label: string;
+  /** Ce qui le distingue d’un canal du même nom et de la même équipe (#1910) ; vide sinon. */
+  detail: string;
 }
 
 const NONE: ChannelOption[] = [];
+
+/** Nombre de membres et objet ; et, s’ils sont les mêmes, le rang par activité récente. */
+function detailAmong(channel: Channel, twins: Channel[]): string {
+  const facts = (c: Channel) => [plural(c.memberCount, "membre", "membres"), c.topic.trim()].filter(Boolean);
+  const same = twins.filter((c) => facts(c).join() === facts(channel).join()).sort(byRecency);
+  const [members, ...topic] = facts(channel);
+  const rank = same.length > 1 ? [`n° ${same.indexOf(channel) + 1} par activité récente`] : [];
+  return [members, ...rank, ...topic].join(" · ");
+}
 
 /** Canaux qui répondent à `query`, ceux de l’équipe ouverte d’abord. */
 export function channelOptions(query: string, channels: Channel[], teams: Team[], teamId: string): ChannelOption[] {
@@ -36,11 +48,14 @@ export function channelOptions(query: string, channels: Channel[], teams: Team[]
     )
     .slice(0, SHOWN)
     .map((channel) => {
-      const team = teams.find((t) => channel.teamIds.includes(t.id))?.name ?? "";
+      const teamOf = (c: Channel) => teams.find((t) => c.teamIds.includes(t.id))?.name ?? "";
+      const team = teamOf(channel);
+      const namesakes = citable.filter((c) => c.name === channel.name);
+      const twins = namesakes.filter((c) => teamOf(c) === team);
       // Aussi pour l’équipe ouverte : dans une conversation privée, on peut changer d’équipe entre
       // deux choix, et deux canaux au même texte recevraient le même lien.
-      const twin = team && citable.some((c) => c.id !== channel.id && c.name === channel.name);
-      return { channel, here: inTeam(channel, teamId), team, label: `#${channel.name}${twin ? ` (${team})` : ""}` };
+      const label = `#${channel.name}${team && twins.length < namesakes.length ? ` (${team})` : ""}`;
+      return { channel, here: inTeam(channel, teamId), team, label, detail: twins.length > 1 ? detailAmong(channel, twins) : "" };
     });
 }
 
@@ -84,9 +99,14 @@ export function ChannelSuggestions({
       onMouseDown={(e) => e.preventDefault()}
     >
       {options.map((option, index) => {
-        const { channel, here, team } = option;
+        const { channel, here, team, detail } = option;
         // Le citer montre son nom à qui n’y est pas.
         const warned = channel.kind === "invite" && channel.id !== roomId;
+        const facts = [
+          warned && "Canal privé : son nom sera lu ici",
+          !here && team && isolated(team),
+          detail && isolated(detail),
+        ].filter(Boolean);
         return (
           <Fragment key={channel.id}>
             {(index === 0 || here !== options[index - 1].here) && (
@@ -106,10 +126,13 @@ export function ChannelSuggestions({
               <span className="mention-name">
                 <Marked name={channel.name} query={query} />
               </span>
-              <span className={warned ? "mention-id mention-warning" : "mention-id"}>
-                {warned && "Canal privé : son nom sera lu ici"}
-                {warned && !here && team && " · "}
-                {!here && isolated(team)}
+              <span className={`mention-id${warned ? " mention-warning" : ""}${detail ? " twin" : ""}`}>
+                {facts.map((fact, i) => (
+                  <Fragment key={i}>
+                    {i > 0 && " · "}
+                    {fact}
+                  </Fragment>
+                ))}
               </span>
             </div>
           </Fragment>

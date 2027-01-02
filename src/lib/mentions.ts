@@ -32,6 +32,9 @@ export function mentionLabel(name: string): string {
   return `@${withoutOrganisation(name) || name.trim()}`;
 }
 
+/** L’organisation que Tchap ajoute au nom, sans ses crochets ; vide s’il n’y en a pas. */
+const organisation = (name: string) => name.trim().slice(withoutOrganisation(name).length).trim().slice(1, -1).trim();
+
 /** Lien d’une personne, comme ceux d’Element : Tchap et Element en font une pastille. */
 export const userPermalink = (userId: string) => `https://matrix.to/#/${userId}`;
 
@@ -185,61 +188,113 @@ export function matchedRanges(name: string, query: string): Array<[number, numbe
     .sort((a, b) => a[0] - b[0]);
 }
 
+/** Lien tapé en Markdown, « [texte](adresse) » : sa place, son texte et son adresse. */
+function typedLinks(text: string): Array<{ start: number; end: number; shown: string; href: string }> {
+  return [...text.matchAll(/\[([^[\]\n]*)\]\(\s*<?([^()<>\s]*)>?[^()\n]*\)/g)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+    shown: m[1].trim(),
+    href: m[2],
+  }));
+}
+
+/**
+ * Les choix écrits dans le texte, dans l’ordre : un mot entier, hors du code sauf si `inCode`. Un
+ * canal dans un lien tapé à la main n’en est pas un (#1910) : ce lien a déjà son adresse.
+ */
+function written(text: string, refs: MentionRef[], inCode = false): Array<{ start: number; end: number; ref: MentionRef }> {
+  // Deux choix au même texte : le dernier l’emporte. `distinctLabel` et `distinctPerson` l’évitent.
+  const byLabel = new Map(refs.map((ref) => [ref.label, ref]));
+  if (!byLabel.size) return [];
+  const labels = [...byLabel.keys()].sort((a, b) => b.length - a.length).map(escapeRe);
+  const re = new RegExp(`${BEFORE}(${labels.join("|")})${AFTER}`, "gu");
+  const found: Array<{ start: number; end: number; ref: MentionRef }> = [];
+  let at = 0;
+  (inCode ? [text] : text.split(CODE)).forEach((part, index) => {
+    if (index % 2 === 0) {
+      const links = typedLinks(part);
+      for (const match of part.matchAll(re)) {
+        const start = match.index + match[1].length;
+        const ref = byLabel.get(match[2]);
+        if (!ref || (ref.userId === undefined && links.some((link) => link.start < start && start < link.end))) continue;
+        found.push({ start: at + start, end: at + start + match[2].length, ref });
+      }
+    }
+    at += part.length;
+  });
+  return found;
+}
+
 /**
  * Message prêt à partir : le Markdown, où chaque mention choisie devient un lien
  * matrix.to et chaque canal cité le sien, et les mentions de l’événement. Sans rien
  * de choisi, `mentions` est nul et le message part comme avant.
  */
 export function withMentions(text: string, refs: MentionRef[]): { markdown: string; mentions: OutgoingMentions | null } {
-  // Deux choix du même nom : le dernier l’emporte.
-  const byLabel = new Map(refs.map((ref) => [ref.label, ref]));
-  const labels = [...byLabel.keys()].sort((a, b) => b.length - a.length).map(escapeRe);
-  const re = labels.length ? new RegExp(`${BEFORE}(${labels.join("|")})${AFTER}`, "gu") : null;
+  const room = text.split(CODE).some((part, index) => index % 2 === 0 && ROOM.test(part));
   const userIds = new Set<string>();
-  let linked = false;
-  let room = false;
-  const markdown = text
-    .split(CODE)
-    .map((part, index) => {
-      if (index % 2) return part;
-      if (ROOM.test(part)) room = true;
-      if (!re) return part;
-      return part.replace(re, (_match, lead: string, label: string) => {
-        const ref = byLabel.get(label);
-        if (!ref) return `${lead}${label}`;
-        linked = true;
-        if (ref.userId !== undefined) userIds.add(ref.userId);
-        // « #nom » garde son dièse : qui n’est pas dans ce canal ne voit que ce texte.
-        const shown = ref.userId === undefined ? label : label.slice(1);
-        return `${lead}[${escapeMarkdown(shown)}](<${refLink(ref)}>)`;
-      });
-    })
-    .join("");
-  if (!linked && !room) return { markdown: text, mentions: null };
-  return { markdown, mentions: { plain: text, userIds: [...userIds], room } };
+  let markdown = "";
+  let done = 0;
+  for (const { start, end, ref } of written(text, refs)) {
+    if (ref.userId !== undefined) userIds.add(ref.userId);
+    // « #nom » garde son dièse : qui n’est pas dans ce canal ne voit que ce texte.
+    const shown = ref.userId === undefined ? ref.label : ref.label.slice(1);
+    markdown += `${text.slice(done, start)}[${escapeMarkdown(shown)}](<${refLink(ref)}>)`;
+    done = end;
+  }
+  if (!done && !room) return { markdown: text, mentions: null };
+  return { markdown: markdown + text.slice(done), mentions: { plain: text, userIds: [...userIds], room } };
 }
 
 /**
  * Mentions choisies dans le texte de la zone de saisie, en positions [début, fin[ : la
  * zone les montre comme des étiquettes (#552). Les mêmes que celles qui partent en lien
- * (`withMentions`) : un mot entier, hors du code.
+ * (`withMentions`).
  */
-export function mentionRanges(text: string, refs: MentionRef[]): Array<[number, number]> {
-  const labels = [...new Set(refs.map((ref) => ref.label))].sort((a, b) => b.length - a.length).map(escapeRe);
-  if (!labels.length) return [];
-  const re = new RegExp(`${BEFORE}(${labels.join("|")})${AFTER}`, "gu");
-  const ranges: Array<[number, number]> = [];
-  let at = 0;
-  text.split(CODE).forEach((part, index) => {
-    if (index % 2 === 0) {
-      for (const match of part.matchAll(re)) {
-        const start = at + (match.index ?? 0) + match[1].length;
-        ranges.push([start, start + match[2].length]);
-      }
-    }
-    at += part.length;
-  });
-  return ranges;
+export const mentionRanges = (text: string, refs: MentionRef[]): Array<[number, number]> =>
+  written(text, refs).map(({ start, end }) => [start, end]);
+
+/** Ce que vise un lien : l’identifiant du canal ou de la personne, sans les serveurs. */
+const linkTarget = (link: string) => parsePermalink(link)?.id ?? link;
+
+/**
+ * `label`, ou un autre texte s’il désigne déjà autre chose dans `taken` : suivi de `detail`, puis d’un
+ * numéro. Chaque choix garde ainsi son lien.
+ */
+function freeLabel(label: string, target: string, taken: Map<string, string>, detail = ""): string {
+  const forms = detail ? [label, `${label} (${detail})`] : [label];
+  const last = forms[forms.length - 1];
+  for (let n = 2; ; n++) {
+    const free = forms.find((form) => (taken.get(form) ?? target) === target);
+    if (free !== undefined) return free;
+    forms.push(last.endsWith(")") ? `${last.slice(0, -1)}, ${n})` : `${last} (${n})`);
+  }
+}
+
+/** Les textes des choix écrits dans le message, et ce qu’ils visent. */
+const takenLabels = (text: string, refs: MentionRef[]) =>
+  new Map(written(text, refs).map(({ ref }) => [ref.label, linkTarget(refLink(ref))]));
+
+/**
+ * Texte à insérer pour un canal choisi (#1910) : `label`, ou « #nom (2) » si le message cite déjà un
+ * autre canal sous ce texte.
+ */
+export const distinctLabel = (label: string, href: string, text: string, refs: MentionRef[]): string =>
+  freeLabel(label, linkTarget(href), takenLabels(text, refs));
+
+/**
+ * De même pour une personne choisie (#1981) : « @Prénom Nom », ou « @Prénom Nom (Organisation) » si le
+ * message cite déjà quelqu’un d’autre du même nom. Un numéro si un des `others` proposés a aussi la
+ * même organisation : elle ne les distinguerait pas.
+ */
+export function distinctPerson(
+  person: { userId: string; name: string },
+  text: string,
+  refs: MentionRef[],
+  others: Array<{ userId: string; name: string }>,
+): string {
+  const twin = others.some((other) => other.userId !== person.userId && other.name.trim() === person.name.trim());
+  return freeLabel(mentionLabel(person.name), person.userId, takenLabels(text, refs), twin ? "" : organisation(person.name));
 }
 
 const escapeHtml = (s: string) =>
@@ -251,45 +306,66 @@ const escapeHtml = (s: string) =>
  * à la reprise du brouillon. Null sans mention dans le texte.
  */
 export function draftHtml(text: string, refs: MentionRef[]): string | null {
-  const byLabel = new Map(refs.map((ref) => [ref.label, refLink(ref)]));
-  if (!byLabel.size) return null;
-  const labels = [...byLabel.keys()].sort((a, b) => b.length - a.length).map(escapeRe);
-  const re = new RegExp(`${BEFORE}(${labels.join("|")})${AFTER}`, "gu");
+  const chosen = written(text, refs, true).map(({ start, end, ref }) => ({ start, end, href: refLink(ref) }));
+  if (!chosen.length) return null;
+  // Un lien « [#nom](adresse) » tapé à la main y est aussi un lien, comme dans un message envoyé.
+  const typed = typedLinks(text)
+    .filter((link) => link.shown.startsWith("#"))
+    .map(({ start, shown, href }) => {
+      const at = text.indexOf(shown, start);
+      return { start: at, end: at + shown.length, href };
+    })
+    // Une personne choisie dans ce texte garde son lien : deux liens ne se recouvrent pas (#1981).
+    .filter((link) => !chosen.some(({ start, end }) => start < link.end && link.start < end));
   let html = "";
   let done = 0;
-  for (const match of text.matchAll(re)) {
-    const at = (match.index ?? 0) + match[1].length;
-    const label = match[2];
-    const href = escapeHtml(byLabel.get(label) ?? "");
-    html += `${escapeHtml(text.slice(done, at))}<a href="${href}">${escapeHtml(label)}</a>`;
-    done = at + label.length;
+  for (const { start, end, href } of [...chosen, ...typed].sort((a, b) => a.start - b.start)) {
+    html += `${escapeHtml(text.slice(done, start))}<a href="${escapeHtml(href)}">${escapeHtml(text.slice(start, end))}</a>`;
+    done = end;
   }
-  return done ? html + escapeHtml(text.slice(done)) : null;
+  return html + escapeHtml(text.slice(done));
 }
 
 /**
  * Texte à modifier d’un message qui cite des personnes par des liens (envoyé par
  * Alpaga, Tchap ou Element) : chacune redevient « @Nom » dans le texte, et une
  * mention choisie, pour garder son lien à l’enregistrement. Un canal cité « #nom » aussi
- * (#1812) ; un autre lien vers un canal, tapé ou collé, reste comme il est écrit.
+ * (#1812) ; un autre lien vers un canal, tapé ou collé, reste comme il est écrit. Deux mentions au
+ * même texte, d’un message d’Element ou de Tchap : la seconde reçoit un numéro (#1981).
  */
 export function editableMentions(body: string, html: string | null): { text: string; refs: MentionRef[] } {
   if (!html || typeof DOMParser === "undefined") return { text: body, refs: [] };
   const doc = new DOMParser().parseFromString(html, "text/html");
   doc.querySelectorAll("mx-reply").forEach((reply) => reply.remove());
   const refs: MentionRef[] = [];
+  const taken = new Map<string, string>();
   let text = body;
   let from = 0;
+  /** Range le choix écrit `label` en `at`, sous un texte à lui. */
+  const keep = (at: number, label: string, target: string, ref: (label: string) => MentionRef) => {
+    const mine = freeLabel(label, target, taken);
+    taken.set(mine, target);
+    text = text.slice(0, at) + mine + text.slice(at + label.length);
+    from = at + mine.length;
+    refs.push(ref(mine));
+  };
   for (const link of doc.querySelectorAll("a[href]")) {
     const href = link.getAttribute("href") ?? "";
     const target = parsePermalink(href);
     const shown = (link.textContent ?? "").trim();
     if (target?.kind === "room" && !target.eventId && /^#./u.test(shown)) {
-      const at = text.indexOf(shown, from);
-      // « [#nom](lien) », tapé en Markdown : le texte a déjà son lien.
-      if (at < 0 || text[at - 1] === "[") continue;
-      from = at + shown.length;
-      refs.push({ label: shown, href });
+      const links = typedLinks(text);
+      let at = text.indexOf(shown, from);
+      let own: (typeof links)[number] | undefined;
+      // « [#nom](lien) », tapé en Markdown : le texte a déjà son lien. Celui d’un autre canal se
+      // passe, pour trouver « #nom » plus loin (#1910).
+      while (at >= 0 && (own = links.find((link) => link.start < at && at < link.end))) {
+        if (own.shown === shown && parsePermalink(own.href)?.id === target.id) break;
+        at = text.indexOf(shown, own.end);
+      }
+      if (at < 0) continue;
+      if (own) from = own.end;
+      else keep(at, shown, target.id, (label) => ({ label, href }));
       continue;
     }
     const name = shown.replace(/^@/, "");
@@ -302,8 +378,8 @@ export function editableMentions(body: string, html: string | null): { text: str
       if (at < 0) continue;
       text = `${text.slice(0, at)}@${text.slice(at)}`;
     }
-    from = at + label.length;
-    refs.push({ label, userId: target.id });
+    const userId = target.id;
+    keep(at, label, userId, (mine) => ({ label: mine, userId }));
   }
   return { text, refs };
 }

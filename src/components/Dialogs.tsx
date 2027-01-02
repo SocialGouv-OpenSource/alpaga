@@ -35,7 +35,9 @@ import {
   installUpdate,
   invitePerson,
   joinChannel,
+  draftList,
   leaveChannel,
+  logout,
   loadIgnoredUsers,
   setUserIgnored,
   personName,
@@ -77,6 +79,7 @@ import {
   renameSection,
   resetNotificationSound,
   saveAutostart,
+  showScheduled,
   scheduleMessage,
   saveNotificationPrefs,
   saveRedList,
@@ -2762,6 +2765,7 @@ function OpenModal() {
   if (modal === "remind") return <RemindDialog />;
   if (modal === "send-later") return <SendLaterDialog />;
   if (modal === "send-again") return <SendAgainDialog />;
+  if (modal === "logout") return <LogoutDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "digest") return <DigestSetupDialog />;
@@ -3135,6 +3139,61 @@ function SendAgainDialog() {
           </button>
           <button type="button" className="btn btn-primary" onClick={confirmResend}>
             Renvoyer
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Se déconnecter efface les messages programmés (#1912), et avec eux les brouillons et les rappels. */
+function LogoutDialog() {
+  const count = useStore((s) => s.scheduled.length);
+  // Envoi en cours ou sans réponse claire : il est peut-être parti, comme le dit sa liste.
+  const maybe = useStore((s) => s.scheduled.filter(({ fate }) => fate === "sending" || fate === "retrying" || fate === "doubtful").length);
+  const drafts = useStore((s) => draftList(s).length);
+  const reminders = useStore((s) => s.reminders.length);
+  const demo = useStore((s) => s.mode === "demo");
+  const id = useId();
+  const others = [drafts && plural(drafts, "brouillon", "brouillons"), reminders && plural(reminders, "rappel", "rappels")];
+  const lost = frenchList(others.filter((other) => typeof other === "string"));
+  const kept = count - maybe;
+  const fates = [
+    kept && `${plural(kept, "message programmé ne partira pas", "messages programmés ne partiront pas")}.`,
+    maybe &&
+      `${kept ? plural(maybe, "autre est peut-être déjà parti", "autres sont peut-être déjà partis") : plural(maybe, "message programmé est peut-être déjà parti", "messages programmés sont peut-être déjà partis")} : vérifiez dans la conversation avant de ${maybe > 1 ? "les" : "le"} renvoyer.`,
+  ];
+  const text = count
+    ? `${fates.filter(Boolean).join(" ")} La déconnexion ${count > 1 ? "les efface" : "l’efface"} de cet appareil${lost && `, avec ${lost}`}.`
+    : `Vos messages programmés sont partis.${lost && ` La déconnexion efface ${lost} de cet appareil.`}`;
+  const leave = () => {
+    closeModal();
+    void logout();
+  };
+  return (
+    <Overlay label="Se déconnecter" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>{demo ? "Quitter la démo ?" : "Se déconnecter ?"}</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            {text}
+          </p>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          {count > 0 && (
+            <button type="button" className="btn btn-secondary" onClick={showScheduled}>
+              {count > 1 ? "Voir les messages" : "Voir le message"}
+            </button>
+          )}
+          <button type="button" className="btn btn-danger" onClick={leave}>
+            {demo ? "Quitter la démo" : "Se déconnecter"}
           </button>
         </div>
       </div>
@@ -4600,6 +4659,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ .", "Ctrl .")], "Fermer ou rouvrir le panneau de droite"],
       [[key("⌘ ⇧ L", "Ctrl Maj L")], "Revenir à la zone de saisie"],
       [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["F6", "Maj F6"], "Zone suivante, précédente : équipes, canaux, messages, saisie, panneau de droite"],
       [["↑", "↓"], "Dans la liste des canaux : passer d’une ligne à l’autre"],
       [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
     ],

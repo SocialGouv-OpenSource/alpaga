@@ -333,13 +333,14 @@ Première analyse de `main` (`f4614c2b`) : 162 000 lignes, 485 signalements, don
 
 CodeQL est l'analyse statique de GitHub. Elle suit une donnée depuis son entrée (un message reçu, un lien, une valeur d'un événement) jusqu'à l'endroit où elle devient une faille : une commande, un chemin de fichier, une page. Le workflow « CodeQL » (`.github/workflows/codeql.yml`) lance trois analyses : TypeScript et JavaScript, Rust, et les workflows eux-mêmes.
 
-- **Quand** : à chaque commit sur `main`, chaque lundi, et à la demande (`gh workflow run codeql.yml`). Pas sur les PR ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à la fois. Seule une PR qui touche le workflow ou sa configuration l'essaie.
+- **Quand** : chaque nuit sur `main`, et à la demande (`gh workflow run codeql.yml`). Une alerte arrive donc jusqu'à un jour après la fusion (#1846) : « Avant une version », plus bas, dit comment ne pas l'attendre. Avant le 2 janvier 2027, c'était à chaque commit, et le suivant annulait souvent l'analyse. Pas sur les PR ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à la fois. Seule une PR qui touche le workflow ou sa configuration l'essaie.
+- **Une analyse de `main` commencée va au bout** : aucun envoi ne l'annule. Si elle échoue, le workflow ouvre le ticket « P1 — Analyse CodeQL de main en échec », et le ferme à la prochaine analyse réussie.
 - **Il ne bloque aucune fusion** : ce n'est pas une vérification exigée.
 - **Les résultats** se lisent dans l'onglet Security, « Code scanning ». Seules les personnes qui ont le droit d'écriture sur le dépôt les voient.
 - **Les requêtes** : la suite par défaut, plus `security-extended`. D'après la documentation de GitHub, cette suite ajoute des requêtes un peu moins précises et moins graves : elle peut signaler plus de faux positifs. Pas `security-and-quality` : la maintenabilité est l'affaire de Sonar.
 - **Ce qui est écarté** (`.github/codeql/codeql-config.yml`) : les copies de ruma et le code généré pour Android, comme dans Sonar, et les fichiers d'essais : ceux de Rust, ceux de `e2e/` (#1450) et ceux de l'interface, `src/**/*.test.ts` et `.test.tsx` (#1761). Un essai écrit dans le fichier du code qu'il éprouve reste analysé : un signalement s'y écarte à la main, avec le motif « used in tests ».
 - **Rust sans compilation** : c'est le mode `none`, le seul que CodeQL propose pour Rust. CodeQL télécharge quand même les dépendances, puis compile et lance leurs scripts de build et leurs macros. Le job n'a donc aucun secret, et son seul droit d'écriture est celui des alertes.
-- **Aucun cache** (`trap-caching: false`) : `main` en écrirait un à chaque commit, que seule l'analyse d'une PR relirait, dans les 10 Gio de caches du dépôt (#1223).
+- **Aucun cache** (`trap-caching: false`) : `main` en écrirait un à chaque analyse, que seule l'analyse d'une PR relirait, dans les 10 Gio de caches du dépôt (#1223).
 - **Durées**, mesurées le 26/12 sur toute une branche : Rust 14 min, TypeScript et JavaScript 1 min 16 s, les workflows 32 s.
 - **Le journal de la CI est public** : il ne donne que le nom des requêtes lancées, la même ligne qu'une requête ait trouvé quelque chose ou non.
 
@@ -351,6 +352,32 @@ Limites :
 - Ni le Kotlin de l'app Android, qui demanderait un build Gradle, ni les scripts shell, que CodeQL ne sait pas lire, ni le script Python ne sont analysés.
 - CodeQL lit notre code, pas celui des dépendances : leurs failles connues sont l'affaire de `audit.yml`.
 - Un signalement se vérifie avant de se corriger. Un faux positif s'écarte dans l'onglet Security, avec sa raison.
+
+**Avant une version** (#1846). ALPAGA analyse la tête de `main`, juste avant de préparer la PR de version :
+
+1. Lancer l'analyse. Elle prend de 12 à 17 minutes, plus l'attente d'une machine :
+
+   ```bash
+   gh workflow run codeql.yml -R SocialGouv-OpenSource/alpaga --ref main
+   ```
+
+2. Lire son commit et son résultat. Il faut `completed` et `success` :
+
+   ```bash
+   gh run list -R SocialGouv-OpenSource/alpaga --workflow codeql.yml --event workflow_dispatch --branch main --limit 1 --json headSha,status,conclusion,url
+   ```
+
+3. Lire les alertes ouvertes dans l'onglet Security : une analyse réussie peut en avoir trouvé.
+4. Une fois la version étiquetée, vérifier que rien d'autre n'est entré depuis l'analyse. La commande répond « rien d'autre » si seuls ont changé les numéros, le CHANGELOG, le guide (`docs/guide.md`), la recette (`docs/recette.md`) et les ajouts (`docs/ajouts/`) :
+
+   ```bash
+   git fetch origin main --tags
+   outils/version-seule.sh <commit analysé> vX.Y.Z && echo "rien d'autre" || echo "du code est entré après l'analyse"
+   ```
+
+Si l'analyse n'a pas réussi, ou si du code est entré après elle, les notes de la version le disent, avec le commit analysé.
+
+**Le tri des alertes.** QUALITE lit les alertes ouvertes chaque jour où l'équipe travaille, et les trie sous un jour. Aucun ticket ne les annonce : elles se lisent dans l'onglet Security, et ALPAGA les relit avant chaque version. Une alerte haute ou critique confirmée donne un correctif et une version. Une alerte ne se décrit jamais dans un ticket public : `SECURITY.md` dit où en parler.
 
 ### Failles connues des dépendances (2026-12-27)
 
