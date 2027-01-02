@@ -22,8 +22,10 @@
 #   change que les numéros et le CHANGELOG (outils/version-seule.sh), ne lance que « iPhone
 #   (réglages) » : elle traverse la file en quelques minutes.
 # - Les jobs macOS ne tournent pas sur les PR (l'organisation n'a que 5 places sur Mac, décision
-#   du 14/12). « Code de l'iPhone » tourne sur main, où un commit plus récent annule celui du
-#   précédent (#367), et à la demande, branches comprises (« Run workflow »). « Navigateurs sur
+#   du 14/12). « Code de l'iPhone » tourne dans la file de fusion, si l'entrée touche le moteur
+#   (#2070), sur main, où un commit plus récent annule celui du précédent (#367), et à la demande,
+#   branches comprises (« Run workflow »). Toujours chez GitHub : le Mac de l'utilisateur n'a pas la
+#   cible iPhone de Rust, et la CI ne l'y télécharge pas. Il compte dans la synthèse. « Navigateurs sur
 #   macOS » tourne dans la file de fusion, si l'entrée touche l'interface (#725), et à la demande. L'après-midi, GitHub manque de Mac
 #   arm64 : tous deux tournent donc sur un Mac Intel, un autre réservoir (#367, #417).
 # - Dans la file de fusion, les jobs Mac (« Code du Mac », « Navigateurs sur macOS ») vont sur le
@@ -236,7 +238,8 @@ jobs:
   # Le code réservé à l'iPhone (`cfg(target_os = "ios")`) ne se compile ni sous Linux ni sur
   # Mac : clippy le vérifie ici pour la cible de l'iPhone, sur un runner macOS, dont Xcode
   # compile aussi le code Swift des greffons de Tauri. Rien n'est signé ni construit.
-  # Pas sur les PR : sur main et à la demande seulement (voir en tête).
+  # Pas sur les PR (voir en tête). Dans la file, si l'entrée touche le moteur : le 2 janvier, une
+  # aide d'essai inutile sur iPhone est passée par la file, et main est restée rouge (#2070).
   # Mac Intel (#367) : l'après-midi, GitHub manque de Mac arm64 et abandonne des jobs au bout
   # d'environ 40 minutes. clippy vise l'iPhone de la même façon depuis un Mac Intel. Son cache
   # de Rust lui est propre. macos-15-intel et non macos-26-intel, dont les machines se figent ou
@@ -244,7 +247,9 @@ jobs:
   iphone:
     name: Code de l'iPhone (clippy)
     needs: changements
-    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'merge_group' && needs.changements.outputs.moteur != 'false')) }}
     # Sur main, seul le dernier commit compte : un commit plus récent annule ce job, en file ou
     # en cours. Ailleurs, un groupe par lancement : rien n'est annulé ici.
     concurrency:
@@ -253,7 +258,9 @@ jobs:
     runs-on: ${{ needs.changements.outputs.mac || 'macos-15-intel' }} # « Mac de clippy » (#1647)
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 60
+    # Dans la file, une machine figée retiendrait tout le monde : 8 min au plus le 2 janvier, sur 24
+    # lancements. Ailleurs, personne n'attend.
+    timeout-minutes: ${{ github.event_name == 'merge_group' && 25 || 60 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       # Sans informations de débogage : compilation plus rapide, cache plus petit.
@@ -837,6 +844,17 @@ jobs:
     timeout-minutes: 5
     steps: *arret
 
+  # À part des parties courtes : ce job attend parfois sa machine.
+  arret-iphone:
+    name: Arrêt au premier échec (code de l'iPhone)
+    needs: [iphone]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: *arret
+
   arret-navigateurs-mac:
     name: Arrêt au premier échec (navigateurs du Mac)
     needs: [navigateurs-mac]
@@ -866,7 +884,7 @@ jobs:
   # non : sur une PR, la poussée suivante attendrait qu'elle trouve une machine.
   verifier:
     name: ${{ needs.changements.outputs.brouillon == 'true' && 'Brouillon, rien essayé' || 'npm run verifier' }}
-    needs: [changements, moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, veille-mac, glisser-mac, tui]
+    needs: [changements, moteur, navigateurs, android, iphone-reglages, iphone, mac, windows, navigateurs-mac, veille-mac, glisser-mac, tui]
     if: ${{ always() && (!cancelled() || github.event_name == 'merge_group') && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -880,6 +898,7 @@ jobs:
           NAVIGATEURS: ${{ needs.navigateurs.result }}
           ANDROID: ${{ needs.android.result }}
           IPHONE: ${{ needs.iphone-reglages.result }}
+          IPHONE_CODE: ${{ needs.iphone.result }}
           MAC: ${{ needs.mac.result }}
           WINDOWS: ${{ needs.windows.result }}
           NAVIGATEURS_MAC: ${{ needs.navigateurs-mac.result }}
@@ -892,8 +911,8 @@ jobs:
             echo "::notice title=Brouillon, rien essayé::$message"
             echo "**$message**" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "Fichiers changés (dont numéros d'ADR) : $CHANGEMENTS ; moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; les deux sur le Mac de l'utilisateur : $VEILLE_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
-          for resultat in "$CHANGEMENTS" "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$VEILLE_MAC" "$GLISSER_MAC" "$TUI"; do
+          echo "Fichiers changés (dont numéros d'ADR) : $CHANGEMENTS ; moteur : $MOTEUR ; interface et navigateurs : $NAVIGATEURS ; Android : $ANDROID ; réglages de l'iPhone : $IPHONE ; code de l'iPhone : $IPHONE_CODE ; code du Mac : $MAC ; code de Windows : $WINDOWS ; navigateurs sur macOS : $NAVIGATEURS_MAC ; les deux sur le Mac de l'utilisateur : $VEILLE_MAC ; glisser-déposer sur macOS : $GLISSER_MAC ; TUI : $TUI"
+          for resultat in "$CHANGEMENTS" "$MOTEUR" "$NAVIGATEURS" "$ANDROID" "$IPHONE" "$IPHONE_CODE" "$MAC" "$WINDOWS" "$NAVIGATEURS_MAC" "$VEILLE_MAC" "$GLISSER_MAC" "$TUI"; do
             case "$resultat" in
               success | skipped) ;;
               *) echo "::error::Une partie de npm run verifier n'a pas réussi ($resultat)."; exit 1 ;;
