@@ -5,7 +5,7 @@
 // dans la base du compte. Données fictives uniquement.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { draftHtml, editableMentions } from "./mentions";
+import { draftHtml, editableMentions, withMentions } from "./mentions";
 
 /** Brouillons de la démo, dans l'onglet. */
 const KEY = "alpaga.demo.drafts";
@@ -334,6 +334,21 @@ describe("canal cité avec « # » (#1812)", () => {
     const back = editableMentions(text, draftHtml(text, [general, marie]));
     expect(back.text).toBe(text);
     expect(back.refs).toEqual([marie, general, general]);
+  });
+
+  it("deux personnes du même nom gardent chacune leur lien dans un message modifié (#1981)", () => {
+    const [un, deux] = ["@un:exemple.fr", "@deux:exemple.fr"];
+    const pill = (id: string, shown: string) => `<a href="https://matrix.to/#/${id}">${shown}</a>`;
+    // Envoyé par Alpaga : le texte les distingue déjà.
+    const text = "@Marie Dupont et @Marie Dupont (Atlas)";
+    const sent = `${pill(un, "Marie Dupont")} et ${pill(deux, "Marie Dupont (Atlas)")}`;
+    const back = editableMentions(text, sent);
+    expect(back.text).toBe(text);
+    expect(withMentions(back.text, back.refs).mentions?.userIds).toEqual([un, deux]);
+    // Envoyé par Element, qui leur donne le même texte ; la première revient ensuite.
+    const same = editableMentions("Marie Dupont, Marie Dupont, Marie Dupont", [un, deux, un].map((id) => pill(id, "Marie Dupont")).join(", "));
+    expect(same.text).toBe("@Marie Dupont, @Marie Dupont (2), @Marie Dupont");
+    expect(withMentions(same.text, same.refs).mentions?.userIds).toEqual([un, deux]);
   });
 
   it("un lien tapé en Markdown vers un canal reste comme il est écrit", () => {

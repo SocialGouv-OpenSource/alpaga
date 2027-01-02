@@ -488,6 +488,16 @@ describe("commandes « / » (#742)", () => {
     expect((calls[0][2] as { userId: string }).userId).toBe(PERSON);
   });
 
+  it("/invite distingue deux personnes du même nom déjà choisies (#1981)", async () => {
+    const text = "/invite @Marie Dupont (Atlas)";
+    setDraft(ROOM, text);
+    store.addMention(ROOM, { label: "@Marie Dupont", userId: "@autre:exemple.org" }, false);
+    store.addMention(ROOM, { label: "@Marie Dupont (Atlas)", userId: PERSON }, false);
+    await send(ROOM, null, text);
+    await vi.advanceTimersByTimeAsync(10);
+    expect((calls[0][2] as { userId: string }).userId).toBe(PERSON);
+  });
+
   it("/invite sans personne dit comment la choisir", async () => {
     await type("/invite Marie");
     expect(calls).toEqual([]);

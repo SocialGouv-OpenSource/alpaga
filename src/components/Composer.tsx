@@ -27,7 +27,7 @@ import { commandOptions, commandQuery, commandText, type Command } from "../lib/
 import { emoticonBefore } from "../lib/emoticones";
 import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
-import { channelQuery, distinctLabel, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
+import { channelQuery, distinctLabel, distinctPerson, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
 import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
@@ -533,6 +533,9 @@ export function Composer({
     retype(el, start, cursor + word, label + space, start + label.length + 1);
   };
 
+  /** Le texte sans le nom en cours de frappe depuis `start`, qui va être remplacé. */
+  const without = (start: number) => `${value.slice(0, start)} ${value.slice(cursor)}`;
+
   /**
    * La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une
    * espace. Comme un emoji choisi : par l’édition du navigateur, et le clavier reste ouvert.
@@ -540,8 +543,10 @@ export function Composer({
   const choose = (option: MentionOption) => {
     const el = ref.current;
     if (!token || !el) return;
-    const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
-    if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
+    if (option.kind === "room") return complete(el, token.start, "@room");
+    const people = options.filter((o) => o.kind === "person");
+    const label = distinctPerson(option, without(token.start), mentionRefs, people);
+    addMention(draftKey, { label, userId: option.userId }, !!editing);
     complete(el, token.start, label);
   };
 
@@ -550,9 +555,7 @@ export function Composer({
     const el = ref.current;
     if (!channelToken || !el) return;
     const href = channelLink(channel);
-    // Sans le nom en cours de frappe, qui va être remplacé.
-    const rest = `${value.slice(0, channelToken.start)} ${value.slice(cursor)}`;
-    const inserted = distinctLabel(label, href, rest, mentionRefs);
+    const inserted = distinctLabel(label, href, without(channelToken.start), mentionRefs);
     addMention(draftKey, { label: inserted, href }, !!editing);
     complete(el, channelToken.start, inserted);
   };
