@@ -32,6 +32,11 @@
 .head-topic > .ellipsis {
   display: block;
 }
+/* Personne ou canal cité dans la description : son nom est isolé du texte, comme dans un
+   message (#333). */
+.head .pill {
+  unicode-bidi: isolate;
+}
 /* Description trop longue pour la ligne (#2006) : un bouton l’ouvre en entier sous l’en-tête. */
 .head-topic-more {
   max-width: 100%;

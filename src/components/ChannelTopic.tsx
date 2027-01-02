@@ -25,7 +25,19 @@ export function TopicLine({ topic, empty, open, onToggle }: { topic: string; emp
   return (
     <div ref={line} className="head-topic">
       {long ? (
-        <button type="button" className="head-topic-more" aria-expanded={open} title="Lire la description en entier" onClick={onToggle}>
+        <button
+          type="button"
+          className="head-topic-more"
+          aria-expanded={open}
+          title="Lire la description en entier"
+          onClick={onToggle}
+          onKeyDown={(e) => {
+            // Revenu ici par Maj+Tab, Échap referme la description, et elle seule.
+            if (e.key !== "Escape" || !open) return;
+            e.preventDefault();
+            onToggle();
+          }}
+        >
           <span ref={text} className="ellipsis">
             {topic}
           </span>
