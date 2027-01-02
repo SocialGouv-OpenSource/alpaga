@@ -245,6 +245,8 @@ export type Modal =
   | "remind"
   /** « Envoyer plus tard » (#1776) : l’heure du message de la zone de saisie `laterTarget`. */
   | "send-later"
+  /** Renvoyer un message programmé peut-être déjà parti : `resending` (#1776). */
+  | "send-again"
   /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
   | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
@@ -284,6 +286,8 @@ export interface RoomNotice {
   count: number;
   /** Heure choisie (ms), pour un message programmé (#1776). */
   at?: number;
+  /** « Envoyer maintenant », pour ce message programmé. */
+  scheduled?: Scheduled;
 }
 
 /**
@@ -475,6 +479,8 @@ export interface State {
   scheduled: Scheduled[];
   /** Zone de saisie dont on choisit l’heure d’envoi (#1776). */
   laterTarget: { roomId: string; threadRoot: string | null } | null;
+  /** Message programmé peut-être déjà parti, dont on confirme le renvoi. */
+  resending: Scheduled | null;
   /** Message dont on choisit l’heure du rappel (#661). */
   remindTarget: { roomId: string; threadRoot: string | null; m: Message } | null;
   /** La Synthèse (#1022), telle que le moteur la connaît. */
@@ -896,6 +902,7 @@ let state: State = {
   remindTarget: null,
   scheduled: [],
   laterTarget: null,
+  resending: null,
   digest: NO_DIGEST,
   digestError: null,
   digestUnreadable: null,
@@ -1804,6 +1811,7 @@ function emptyAccount(): Partial<State> {
     remindTarget: null,
     scheduled: [],
     laterTarget: null,
+    resending: null,
     digest: NO_DIGEST,
     digestError: null,
     digestUnreadable: null,
@@ -2419,7 +2427,10 @@ function loadScheduled() {
 }
 
 /** Ceux qui attendent une décision : l’heure manquée, un refus, ou un envoi interrompu. */
-export const undecided = (list: Scheduled[]) => list.filter((m) => m.fate !== "waiting" && m.fate !== "sending").length;
+export const undecided = (list: Scheduled[]) => list.filter((m) => m.fate !== "waiting" && !onItsWay(m)).length;
+
+/** Il part en ce moment, ou un autre essai suit : rien à en faire. */
+export const onItsWay = (m: Scheduled) => m.fate === "sending" || m.fate === "retrying";
 
 /** Le texte de cette zone peut partir plus tard : ni vide, ni une commande, ni avec des fichiers joints. */
 export function canSendLater(s: State, key: string): boolean {
@@ -2436,7 +2447,7 @@ export function askSendLater(roomId: string, threadRoot: string | null) {
 /**
  * Programme le message de la zone choisie, à `at` (ms). La zone ne se vide qu’une fois le message
  * rangé. « @room » dans un grand canal se confirme maintenant (#1827) : à l’heure dite, l’agent
- * n’est peut-être pas là ; `confirmed` : c’est fait.
+ * n’est peut-être pas là ; `confirmed` : c’est fait. Le moteur le revérifie à l’envoi.
  */
 export async function scheduleMessage(at: number, confirmed = false): Promise<void> {
   const target = state.laterTarget;
@@ -2463,6 +2474,7 @@ export async function scheduleMessage(at: number, confirmed = false): Promise<vo
       mentions,
       reply: state.replying[key] ?? null,
       at,
+      roomConfirmed: confirmed,
     });
     if (account() !== author) return;
     setDraft(key, "");
@@ -2485,15 +2497,41 @@ export async function removeScheduled(key: string) {
   }
 }
 
-export async function sendScheduledNow(key: string) {
+/**
+ * « Envoyer maintenant ». Peut-être déjà parti, il pourrait arriver deux fois : on demande d’abord.
+ * « @room » dans un grand canal se confirme aussi, si ce n’est pas fait. Vrai si une question s’ouvre.
+ */
+export function sendScheduledNow(message: Scheduled, doubled = false): boolean {
+  if (message.fate === "doubtful" && !doubled) {
+    setState({ resending: message, modal: "send-again" });
+    return true;
+  }
+  const { roomId, threadRoot, text: body, mentions, roomConfirmed } = message;
+  const count = channelById(state, roomId)?.memberCount ?? 0;
+  if (mentions?.room && !roomConfirmed && count >= ROOM_NOTICE_MIN) {
+    setState({ roomNotice: { roomId, threadRoot, body, count, scheduled: message }, modal: "notify-room", modalRoom: roomId });
+    return true;
+  }
+  void sendNow(message.key, doubled);
+  return false;
+}
+
+/** L’agent le renvoie, sachant qu’il est peut-être déjà parti. */
+export function confirmResend() {
+  const message = state.resending;
+  setState({ resending: null, modal: null });
+  if (message) sendScheduledNow(message, true);
+}
+
+async function sendNow(key: string, confirmed: boolean) {
   const author = account();
   try {
-    const scheduled = await backend.scheduledSendNow(key);
+    const scheduled = await backend.scheduledSendNow(key, confirmed);
     if (account() !== author) return;
     setState({ scheduled });
-    if (!scheduled.some((m) => m.key === key)) announce("Message envoyé.");
+    announce("Message envoyé.");
   } catch (e) {
-    notify(errorText(e));
+    if (account() === author) notify(errorText(e));
   }
 }
 
@@ -4294,8 +4332,9 @@ export function confirmRoomNotice() {
   const notice = state.roomNotice;
   setState({ roomNotice: null, modal: null, modalRoom: null });
   if (!notice) return;
-  const { roomId, threadRoot, body, at } = notice;
-  if (at) void scheduleMessage(at, true);
+  const { roomId, threadRoot, body, at, scheduled } = notice;
+  if (scheduled) void sendNow(scheduled.key, true);
+  else if (at) void scheduleMessage(at, true);
   else if (body === null) void saveEdit(tlKey(roomId, threadRoot), true);
   else void send(roomId, threadRoot, body, true);
 }

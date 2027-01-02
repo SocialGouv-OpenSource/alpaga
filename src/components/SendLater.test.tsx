@@ -15,7 +15,7 @@ import { RightPanel } from "./RightPanel";
 const faux = vi.hoisted(() => {
   // jsdom ne l’a pas ; le thème la lit dès son chargement.
   window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: () => {} })) as unknown as typeof window.matchMedia;
-  return { refus: "", ajoutes: [] as unknown[], envoyes: [] as string[], poignees: null as unknown };
+  return { refus: "", renvois: [] as unknown[][], ajoutes: [] as unknown[], envoyes: [] as string[], poignees: null as unknown };
 });
 
 vi.mock("../lib/demo", async (original) => {
@@ -24,7 +24,7 @@ vi.mock("../lib/demo", async (original) => {
     ...demo,
     createDemoBackend: () => {
       const backend = demo.createDemoBackend();
-      const { scheduledAdd, sendMessage, scheduledRemove, on } = backend;
+      const { scheduledAdd, sendMessage, scheduledRemove, scheduledSendNow: envoyer, on } = backend;
       backend.on = (handlers) => {
         faux.poignees = handlers;
         return on(handlers);
@@ -37,6 +37,11 @@ vi.mock("../lib/demo", async (original) => {
       backend.scheduledRemove = async (key) => {
         if (faux.refus) throw new Error(faux.refus);
         return scheduledRemove(key);
+      };
+      backend.scheduledSendNow = async (...args) => {
+        faux.renvois.push(args);
+        if (faux.refus) throw new Error(faux.refus);
+        return envoyer.apply(backend, args);
       };
       backend.sendMessage = async (...args) => {
         faux.envoyes.push(args[2]);
@@ -68,7 +73,7 @@ beforeEach(async () => {
   vi.stubGlobal("CSS", { escape: (texte: string) => texte });
   // Vendredi 1er janvier 2027.
   vi.useFakeTimers({ now: new Date(2027, 0, 1, 15, 0) });
-  Object.assign(faux, { refus: "", ajoutes: [], envoyes: [] });
+  Object.assign(faux, { refus: "", renvois: [], ajoutes: [], envoyes: [] });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -142,6 +147,7 @@ const programme = (fate: ScheduledFate, reason: string | null = null): Scheduled
   at: tomorrowAtNine(),
   fate,
   reason,
+  roomConfirmed: false,
 });
 
 it("la liste dit pourquoi un message n’est pas parti", async () => {
@@ -157,8 +163,60 @@ it("la liste dit pourquoi un message n’est pas parti", async () => {
   expect(manque.classList.contains("late")).toBe(true);
   expect((await etat(programme("refused", "salon introuvable"))).textContent).toContain("salon introuvable");
   expect((await etat(programme("doubtful"))).textContent).toContain("Vérifiez dans la conversation");
-  await etat(programme("sending"));
-  expect(bouton("Modifier")!.disabled).toBe(true);
+  for (const fate of ["sending", "retrying"] as const) {
+    expect((await etat(programme(fate))).textContent).toBe("Envoi en cours…");
+    expect(bouton("Modifier")!.disabled).toBe(true);
+  }
+});
+
+const montrer = async (m: Scheduled) => {
+  await act(async () => (faux.poignees as BackendEvents).scheduledMessages([m]));
+  await act(async () => openPanel("scheduled"));
+  await afficher(
+    <>
+      <RightPanel />
+      <Modals />
+    </>,
+  );
+};
+
+it("« Envoyer maintenant » qui échoue le dit dans la page", async () => {
+  await montrer(programme("missed"));
+  faux.refus = "Message non envoyé : le serveur ne répond pas.";
+  await cliquer("Envoyer maintenant");
+  expect(faux.renvois).toEqual([["p1", false]]);
+  expect(getState().toast).toBe(faux.refus);
+  expect(getState().scheduled).toHaveLength(1);
+});
+
+it("peut-être déjà envoyé, le renvoyer se confirme", async () => {
+  await montrer(programme("doubtful"));
+  await cliquer("Envoyer maintenant");
+  expect(container.querySelector("[role=alertdialog]")!.textContent).toMatch(/peut-être déjà parti.*deux fois.*Compte rendu/);
+  await cliquer("Annuler");
+  expect(faux.renvois).toEqual([]);
+  await cliquer("Envoyer maintenant");
+  await cliquer("Renvoyer");
+  expect(faux.renvois).toEqual([["p1", true]]);
+  expect(getState().modal).toBe(null);
+});
+
+it("« @room » pas encore confirmé, dans un canal devenu grand : « Envoyer maintenant » le demande", async () => {
+  const tous = { ...programme("doubtful"), mentions: { plain: "@room", userIds: [], room: true } };
+  await montrer(tous);
+  await cliquer("Envoyer maintenant");
+  // Les deux questions, l’une après l’autre.
+  await cliquer("Renvoyer");
+  expect(getState().modal).toBe("notify-room");
+  expect(faux.renvois).toEqual([]);
+  await cliquer("Envoyer");
+  expect(faux.renvois).toEqual([["p1", true]]);
+
+  // Confirmé en programmant : rien de plus.
+  const confirme: Scheduled = { ...tous, fate: "waiting", roomConfirmed: true };
+  await act(async () => (faux.poignees as BackendEvents).scheduledMessages([confirme]));
+  await cliquer("Envoyer maintenant");
+  expect(faux.renvois).toHaveLength(2);
 });
 
 it("« Modifier » le reprend avant ce qui est déjà écrit ; « Envoyer maintenant » l’envoie une fois", async () => {
@@ -218,7 +276,7 @@ it("« @room » dans un grand canal : la question se pose en programmant, et « 
   faux.refus = "";
   await cliquer("Lundi à 9 h");
   await cliquer("Programmer");
-  expect(faux.ajoutes).toMatchObject([{ roomId: SALON, markdown: "@room point à 10 h", mentions: { room: true }, at: mondayAtNine() }]);
+  expect(faux.ajoutes).toMatchObject([{ roomId: SALON, markdown: "@room point à 10 h", mentions: { room: true }, at: mondayAtNine(), roomConfirmed: true }]);
   expect(faux.envoyes).toEqual([]);
   expect(getState()).toMatchObject({ modal: null, roomNotice: null });
   expect(getState().drafts[ZONE] ?? "").toBe("");

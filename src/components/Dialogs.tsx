@@ -19,6 +19,7 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  confirmResend,
   confirmRoomNotice,
   answerTeamInvite,
   confirmReport,
@@ -2723,6 +2724,7 @@ function OpenModal() {
   if (modal === "release-notes") return <ReleaseNotesDialog onClose={closeModal} />;
   if (modal === "remind") return <RemindDialog />;
   if (modal === "send-later") return <SendLaterDialog />;
+  if (modal === "send-again") return <SendAgainDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "digest") return <DigestSetupDialog />;
@@ -3011,6 +3013,43 @@ function SendLaterDialog() {
               Programmer
             </button>
           </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Le message est peut-être déjà dans la conversation : le renvoyer se confirme. */
+function SendAgainDialog() {
+  const message = useStore((s) => s.resending);
+  const id = useId();
+  if (!message) return null;
+  return (
+    <Overlay label="Renvoyer le message" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>Renvoyer le message ?</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Il est peut-être déjà parti : vérifiez d’abord dans la conversation. S’il y est, le renvoyer peut
+            l’afficher deux fois.
+          </p>
+          <blockquote className="confirm-quote">
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-text">{quotePreview(message.text)}</div>
+            </div>
+          </blockquote>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-primary" onClick={confirmResend}>
+            Renvoyer
+          </button>
         </div>
       </div>
     </Overlay>

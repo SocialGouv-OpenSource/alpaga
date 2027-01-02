@@ -26,6 +26,7 @@ import {
   followThread,
   openThread,
   removeReminder,
+  onItsWay,
   removeScheduled,
   sendScheduledNow,
   editScheduled,
@@ -662,19 +663,26 @@ function fateText(m: Scheduled): string {
     case "waiting":
       return `Envoi ${reminderWhen(m.at)}.`;
     case "sending":
+    case "retrying":
       return "Envoi en cours…";
     case "missed":
       return `Pas envoyé : Alpaga était fermé ou sans réseau à l’heure prévue, ${reminderWhen(m.at)}.`;
     case "refused":
       return `Pas envoyé : ${m.reason ?? "l’envoi a été refusé."}`;
     case "doubtful":
-      return "Peut-être déjà envoyé : Alpaga s’est arrêté pendant l’envoi. Vérifiez dans la conversation.";
+      return "Peut-être déjà envoyé : le serveur n’a pas confirmé l’envoi. Vérifiez dans la conversation.";
   }
 }
 
 /** Messages à envoyer plus tard (#1776) : leur heure, et de quoi les modifier, les envoyer ou les annuler. */
 function ScheduledPanel() {
   const scheduled = useStore((s) => s.scheduled);
+  // Parti après une question, ou à son heure, il emporte le bouton qui avait le focus.
+  const shown = useRef(scheduled.length);
+  useEffect(() => {
+    if (scheduled.length < shown.current && focusIsLost()) document.querySelector<HTMLElement>(".rhs .rhs-title")?.focus();
+    shown.current = scheduled.length;
+  }, [scheduled.length]);
   return (
     <Panel title={TITLES.scheduled} sub="Sur cet ordinateur, Alpaga ouvert à l’heure dite">
       <div className="rhs-list">
@@ -682,7 +690,7 @@ function ScheduledPanel() {
           <div role="list">
             {scheduled.map((m) => {
               const channel = channelById(getState(), m.roomId);
-              const late = m.fate !== "waiting" && m.fate !== "sending";
+              const late = m.fate !== "waiting" && !onItsWay(m);
               return (
                 <div key={m.key} role="listitem" className="scheduled">
                   <div className="result-where">
@@ -694,24 +702,31 @@ function ScheduledPanel() {
                   <div className="scheduled-actions">
                     {(
                       [
-                        ["Envoyer maintenant", () => void sendScheduledNow(m.key)],
+                        [
+                          "Envoyer maintenant",
+                          // Une question s’ouvre : le focus reviendra ici.
+                          (el: HTMLElement) => sendScheduledNow(m) || focusBeforeRemoval(el),
+                        ],
                         [
                           "Modifier",
                           // Son bouton disparaît : le focus va au texte repris. Le fil, lui, prend le sien en s’ouvrant.
                           () => void editScheduled(m).then((taken) => taken && !m.threadRoot && focusComposer()),
                         ],
-                        ["Supprimer", () => void removeScheduled(m.key)],
+                        [
+                          "Supprimer",
+                          (el: HTMLElement) => {
+                            focusBeforeRemoval(el);
+                            void removeScheduled(m.key);
+                          },
+                        ],
                       ] as const
                     ).map(([label, act]) => (
                       <button
                         key={label}
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        disabled={m.fate === "sending"}
-                        onClick={(e) => {
-                          if (label !== "Modifier") focusBeforeRemoval(e.currentTarget);
-                          act();
-                        }}
+                        disabled={onItsWay(m)}
+                        onClick={(e) => act(e.currentTarget)}
                       >
                         {label}
                       </button>

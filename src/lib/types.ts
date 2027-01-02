@@ -764,8 +764,8 @@ export interface Reminder {
   at: number;
 }
 
-/** Où en est un message programmé : `missed`, `refused` et `doubtful` attendent une décision de l’agent. */
-export type ScheduledFate = "waiting" | "sending" | "missed" | "refused" | "doubtful";
+/** Où en est un message programmé. `retrying` : sans réponse claire, un autre essai suit. `missed`, `refused` et `doubtful` attendent une décision de l’agent. */
+export type ScheduledFate = "waiting" | "sending" | "retrying" | "missed" | "refused" | "doubtful";
 
 /** Un message à envoyer plus tard (#1776). */
 export interface Scheduled {
@@ -785,6 +785,8 @@ export interface Scheduled {
   fate: ScheduledFate;
   /** Pourquoi il a été refusé. */
   reason: string | null;
+  /** L’agent a confirmé que « @room » préviendrait tout un grand canal ; sinon, l’envoi le revérifie. */
+  roomConfirmed: boolean;
 }
 
 /** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
@@ -1108,7 +1110,8 @@ export interface Backend {
   scheduledAdd(message: Omit<Scheduled, "key" | "fate" | "reason">): Promise<Scheduled[]>;
   /** L’annule, ou le reprend pour le modifier. Refusé s’il part ou s’il est parti. */
   scheduledRemove(key: string): Promise<Scheduled[]>;
-  scheduledSendNow(key: string): Promise<Scheduled[]>;
+  /** L’envoie sans attendre ; une erreur dit pourquoi il n’est pas parti. `confirmed` : l’agent a répondu aux questions de la page. */
+  scheduledSendNow(key: string, confirmed: boolean): Promise<Scheduled[]>;
   /** Synthèse (#1018) : réglages, synthèses gardées et dernière exécution. */
   digestState(): Promise<DigestState>;
   /** L’agent a vu les synthèses jusqu’à `ts` (ms) ; rend l’état. */
