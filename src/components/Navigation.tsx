@@ -1180,7 +1180,10 @@ function SectionMenu({ id, name, shown, custom }: { id: string; name: string; sh
               role="menuitemradio"
               aria-checked={choice.sort === sort}
               className="menu-item"
-              onClick={pick(() => setSectionSort(id, choice.sort))}
+              onClick={pick(() => {
+                setSectionSort(id, choice.sort);
+                announce(`Section « ${name} » triée ${choice.label.toLowerCase()}.`);
+              })}
             >
               <span className="menu-check">{choice.sort === sort && <IconCheck />}</span>
               {choice.label}
