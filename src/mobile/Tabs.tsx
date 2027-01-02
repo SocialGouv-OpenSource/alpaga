@@ -15,7 +15,7 @@ import {
   draftList,
   getState,
   knownThreads,
-  logout,
+  askLogout,
   messagePerson,
   NO_FILTERS,
   openChannel,
@@ -270,7 +270,7 @@ export function AccountTab() {
           <Item
             icon={<IconLogout size={20} />}
             label={mode === "demo" ? "Quitter la démo" : "Se déconnecter"}
-            onClick={() => void logout()}
+            onClick={askLogout}
             danger
           />
         </div>
