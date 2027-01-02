@@ -4568,6 +4568,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ .", "Ctrl .")], "Fermer ou rouvrir le panneau de droite"],
       [[key("⌘ ⇧ L", "Ctrl Maj L")], "Revenir à la zone de saisie"],
       [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["F6", "Maj F6"], "Zone suivante, précédente : équipes, canaux, messages, saisie, panneau de droite"],
       [["↑", "↓"], "Dans la liste des canaux : passer d’une ligne à l’autre"],
       [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
     ],

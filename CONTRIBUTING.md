@@ -57,7 +57,8 @@ Quand deux travaux se recoupent, le dire sur le ticket et se mettre d'accord ava
 - Trois vérifications signalent sans bloquer : « Titre de la PR », « Contenu interdit » et « SonarCloud Code Analysis ». Une PR qui les rend rouges s'explique ou se corrige ; `docs/securite.md` dit ce que regardent les deux dernières.
 - Une décision qui engage plusieurs équipes, ou qui coûterait cher à défaire, s'écrit dans un ADR : `docs/adr/README.md` dit quand et comment.
 - `CHANGELOG.md` et les numéros de version sont réservés aux versions.
-- Personne ne pose une étiquette `v*` à la main, même pour un essai : seule la publication automatique le fait, à la fusion de la PR de version (`docs/adr/0011-etiquettes-de-version.md`). Elle la pose sur le commit de cette PR, même quand la file de fusion en pousse d'autres après lui dans le même lot : celles-là seront dans la version suivante.
+- Personne ne pose une étiquette `v*` à la main : seule la publication automatique le fait, à la fusion de la PR de version (`docs/adr/0011-etiquettes-de-version.md`). Elle la pose sur le commit de cette PR, même quand la file de fusion en pousse d'autres après lui dans le même lot : celles-là seront dans la version suivante.
+  - Une seule exception : `vX.Y.Z-essai.N`, pour une version d'« Alpaga Essai ». DEVOPS la pose sur `main`, avec l'accord d'ALPAGA, par les commandes écrites en tête de `.github/workflows/essai.yml`. Le suffixe `-essai.N` est obligatoire : sans lui, ce serait le numéro d'une vraie version.
 - Le README n'a qu'un rédacteur. Si une PR change ce qu'il doit dire, ajouter au corps du commit de fusion une ligne « Pour le README : … ».
 - Aucune dépendance nouvelle sans accord : la proposer d'abord dans le ticket.
 - Certains fichiers sont touchés par beaucoup de monde, comme `src/styles.css` et `src-tauri/src/matrix.rs` : les modifier par petites retouches.
