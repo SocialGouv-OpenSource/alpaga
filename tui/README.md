@@ -23,6 +23,20 @@ curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/t
 
 Le script prend le binaire de la dernière version publiée et le met dans `~/.local/bin`, ou dans le dossier donné par `ALPAGA_TUI_DOSSIER`. Le relancer met alpaga-tui à jour. Le binaire n'est pas signé, mais téléchargé ainsi, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
 
+### Quand une version plus récente est publiée
+
+Au lancement, une fois par jour au plus, alpaga-tui demande à GitHub le numéro de la dernière version, à la même adresse que l'app de bureau. Si elle est plus récente que la vôtre, une ligne le dit dans la liste des canaux, et la commande ci-dessus s'affiche dans le terminal quand vous quittez. Rien ne s'installe tout seul. Juste après une version, tant que son binaire n'est pas encore en ligne, la commande installe la précédente, et le dit.
+
+La demande ne contient ni votre compte, ni votre numéro de version ; comme pour toute visite, GitHub voit l'adresse IP de votre réseau. Sans réseau, ou si la demande échoue, rien ne s'affiche.
+
+`alpaga-tui --sans-recherche-de-version` s'en passe pour un lancement. Pour toujours, ajoutez à votre `~/.zshrc` ou `~/.bashrc` :
+
+```bash
+alias alpaga-tui='alpaga-tui --sans-recherche-de-version'
+```
+
+### Un binaire plus récent que la dernière version
+
 Pour un binaire de `main`, plus récent que la dernière version, lancez le workflow « TUI » à la demande. Une fois le lancement fini, téléchargez le binaire, gardé 30 jours :
 
 ```bash
@@ -235,6 +249,7 @@ Le moteur relève, filtre et envoie : `src-tauri/src/rapports.rs`. `docs/sentry.
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
   - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
+  - `version-publiee.json` : le dernier numéro publié, et quand il a été demandé ;
   - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie` ;
   - dans une version qui peut envoyer des rapports d'erreur : `rapports-choix.txt` (votre choix), `rapports/` (ceux qui attendent et le dernier parti) et `rapports-annonces` (l'information a été donnée).
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.

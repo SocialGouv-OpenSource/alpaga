@@ -58,6 +58,7 @@ use crate::{
     tardifs::{TARDIF, Tardifs},
     transferer::{Depuis, Destination, Transfert},
     trouve::Vise,
+    version::VERSION,
 };
 
 /// Les fils où l'on participe : l'événement du moteur, et la réponse à
@@ -870,6 +871,8 @@ pub struct Appli {
     pub alertes: Option<Alertes>,
     /// Les rapports d'erreur, et leur fenêtre, ouverte par « r » (#1697).
     pub rapports: Rapports,
+    /// Le numéro d'une version plus récente que celle-ci (#1978).
+    pub version_publiee: Option<String>,
     /// « Ne pas déranger » (#949) : une mention ne sonne pas.
     pub silence: bool,
     /// Le terminal a le focus ; faux tant qu'il ne l'a pas dit, tous ne le disent pas.
@@ -962,6 +965,7 @@ impl Appli {
             attendu: None,
             alertes: None,
             rapports: Rapports::default(),
+            version_publiee: None,
             vote: None,
             adresses: None,
             copie: None,
@@ -1167,6 +1171,10 @@ impl Appli {
         }
         if nom == membres::ECRIVENT {
             self.ecrivent_recus(json);
+            return None;
+        }
+        if nom == VERSION {
+            self.version_recue(json);
             return None;
         }
         if nom == RAPPORTS {
