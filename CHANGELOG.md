@@ -13,6 +13,25 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.39 — 2 janvier 2027
+
+- **Menu au clic droit.** Sur ordinateur, un clic droit sur un message ouvre son menu à l’endroit du clic. Au clavier, Maj F10 l’ouvre sur le message choisi. Pas encore essayé dans l’application sous Windows ni sous Linux.
+- **Rappels.** Un rappel dont vous avez manqué la bannière reste dans « Rappels » jusqu’à ce que vous l’ouvriez ou le retiriez, et « Reporter… » choisit une autre heure.
+- **Faire un lien d’un texte.** Sélectionnez un texte dans la zone de saisie et collez une adresse web : le texte devient un lien vers elle.
+- **Continuer une liste.** Dans la zone de saisie, au bout d’un élément, Maj + Entrée écrit la puce ou le numéro suivant, ou « > » dans une citation. Sur un élément vide, il l’efface et vous sortez de la liste. Si vous envoyez avec ⌘ ou Ctrl + Entrée, Entrée seule fait de même.
+- **Copier un tableau.** Un tableau reçu se copie avec « Copier », pour le coller dans un tableur. Le collage dans un vrai Excel, Calc ou Grist n’a pas encore été essayé.
+- **Description d’un canal.** Sur ordinateur, elle se lit en entier d’un clic, et ses adresses sont des liens.
+- **Se déconnecter.** S’il vous reste un message programmé, Alpaga vous demande d’abord confirmation.
+- **Mentions.** Un nom tapé sans le choisir dans la liste ne prévient plus personne, et « @room » écrit dans du code ou dans la réponse d’une notification ne prévient plus tout le canal. Les notifications reçues n’ont pas encore été vérifiées sur un vrai Tchap.
+- **Après un message refusé.** Un message écrit pendant l’envoi du précédent ne reste plus bloqué derrière un message refusé. Pas encore essayé sur un vrai serveur.
+- **Actions.** Une action écrite avec « /me » reste une action quand vous la modifiez. Pas encore vérifié dans l’application ni dans Tchap web.
+- **Canal privé.** Dans une fenêtre étroite, l’avertissement « son nom sera lu ici » se lit en entier.
+- **Accessibilité des messages programmés.** Après « Supprimer », un second appui sur Entrée n’envoie plus le message voisin.
+  - Chaque bouton dit de quel message il s’agit, et la suppression est annoncée.
+  - Une heure ou une date refusée dit pourquoi, sous le champ.
+- **Version terminal.** Un message qui n’est pas parti se renvoie avec « r », ou se supprime avec Suppr. Le renvoi n’a pas encore été essayé sur un vrai serveur.
+  - Quand une version plus récente est publiée, elle vous le dit et vous donne en quittant la commande pour l’installer.
+
 ## 0.4.38 — 2 janvier 2027
 
 - **Liste des canaux au clavier.** La liste ne compte plus qu’un arrêt de Tab : ↑ et ↓ passent d’une ligne à l’autre, Début et Fin vont aux deux bouts, et Entrée ouvre le canal.
