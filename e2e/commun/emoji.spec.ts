@@ -132,6 +132,25 @@ test("codes :nom: : suggestions pendant la frappe, et un code complet devient so
   }
 });
 
+test("une heure écrite avec une espace, « 14 :30 », n'ouvre pas la liste : Entrée envoie (#2051)", async ({ page, depart, isMobile }) => {
+  test.skip(isMobile, "au téléphone, Entrée va à la ligne");
+  await ouvrirDemo(page, depart);
+  const { zone, saisie } = await saisieDeGeneral(page, isMobile);
+  const liste = page.getByRole("listbox", { name: "Emojis" });
+  // Témoin : la liste est prête, et s'ouvre pour un vrai nom, même en chiffres.
+  await page.keyboard.type("Parfait :100");
+  await expect(liste).toBeVisible();
+  // Espace ordinaire, insécable, insécable étroite.
+  for (const heure of ["14 :30", "15\u00a0:30", "16\u202f:30"]) {
+    await saisie.fill("");
+    await page.keyboard.type(`Point à ${heure}`);
+    await expect(liste).toBeHidden();
+    await page.keyboard.press("Enter");
+    await expect(saisie).toHaveValue("");
+    await expect(zone.locator(".msg[data-id]").last()).toContainText(`Point à ${heure}`);
+  }
+});
+
 test("emoji, raccourci et mention insérés comme une frappe, que le clavier du téléphone suit (#298)", async ({
   page,
   depart,

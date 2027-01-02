@@ -136,13 +136,20 @@ const TYPING = /(?:^|[\s([{«"“])(:([\p{L}\p{N}_+-]{2,40}))$/u;
 const COMPLETE = /(?:^|[\s([{«"“]):([\p{L}\p{N}_+-]+):$/u;
 
 /**
+ * Une heure écrite avec une espace, ordinaire ou insécable (« 14 :30 ») : un nombre, l’espace,
+ * puis un nom qui commence par deux chiffres (#2051).
+ */
+const HOUR = /\d[^\S\r\n]+:\d\d[^:]*$/u;
+
+/**
  * Code « :nom: » en cours de frappe, comme dans Mattermost (#286) : un deux-points en début
  * de mot, puis deux lettres au moins (« :po »). Jamais dans du code, dans une heure
- * (« 10:30 ») ni dans une adresse (« https:// »).
+ * (« 10:30 », « 10 :30 ») ni dans une adresse (« https:// »).
  */
 export function emojiQuery(text: string, cursor: number): { start: number; query: string } | null {
-  const found = TYPING.exec(text.slice(0, cursor));
-  if (!found) return null;
+  const before = text.slice(0, cursor);
+  const found = TYPING.exec(before);
+  if (!found || HOUR.test(before)) return null;
   const start = cursor - found[1].length;
   return inCode(text, start) ? null : { start, query: found[2] };
 }
