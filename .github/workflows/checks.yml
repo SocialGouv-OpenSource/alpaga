@@ -617,7 +617,8 @@ jobs:
       ${{ !cancelled() && github.event_name != 'schedule' && github.event_name != 'push' &&
       (github.event_name == 'workflow_dispatch' || needs.changements.outputs.interface != 'false') }}
     strategy:
-      fail-fast: false
+      # Dans la file, le premier navigateur en échec arrête l'autre (#1864, « arret-navigateurs »).
+      fail-fast: ${{ github.event_name == 'merge_group' }}
       matrix:
         # Sur une PR, Chromium seul, et WebKit si elle change l'aspect (#707) : sinon WebKit passe
         # dans la file de fusion, avant main (#693).
@@ -780,14 +781,93 @@ jobs:
       contents: read # la copie du dépôt, pour le workflow appelé
     uses: ./.github/workflows/tui.yml
 
+  # Dans la file, une partie en échec annule tout de suite les autres (#1864) : le résultat est
+  # connu, et la file ne l'apprenait qu'à la fin, 15 à 20 minutes plus tard. « npm run verifier »
+  # tourne alors quand même, et échoue. Un job n'attend que les parties qu'il nomme : un seul, qui
+  # les nommerait toutes, n'arriverait qu'à la fin. Les parties courtes sont ensemble.
+  # Seulement sur « failure » : un Mac de l'utilisateur perdu ou trop lent n'en est pas un, sa veille
+  # réussit et renvoie le travail chez GitHub.
+  arret-moteur:
+    name: Arrêt au premier échec (moteur)
+    needs: [moteur]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: &arret
+      - name: Annuler le reste du passage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PARTIES: ${{ toJSON(needs) }}
+        run: |
+          ratees=$(jq -r '[to_entries[] | select(.value.result == "failure") | .key] | join(", ")' <<< "$PARTIES")
+          phrase="Passage arrêté au premier échec : $ratees. Les autres parties n'ont pas été jugées jusqu'au bout."
+          echo "::error title=File de fusion::$phrase"
+          echo "**$phrase**" >> "$GITHUB_STEP_SUMMARY"
+          gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY"
+
+  arret-navigateurs:
+    name: Arrêt au premier échec (navigateurs)
+    needs: [navigateurs]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: *arret
+
+  arret-mac-local:
+    name: Arrêt au premier échec (Mac de l'utilisateur)
+    needs: [veille-mac]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: *arret
+
+  arret-mac:
+    name: Arrêt au premier échec (code du Mac)
+    needs: [mac]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: *arret
+
+  arret-navigateurs-mac:
+    name: Arrêt au premier échec (navigateurs du Mac)
+    needs: [navigateurs-mac]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: *arret
+
+  arret-courtes:
+    name: Arrêt au premier échec (parties courtes)
+    needs: [changements, android, iphone-reglages, windows, tui]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # annuler ce lancement ; ce job ne copie pas le dépôt et n'exécute rien de la PR
+    timeout-minutes: 5
+    steps: *arret
+
   # Synthèse, sous le nom du job d'avant (règles de fusion, vérifications obligatoires) :
   # échoue si une partie a échoué ou a été annulée. Une partie sautée compte comme réussie.
   # Sur un brouillon non essayé, un autre nom (#1807) : sinon la PR serait « prête à fusionner » dès
   # sa sortie du brouillon, avant que ses vérifications partent.
+  # Dans la file, elle tourne même si le passage est annulé (#1865) : sautée, elle serait rapportée
+  # sous l'expression de son nom, et la file attendrait « npm run verifier » une heure. Ailleurs,
+  # non : sur une PR, la poussée suivante attendrait qu'elle trouve une machine.
   verifier:
     name: ${{ needs.changements.outputs.brouillon == 'true' && 'Brouillon, rien essayé' || 'npm run verifier' }}
     needs: [changements, moteur, navigateurs, android, iphone-reglages, mac, windows, navigateurs-mac, veille-mac, glisser-mac, tui]
-    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    if: ${{ always() && (!cancelled() || github.event_name == 'merge_group') && github.event_name != 'schedule' }}
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 5
@@ -864,20 +944,30 @@ jobs:
       - name: npm run test:navigateurs (WebKit)
         env:
           ALPAGA_SANS_SESSION: ${{ runner.environment == 'self-hosted' && '1' || '' }}
-        run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit
+        # LOT : « 1/2 » ou « 2/2 » chez GitHub. Vide sur le Mac de l'utilisateur : toute la suite.
+        run: npm run test:navigateurs -- --project=bureau-webkit --project=iphone-webkit ${LOT:+--shard="$LOT"}
 
   # Le même, chez GitHub : si le Mac de l'utilisateur n'est pas choisi, ou si sa veille y renonce.
-  # Il annule alors la copie restée sur ce Mac.
+  # En deux lots (#1924) : entière, la suite y prend de 19 à plus de 25 minutes, sa limite. Le
+  # premier lot annule la copie restée sur le Mac de l'utilisateur ; le second a son propre groupe,
+  # sinon les deux s'annuleraient.
   navigateurs-mac:
-    name: Navigateurs sur macOS
+    name: Navigateurs sur macOS (${{ matrix.lot }})
     needs: [changements, choix-mac, veille-mac]
     if: >-
       ${{ !cancelled() && (needs.choix-mac.outputs.local != 'oui' || needs.veille-mac.outputs.navigateurs == 'oui') && (github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'merge_group' && needs.changements.outputs.interface != 'false')) }}
+    strategy:
+      # Dans la file, le premier lot en échec arrête l'autre ; à la demande, tous les échecs se voient.
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix:
+        lot: ["1/2", "2/2"]
     concurrency:
-      group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}
+      group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}${{ matrix.lot != '1/2' && '-lot-2' || '' }}
       cancel-in-progress: true
     runs-on: macos-26-intel
+    env:
+      LOT: ${{ matrix.lot }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 30
