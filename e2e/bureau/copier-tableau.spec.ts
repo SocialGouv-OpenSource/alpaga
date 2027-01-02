@@ -49,3 +49,22 @@ test("à la souris, la barre d'actions ne couvre pas le bouton d'un message à l
     await expect(dernier(page).locator(".md-copy")).toHaveText("Copié");
   }
 });
+
+test("sélectionné à la main, un tableau ou un bloc de code n'emporte pas « Copier » (#2011)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  for (const [texte, bloc] of [
+    [TABLEAU, ".md-table-block"],
+    ["```rust\nfn main() {}\n```", ".md-code"],
+  ]) {
+    await saisie(page).fill(texte);
+    await saisie(page).press("Enter");
+    const message = page.getByRole("main").locator(".msg[data-id]").filter({ has: page.locator(bloc) }).last();
+    await expect(message).toContainText(bloc === ".md-code" ? "fn main" : "80 €");
+    const choisi = await message.locator(".md").evaluate((el) => {
+      getSelection()!.selectAllChildren(el);
+      return getSelection()!.toString();
+    });
+    expect(choisi).toContain(bloc === ".md-code" ? "fn main" : "80 €");
+    expect(choisi).not.toContain("Copier");
+  }
+});

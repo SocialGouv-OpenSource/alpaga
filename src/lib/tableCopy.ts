@@ -25,26 +25,36 @@ export function isFormula(text: string): boolean {
   return start.length > 1 && /^[=+\-@\uff1d\uff0b\uff0d\uff20]/.test(start) && !NUMBER.test(start);
 }
 
-/** Ce que montre une balise sans texte ; rien pour les autres. */
-function shownAs({ tag, attrs }: RichElement): string | null {
-  if (tag === "br") return " ";
-  if (tag === "img") return attrs?.alt ?? "";
-  if (tag === "task") return attrs?.done ? "[x] " : "[ ] ";
-  return null;
+/** Blocs qu'une cellule peut contenir : mis sur une seule ligne, une espace les sépare. */
+const BLOCKS = new Set(
+  "p div h1 h2 h3 h4 h5 h6 blockquote ul ol li pre details summary table caption thead tbody tfoot tr th td".split(" "),
+);
+
+/** Nom qu'Alpaga montre pour une personne ou un canal cité, s'il le connaît. */
+export type MentionName = (mention: RichElement) => string | null;
+
+/** Une cellule sur une seule ligne, telle qu'elle se lit à l'écran. */
+function inline(nodes: RichNode[], nameOf: MentionName): RichNode[] {
+  return nodes.flatMap((n): RichNode[] => {
+    if (typeof n === "string") return [n];
+    if (n.tag === "br" || n.tag === "hr") return [" "];
+    if (n.tag === "img") return [n.attrs?.alt ?? ""];
+    if (n.tag === "task") return [n.attrs?.done ? "[x] " : "[ ] "];
+    // Masqué à l'écran, il ne part pas en clair dans un tableur.
+    if (n.tag === "spoiler") return ["[texte masqué]"];
+    // Comme la pastille : le nom connu d'Alpaga, pas celui que l'auteur a choisi.
+    const name = n.tag === "mention" ? nameOf(n) : null;
+    const children = name === null ? inline(n.children, nameOf) : [name];
+    return BLOCKS.has(n.tag) ? [" ", ...children, " "] : [{ ...n, children }];
+  });
 }
 
-function cellText(nodes: RichNode[]): string {
-  return nodes
-    .map((n) => (typeof n === "string" ? n : (shownAs(n) ?? cellText(n.children))))
-    .join("");
-}
+const cellText = (nodes: RichNode[]): string => nodes.map((n) => (typeof n === "string" ? n : cellText(n.children))).join("");
 
 function cellHtml(nodes: RichNode[]): string {
   return nodes
     .map((n) => {
       if (typeof n === "string") return escapeHtml(flat(n));
-      const shown = shownAs(n);
-      if (shown !== null) return escapeHtml(flat(shown));
       const inner = cellHtml(n.children);
       const href = n.attrs?.href;
       if ((n.tag === "a" || n.tag === "mention") && href) return `<a href="${escapeHtml(href)}">${inner}</a>`;
@@ -63,16 +73,17 @@ function rowsOf(nodes: RichNode[]): { head: boolean; children: RichNode[] }[][] 
 }
 
 /** Le contenu d'un tableau, prêt pour le presse-papiers. */
-export function tableForClipboard(nodes: RichNode[]): { html: string; text: string } {
+export function tableForClipboard(nodes: RichNode[], nameOf: MentionName = () => null): { html: string; text: string } {
   const html: string[] = [];
   const text: string[] = [];
   for (const row of rowsOf(nodes)) {
     const cells = row.map(({ head, children }) => {
-      const plain = flat(cellText(children)).trim();
+      const cell = inline(children, nameOf);
+      const plain = flat(cellText(cell)).trim();
       const guard = isFormula(plain) ? "'" : "";
       const tag = head ? "th" : "td";
       return {
-        html: `<${tag}>${guard}${cellHtml(children).trim()}</${tag}>`,
+        html: `<${tag}>${guard}${cellHtml(cell).trim()}</${tag}>`,
         // Un guillemet en tête ouvrirait, pour un tableur, une cellule qui avale les suivantes.
         text: plain.startsWith('"') ? `"${plain.replace(/"/g, '""')}"` : guard + plain,
       };

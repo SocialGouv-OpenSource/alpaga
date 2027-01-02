@@ -648,6 +648,9 @@ html.mobile .msg-state.failed .btn-link {
   border-radius: 7px;
   background: var(--code);
   opacity: 0;
+  /* « Copier » n'entre pas dans un message sélectionné à la main. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* Tableau : en bas, hors de la barre d’actions, qui couvre le haut d’un message à la suite. */
 .md-table-block > .md-tools {
