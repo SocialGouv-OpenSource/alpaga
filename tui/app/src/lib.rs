@@ -43,4 +43,5 @@ pub mod suivant;
 pub mod tardifs;
 pub mod transferer;
 pub mod trouve;
+pub mod version;
 pub mod vue;
