@@ -4,7 +4,7 @@
 // Données fictives uniquement.
 
 import { describe, expect, it, vi } from "vitest";
-import { withMentions } from "../lib/mentions";
+import { distinctLabel, withMentions } from "../lib/mentions";
 import type { Channel, Team } from "../lib/types";
 import { channelOptions } from "./ChannelSuggestions";
 
@@ -44,5 +44,34 @@ describe("channelOptions", () => {
       "https://matrix.to/#/!un:exemple.fr",
       "https://matrix.to/#/!deux:exemple.fr",
     ]);
+  });
+
+  it("deux canaux du même nom et de la même équipe se distinguent, et gardent chacun leur lien (#1910)", () => {
+    const jumeau = (id: string, memberCount: number, topic: string, order: number, teamIds = ["!a:exemple.fr"]) =>
+      ({ ...canal(id, "projet", teamIds), memberCount, topic, order }) as Channel;
+    const details = (canaux: Channel[]) =>
+      Object.fromEntries(channelOptions("proj", canaux, EQUIPES, "!a:exemple.fr").map((o) => [o.channel.id, o.detail.replace(/\u00a0/g, " ")]));
+    expect(details([jumeau("!x", 12, "Suivi du projet", 2), jumeau("!y", 1, "", 1), jumeau("!z", 1, "", 3, ["!b:exemple.fr"])])).toEqual({
+      "!x": "12 membres · Suivi du projet",
+      "!y": "1 membre",
+      "!z": "",
+    });
+    // Un doublon fraîchement créé a les mêmes membres et le même objet.
+    const doublons = [jumeau("!x:exemple.fr", 1, "Suivi", 2), jumeau("!y:exemple.fr", 1, "Suivi", 1)];
+    expect(details(doublons)).toEqual({
+      "!x:exemple.fr": "1 membre · n° 2 par activité récente · Suivi",
+      "!y:exemple.fr": "1 membre · n° 1 par activité récente · Suivi",
+    });
+
+    const refs: { label: string; href: string }[] = [];
+    let text = "";
+    for (const { channel, label } of channelOptions("proj", doublons, EQUIPES, "!a:exemple.fr")) {
+      const href = `https://matrix.to/#/${channel.id}`;
+      const inserted = distinctLabel(label, href, text, refs);
+      refs.push({ label: inserted, href });
+      text += `${inserted} `;
+    }
+    const links = [...withMentions(text, refs).markdown.matchAll(/<([^>]+)>/g)].map((m) => m[1]);
+    expect(new Set(links)).toEqual(new Set(doublons.map((c) => `https://matrix.to/#/${c.id}`)));
   });
 });

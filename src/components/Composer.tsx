@@ -27,10 +27,11 @@ import { commandOptions, commandQuery, commandText, type Command } from "../lib/
 import { emoticonBefore } from "../lib/emoticones";
 import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
-import { channelQuery, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
+import { channelQuery, distinctLabel, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
 import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
+  announce,
   askSendLater,
   canSendLater,
   addMention,
@@ -59,6 +60,7 @@ import { openSheet } from "../mobile/nav";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { EmojiPicker } from "./EmojiPickerLazy";
 import {
+  IconAlert,
   IconAt,
   IconCheck,
   IconClip,
@@ -131,6 +133,7 @@ export function Composer({
   const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
   // Réponse citée en préparation (#603) : pas dans la modification sur place.
   const replying = useStore((s) => (inPlace ? undefined : s.replying[draftKey]));
+  const maybeSent = useStore((s) => !inPlace && !!s.maybeSent[draftKey]);
   /** Mentions choisies du brouillon, ou du message modifié : en étiquettes dans la zone (#552). */
   const mentionRefs = useStore((s) => (editing ? editing.mentions : s.mentionRefs[draftKey]) ?? NO_MENTIONS);
   const value = editing ? editing.text : draft;
@@ -549,8 +552,12 @@ export function Composer({
   const chooseChannel = ({ channel, label }: ChannelOption) => {
     const el = ref.current;
     if (!channelToken || !el) return;
-    addMention(draftKey, { label, href: channelLink(channel) }, !!editing);
-    complete(el, channelToken.start, label);
+    const href = channelLink(channel);
+    // Sans le nom en cours de frappe, qui va être remplacé.
+    const rest = `${value.slice(0, channelToken.start)} ${value.slice(cursor)}`;
+    const inserted = distinctLabel(label, href, rest, mentionRefs);
+    addMention(draftKey, { label: inserted, href }, !!editing);
+    complete(el, channelToken.start, inserted);
   };
 
   /**
@@ -605,7 +612,7 @@ export function Composer({
     if (target && roomId) {
       if (live) stopTyping(live);
       const reactWith = (key: string) => {
-        toggleReaction(roomId, threadRoot, target, key);
+        toggleReaction(roomId, threadRoot, target, key, true);
         setDraft(draftKey, "");
       };
       const now = reactionShortcut(text, emojiList ?? null);
@@ -879,6 +886,7 @@ export function Composer({
             </button>
           </div>
         )}
+        {maybeSent && !editing && <MaybeSentNotice key={`${draftKey}-maybe`} />}
         {roomId && (
           <AbsentNotice key={draftKey} roomId={roomId} text={value} refs={mentionRefs} onInvited={() => ref.current?.focus()} />
         )}
@@ -1131,6 +1139,19 @@ export function Composer({
       ) : (
         writers && writers.length > 0 && <TypingLine names={writers} />
       )}
+    </div>
+  );
+}
+
+const MAYBE_SENT = "Ce message est peut-être déjà parti. Vérifiez dans la conversation avant de l’envoyer.";
+
+/** Message programmé repris alors que son envoi est incertain (#1962) : « Modifier » ne fait pas oublier le doublon. */
+function MaybeSentNotice() {
+  useEffect(() => announce(MAYBE_SENT), []);
+  return (
+    <div className="composer-context composer-absent">
+      <IconAlert size={16} />
+      <span className="grow">{MAYBE_SENT}</span>
     </div>
   );
 }

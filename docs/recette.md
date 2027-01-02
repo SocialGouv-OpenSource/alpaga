@@ -21,6 +21,7 @@ cargo audit --file src-tauri/Cargo.lock
 - [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
 - [ ] Dernier audit du lundi (workflow « Audit des dépendances ») vert, ou vulnérabilités traitées.
 - [ ] Workflow « Vérifications » vert sur le commit de main qui sera la version : tous les jobs lancés pour ce commit, sous Linux comme sur Mac, ont réussi.
+- [ ] CodeQL réussi sur la tête de main, lancé à la main juste avant la PR de version, et ses alertes lues : `docs/securite.md`, « Avant une version ». Sinon, les notes de la version le disent.
 
 Le workflow « Vérifications » tourne sur chaque PR et chaque commit de main. La version part donc d’un commit déjà vérifié sous Linux. Le build Windows du tag vérifie la construction dans un environnement propre, et l’audit tourne chaque lundi.
 
@@ -193,6 +194,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Bureau : le panneau de droite (fil, recherche, membres) s’ouvre plus large ; son bord gauche se glisse à la souris, et au clavier (Tab, puis ← et →) ; la largeur est gardée après une relance (#344).
 - [ ] Bureau, la liste garde sa place (#1417), dans une fenêtre assez basse pour que la liste des canaux défile : ouvrir « Brouillons », descendre la liste à la molette, puis fermer le volet par sa croix, et une autre fois avec Échap. La liste ne bouge pas. Pareil avec Mentions, Enregistrés et Rappels.
 - [ ] VoiceOver ou NVDA, messages d’état (#1462) : dans « Parcourir les canaux », « Transférer… » et « Nouveau message », chercher un mot qui n’existe pas : la phrase « Aucun… » ou « Personne ne correspond… » est lue sans bouger. « Essayer une notification » dit « Notification envoyée ». Sur un message, « Enregistrer » devient « Retirer des enregistrés », sans « activé ».
+- [ ] Lecteur d’écran, gestes annoncés (#1960) : retirer un message du volet « Enregistrés », annuler un rappel, refuser une invitation et choisir un emoji dans le sélecteur disent chacun une phrase, par exemple « Rappel annulé. ». Au téléphone, « Enregistrer » et une réaction touchée dans la feuille du message la disent aussi. Au bureau, ces deux boutons n’ajoutent rien : leur nouvel état est déjà lu.
 - [ ] Bureau, au clavier : Maj + Tab depuis la zone de saisie va au dernier message ; ↑ et ↓ passent d’un message à l’autre ; Tab entre dans ses actions ; Échap revient à la zone de saisie (#133).
 - [ ] Bureau, texte agrandi (#1460) : dans une fenêtre d’environ 1280 px de large, ⌘ + (ou Ctrl +) jusqu’à 150 %, 200 %, puis 300 %. Sous la zone de saisie, tous les boutons restent dans le cadre, « Envoyer » compris, sur plusieurs lignes s’il le faut. Pareil en modifiant un message, avec « Annuler » et « Enregistrer ».
 

@@ -185,6 +185,20 @@ test("« Plus d'actions », « Enregistrer » : le message est marqué, compté 
   await expect(compte.getByRole("button", { name: "Messages enregistrés", exact: true })).toBeVisible();
 });
 
+test("réagir depuis la feuille du message : ajoutée puis retirée, et c'est annoncé (#1960)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "café");
+  const cible = await envoyer(canal, "Qui vient ?");
+  const annonce = page.locator(".live-region");
+  for (const [phrase, pastilles] of [["Réaction 👍 ajoutée.", 1], ["Réaction 👍 retirée.", 0]] as const) {
+    await parAppuiLong(page, cible);
+    await feuille(page).getByRole("button", { name: "Réagir 👍" }).tap();
+    await expect(feuille(page)).toBeHidden();
+    await expect(cible.getByRole("button", { name: "👍 : vous" })).toHaveCount(pastilles);
+    await expect(annonce).toHaveText(phrase);
+  }
+});
+
 test("« Messages enregistrés » : toucher un message enregistré referme la vue et montre son canal (#1538)", async ({
   page,
   depart,

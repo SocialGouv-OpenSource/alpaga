@@ -76,3 +76,34 @@ test("« # Titre » se tape comme avant ; Échap ferme la liste et garde le text
   await expect(dernier(page).locator(".md")).toHaveText("#gen");
   await expect(dernier(page).locator("a.pill")).toHaveCount(0);
 });
+
+test("deux canaux du même nom se distinguent dans la liste, et chacun garde son lien (#1910)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  // Un second « général », dans la même équipe.
+  await page.getByRole("button", { name: "Nouveau canal", exact: true }).click();
+  const fenetre = page.getByRole("dialog", { name: "Nouveau canal" });
+  await fenetre.getByRole("textbox", { name: "Nom", exact: true }).fill("général");
+  await fenetre.getByRole("button", { name: "Créer le canal" }).click();
+  await expect(fenetre).toBeHidden();
+  await ouvrirEquipeProduit(page);
+
+  const general = canaux(page).getByRole("option", { name: /^général/ });
+  await page.keyboard.type("#general");
+  await expect(general).toHaveCount(2);
+  const nouveau = general.filter({ hasText: /^général1 membre$/ });
+  await expect(nouveau).toHaveCount(1);
+  await nouveau.click();
+  await expect(saisie(page)).toHaveValue("#général ");
+  await page.keyboard.type("et #general");
+  await general.filter({ hasNotText: /^général1 membre$/ }).click();
+  await expect(saisie(page)).toHaveValue("#général et #général (2) ");
+  await expect(etiquettes(page)).toHaveText(["#général", "#général (2)"]);
+
+  await page.keyboard.press("Enter");
+  // Une pastille dit le nom du canal, sans le numéro. Le canal créé en démo n'a pas d'identifiant
+  // Matrix : son lien n'en est pas une.
+  const liens = dernier(page).locator(".md a");
+  await expect(liens).toHaveCount(2);
+  const adresses = await liens.evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  expect(new Set(adresses).size).toBe(2);
+});
