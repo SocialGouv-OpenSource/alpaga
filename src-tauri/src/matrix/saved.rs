@@ -348,7 +348,7 @@ impl SavedStore<'_> {
     /// Une autre liste gardée sur l'appareil, chiffrée avec la même clé : le
     /// journal des mentions (#629). Rien d'écrit : la valeur par défaut.
     pub(super) async fn read_value<T: serde::de::DeserializeOwned + Default>(&self, key: &[u8]) -> Result<T> {
-        #[cfg(all(test, unix))]
+        #[cfg(all(test, unix, desktop, not(sans_tauri)))]
         pause::check(key).await;
         match self.client.state_store().get_custom_value(key).await.context("lecture de la base")? {
             Some(data) => self.cipher.decrypt_value(&data).context("déchiffrement"),
@@ -548,8 +548,9 @@ fn merge_legacy(
 /// Essais : une commande arrêtée au moment où elle lit une valeur, la base prise. Les autres
 /// passent alors derrière elle, dans un ordre que l'essai connaît. L'arrêt ne vaut que pour cette
 /// commande : une tâche de fond qui lit la même valeur, comme le suivi des salons, passe.
-/// Comme les essais qui s'en servent (`digest/run_tests.rs`), pas sous Windows.
-#[cfg(all(test, unix))]
+/// Compilé seulement là où le sont les essais qui s'en servent (`digest/run_tests.rs`) : ni sous
+/// Windows, ni sur téléphone, ni dans la version terminal. Ailleurs, clippy le dit inutilisé.
+#[cfg(all(test, unix, desktop, not(sans_tauri)))]
 pub(super) mod pause {
     use std::cell::Cell;
 
