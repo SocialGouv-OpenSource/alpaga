@@ -1,6 +1,8 @@
 // Les gestes qui ne se disaient pas (#1960) : enregistrés, rappel, réaction, invitation refusée.
-// Une phrase quand le serveur a répondu, rien s’il refuse ; et rien de plus au bureau quand le
-// bouton qui garde le focus dit déjà son nouvel état. Ici, un faux moteur.
+// Une phrase quand le moteur a répondu, l’erreur seule s’il échoue ; et rien de plus au bureau quand
+// le bouton qui garde le focus dit déjà son nouvel état. Le moteur répond après le serveur, sauf pour
+// un rappel, gardé sur l’appareil, et pour une réaction ajoutée : dès sa mise en file, quand sa
+// pastille s’affiche. Un refus du serveur après coup n’est donc pas joué ici. Un faux moteur.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Backend, Message, SavedMessage } from "./types";
@@ -101,7 +103,7 @@ describe("au bureau comme au téléphone", () => {
     it(`${nom} : une phrase`, async () => {
       expect(await heard(geste)).toEqual([phrase]);
     });
-    it(`${nom}, refusé par le serveur : l’erreur seule`, async () => {
+    it(`${nom}, en échec dans le moteur : l’erreur seule`, async () => {
       engine.refuse = true;
       expect(await heard(geste)).toEqual([]);
       expect(getState().toast).toContain("Refus de Tchap");
