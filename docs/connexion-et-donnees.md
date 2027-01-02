@@ -4,7 +4,7 @@ Comment Alpaga se connecte à Tchap, où il garde la session, ce qu’il écrit 
 
 ## Connexion
 
-Avec Tchap, Alpaga utilise la connexion SSO de Matrix (`m.login.sso`) : le mot de passe ne se tape que sur la page du serveur, dans le navigateur, et Alpaga ne le voit jamais. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), ou présente d’office dans la version d’essai « Alpaga Essai », permet de se connecter à un autre serveur Matrix : dans ce cas seulement, le mot de passe est tapé dans l’app et envoyé à ce serveur, en HTTPS (sauf sur cet ordinateur). Alpaga ne le garde pas et ne l’écrit pas au journal.
+Avec Tchap, Alpaga utilise la connexion SSO de Matrix (`m.login.sso`) : le mot de passe ne se tape que sur la page du serveur, dans le navigateur, et Alpaga ne le voit jamais. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), ou présente d’office dans la version d’essai « Alpaga Essai », permet de se connecter à un autre serveur Matrix, en HTTPS (sauf sur cet ordinateur), de deux façons : par la page de ce serveur, dans le navigateur, comme avec Tchap (#1856) ; ou par mot de passe. Dans ce dernier cas seulement, le mot de passe est tapé dans l’app et envoyé à ce serveur. Alpaga ne le garde pas et ne l’écrit pas au journal.
 
 La connexion à Tchap :
 

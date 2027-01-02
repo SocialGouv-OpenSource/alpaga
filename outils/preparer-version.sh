@@ -9,6 +9,7 @@
 # - la section du CHANGELOG, sous « À venir » : une ligne par PR fusionnée depuis le dernier tag
 #   dont la description a une ligne « Pour les agents : … » (sauf « rien … ») ; le titre en gras
 #   de chaque ligne reste à écrire ;
+# - les lignes de docs/ajouts/ rangées dans le guide et la recette (outils/ranger-ajouts.mjs, #1933) ;
 # - la branche version-X.Y.Z poussée, et la PR ouverte. La fusionner, c'est publier : la décision
 #   reste à ALPAGA.
 # Une PR ouverte par le jeton d'un workflow ne lancerait pas les vérifications : d'où ce script.
@@ -89,6 +90,9 @@ date_fr="$(date +%-d) ${mois[$(($(date +%-m) - 1))]} $(date +%Y)"
 section="## $nouvelle — $date_fr"$'\n\n'"$lignes"
 SECTION="$section" perl -0pi -e 's/^## À venir\n\n/"## À venir\n\n$ENV{SECTION}\n"/me or die "pas de « ## À venir »\n"' CHANGELOG.md
 
+# Les ajouts des PR au guide et à la recette. Un ajout mal écrit arrête tout ici, avant la PR.
+node outils/ranger-ajouts.mjs
+
 git --no-pager diff --stat
 echo
 echo "$section"
@@ -109,6 +113,8 @@ git commit -qam "Version $nouvelle"
 git push -q -u origin "$branche"
 gh pr create -R "$DEPOT" --head "$branche" --title "Version $nouvelle" --body "## Ce qui change
 
-Version $nouvelle. Build de l'iPhone : $build1. Préparée par \`outils/preparer-version.sh\` : les notes, dans \`CHANGELOG.md\`, viennent des lignes « Pour les agents » des PR fusionnées depuis $dernier ; leurs titres en gras restent à écrire.
+Version $nouvelle. Build de l'iPhone : $build1. Préparée par \`outils/preparer-version.sh\` : les notes, dans \`CHANGELOG.md\`, viennent des lignes « Pour les agents » des PR fusionnées depuis $dernier ; leurs titres en gras restent à écrire. Le guide et la recette ont reçu les lignes de \`docs/ajouts/\`.
+
+Une PR fusionnée après cette préparation garde ses lignes dans \`docs/ajouts/\` jusqu'à la version suivante, même si son code part dans celle-ci. Les voir : \`git fetch origin && git ls-tree --name-only origin/main docs/ajouts/\`, comparé aux fichiers que cette PR efface.
 
 Fusionner cette PR publie la version (version.yml pose le tag, build.yml publie)."

@@ -41,7 +41,8 @@ impl Appli {
     pub(crate) fn citer(&mut self) {
         let Some(message) = self.en_main().filter(|m| Message::gardable(m)) else { return };
         let Some(event_id) = message.event_id.clone() else { return };
-        let cite = Cite { event_id, nom: message.sender_name.clone(), extrait: extrait(&message.body, 60) };
+        let cite =
+            Cite { event_id, nom: message.sender_name.clone(), extrait: extrait(&message.texte_lisible(false), 60) };
         if let Some(lieu) = self.lieu() {
             self.cites.insert(lieu, cite);
         }

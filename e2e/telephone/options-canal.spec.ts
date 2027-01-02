@@ -262,3 +262,15 @@ test("réunion Visio du canal : depuis la liste, « Lancer » pose son lien dans
   await expect.poll(() => ouvertures(page)).toEqual([salle, "https://visio.numerique.gouv.fr/mig-tcha-pdx"]);
   await expect(migration.locator(".msg[data-id]").filter({ hasText: "rejoignez la salle" })).toHaveCount(0);
 });
+
+test("appui long sur une conversation privée, « Masquer de la liste » : elle en sort, sans la quitter (#1825)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const feuille = await optionsDepuisLaListe(page, "Karim Benali");
+  await feuille.getByRole("button", { name: "Masquer de la liste" }).tap();
+  await expect(feuille).toBeHidden();
+  await expect(rangee(page, "Karim Benali")).toHaveCount(0);
+  await expect(rangee(page, "Nadia Haddad")).toBeVisible();
+});

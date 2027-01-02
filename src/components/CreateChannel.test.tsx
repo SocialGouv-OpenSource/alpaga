@@ -9,7 +9,7 @@ import creation from "../../src-tauri/src/matrix/creation.rs?raw";
 import { CLOSED_FORUMS } from "../lib/servers";
 import type { Backend, NewChannel, SessionState, Team } from "../lib/types";
 
-const engine = vi.hoisted(() => ({ asked: [] as unknown[], filed: true }));
+const engine = vi.hoisted(() => ({ asked: [] as unknown[], filed: true, already: false }));
 
 vi.mock("../lib/links", async (original) => ({
   ...(await original<typeof import("../lib/links")>()),
@@ -20,7 +20,7 @@ vi.mock("../lib/tauri", () => ({
     new Proxy(
       {
         mode: "tauri",
-        createChannel: async (input: NewChannel) => (engine.asked.push(input), { id: "!nouveau:exemple.fr", filed: engine.filed }),
+        createChannel: async (input: NewChannel) => (engine.asked.push(input), { id: "!nouveau:exemple.fr", filed: engine.filed, already: engine.already }),
       } as Record<string, unknown>,
       { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
     ) as unknown as Backend,
@@ -64,6 +64,7 @@ beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   engine.asked = [];
   engine.filed = true;
+  engine.already = false;
   document.body.innerHTML = "<div></div>";
   root = createRoot(document.body.firstElementChild!);
 });
@@ -116,6 +117,17 @@ it("créé sans être rangé dans l’équipe : la fenêtre se ferme et le dit, 
   expect(getState().modal).toBeNull();
   expect(getState().toast?.replace(/\u00a0/g, " ")).toBe(
     "Le forum « entraide » a été créé, mais n’a pas pu être rangé dans l’équipe.",
+  );
+});
+
+it("retrouvé après une réponse perdue (#1830) : la fenêtre se ferme, et dit qu’il existait déjà", async () => {
+  engine.already = true;
+  setState({ modal: "create", toast: null });
+  await open({ inTeam: true, otherServer: false });
+  await create("entraide");
+  expect(getState().modal).toBeNull();
+  expect(getState().toast?.replace(/\u00a0/g, " ")).toBe(
+    "Le canal « entraide » avait bien été créé à votre essai précédent : Alpaga l’ouvre.",
   );
 });
 

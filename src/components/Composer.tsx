@@ -31,6 +31,8 @@ import { channelQuery, distinctLabel, mentionLabel, mentionQuery, type MentionRe
 import { toggleReaction } from "../lib/reactions";
 import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
+  askSendLater,
+  canSendLater,
   addMention,
   channelLink,
   attachFiles,
@@ -70,6 +72,7 @@ import {
   IconPen,
   IconQuote,
   IconQuoteReply,
+  IconClock,
   IconSend,
   IconSmile,
 } from "./icons";
@@ -122,6 +125,7 @@ export function Composer({
   inPlace = false,
 }: Props) {
   const draft = useStore((s) => s.drafts[draftKey] ?? "");
+  const later = useStore((s) => canSendLater(s, draftKey));
   // Modification d'un de ses messages : sur place au bureau ; sur téléphone, dans la zone
   // du bas, où son texte prend la place du brouillon, qui attend.
   const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
@@ -1085,6 +1089,18 @@ export function Composer({
               <span className="hint send-hint">
                 {sendWithModifier ? `${keys("⌘", "Ctrl")} + Entrée : envoyer` : "Maj + Entrée : nouvelle ligne"}
               </span>
+              {/* Au bureau seulement (#1776) : un téléphone endort l’app, l’heure serait toujours manquée. */}
+              {!IS_MOBILE && !editing && roomId && later && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Envoyer plus tard"
+                  title="Envoyer plus tard"
+                  onClick={() => askSendLater(roomId, threadRoot)}
+                >
+                  <IconClock />
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-primary btn-sm btn-icon"
