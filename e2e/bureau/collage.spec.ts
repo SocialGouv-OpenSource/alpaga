@@ -72,9 +72,15 @@ test("une adresse collée sur un texte sélectionné en fait un lien, qu'une ann
   const adresse = "https://exemple.fr/note";
   await ouvrirDemo(page, depart);
   await saisie(page).click();
-  // D'un collage, pas de la frappe : voir l'annulation plus haut.
-  await coller(page, "<p>Voir le <b>compte rendu</b></p>", "Voir le compte rendu");
+  // Un brouillon rendu au retour dans le canal : sous WebKit, sur Mac, une annulation enlèverait
+  // aussi le texte tapé ou collé juste avant.
+  await saisie(page).fill("Voir le **compte rendu**");
+  const canaux = page.getByRole("navigation", { name: "Canaux" });
+  await canaux.getByRole("button", { name: /^migration-tchap(,|$)/ }).first().click();
+  await expect(saisie(page)).toHaveValue("");
+  await canaux.getByRole("button", { name: /^général(,|$)/ }).first().click();
   await expect(saisie(page)).toHaveValue("Voir le **compte rendu**");
+  await saisie(page).click();
   const choisir = (de: number, a: number) =>
     saisie(page).evaluate((zone, [de, a]) => (zone as HTMLTextAreaElement).setSelectionRange(de, a), [de, a] as const);
   await choisir(5, 24);
