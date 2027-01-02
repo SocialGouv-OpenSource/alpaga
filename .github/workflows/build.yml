@@ -207,9 +207,9 @@ jobs:
   # Une étape ratée (compilation, installation) écrit « echec=oui » : pas de secours, la version
   # s'arrête. « !cancelled() » reste vrai après un abandon, mais devient faux quand on annule le
   # lancement : pas de secours non plus.
-  # La limite de 95 minutes : une machine lente a mis 77 minutes, à la 0.4.30, sans être figée. Plus
-  # courte, elle ferait tout recommencer à un binaire presque fini.
-  # Le secours a 120 minutes : le 01/01/2027, aarch64 y a pris 89 minutes, et rien ne passe après lui.
+  # La limite de 120 minutes, secours compris : une machine lente a mis 92 minutes, à la 0.4.38, sans
+  # être figée (#2054), et le secours 89 minutes, le 01/01/2027. Plus courte, elle ferait tout
+  # recommencer à un binaire presque fini ; et rien ne passe après le secours.
   binaire-mac-aarch64:
     name: macos-binaire (aarch64-apple-darwin)
     if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
@@ -218,7 +218,7 @@ jobs:
       contents: read # la copie du dépôt
     # Pour la seule adresse des rapports d'erreur (#1698).
     environment: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && 'versions' || '' }}
-    timeout-minutes: 95
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     outputs:
@@ -273,7 +273,7 @@ jobs:
       contents: read # la copie du dépôt
     # Pour la seule adresse des rapports d'erreur (#1698).
     environment: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && 'versions' || '' }}
-    timeout-minutes: 95
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     outputs:
