@@ -2,9 +2,10 @@
 
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { dayStart } from "../lib/commands";
-import { focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { doNotDisturbEnd, errorText, fold, formatFullDate, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
-import { HIT_LIMIT, longEnough, nameScore, searchHits, snippet, type Hit } from "../lib/search";
+import { isNarrow } from "../lib/drawer";
+import { backToComposer, focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { HIT_LIMIT, longEnough, nameScore, searchHits, shownText, snippet, type Hit } from "../lib/search";
 import {
   channelById,
   announce,
@@ -18,11 +19,14 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  confirmRoomNotice,
   answerTeamInvite,
   confirmReport,
   createChannel,
+  createChannelWith,
   createPoll,
   goToDate,
+  groupWith,
   createSection,
   forwardTo,
   deleteSection,
@@ -82,6 +86,7 @@ import {
   addReminder,
   setLinkPreviews,
   setCentered,
+  setFoldImages,
   setCompact,
   setNameColors,
   setSendWithModifier,
@@ -94,13 +99,16 @@ import {
   startVisio,
   shareLink,
   teamLabel,
+  tlKey,
   type UpdateStatus,
   useStore,
 } from "../lib/store";
+import { closedForumsOf } from "../lib/servers";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
+import { DEFAULT_HOURS, overnight, WEEK } from "../lib/notifyhours";
 import { isExternalUser, isPermalinkTo, nameFromId, parsePermalink } from "../lib/permalinks";
-import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
+import { DIRECTORY_PEOPLE, KNOWN_PEOPLE, namedAfter } from "../lib/people";
 import { PINS_WAIT_MS } from "../lib/pinned";
 import { signatureHtml, signatureText } from "../lib/signature";
 import { serviceHome, SUITE, suiteLink, VISIO_HOME, visioUrl, webUrl } from "../lib/suite";
@@ -118,7 +126,9 @@ import type {
   Channel,
   Members,
   MessageVersion,
+  NewChannel,
   NotificationPrefs,
+  NotifyHours,
   NotifyMode,
   Person,
   PusherInfo,
@@ -126,9 +136,11 @@ import type {
   Team,
 } from "../lib/types";
 import { CasesOnglets } from "../coque/CasesOnglets";
+import { CallQuestionDialog } from "./CallBanner";
 import { ImageViewer } from "./Attachments";
 import { AvatarCropper } from "./AvatarCropper";
 import { DigestSetupDialog } from "./DigestSetup";
+import { ErrorReportsDialog } from "./ErrorReports";
 import {
   IconAlert,
   IconBellOff,
@@ -143,8 +155,11 @@ import {
 } from "./icons";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
+import { SideWidthSetting } from "./PanelResizer";
+import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
+import { useListField } from "./useListField";
 import { usePeople } from "./usePeople";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
@@ -355,6 +370,12 @@ export function QuickSwitcher() {
     // L’annuaire répond après tout le reste : en dernier, il ne déplace rien (#1582).
     ...people.directory.map((p) => ({ kind: "person" as const, p, from: "directory" as const })),
   ];
+  const listField = useListField({
+    list: "switch-list",
+    chosen: told && items[index] ? `switch-${index}` : undefined,
+    index,
+    count: items.length,
+  });
   const lookingUp = !permalink && !scoped && text.length >= 2;
   const firstMessage = items.findIndex((x) => x.kind === "message");
   const firstKnown = items.findIndex((x) => x.kind === "person" && x.from === "known");
@@ -438,11 +459,7 @@ export function QuickSwitcher() {
                   ? "Canal, personne, équipe ou lien Tchap…"
                   : "Canal, personne, équipe ou mot à chercher…"
             }
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded="true"
-            aria-controls="switch-list"
-            aria-activedescendant={told && items[index] ? `switch-${index}` : undefined}
+            {...listField}
             onChange={(e) => {
               setTold(true);
               setQuery(e.target.value);
@@ -537,7 +554,7 @@ export function QuickSwitcher() {
                     {item.h.threadRoot ? " · dans un fil" : ""}
                   </span>
                   <span className="switch-msg-body ellipsis">
-                    <Marked text={snippet(quotePreview(item.h.m.body), text)} query={text} />
+                    <Marked text={snippet(quotePreview(shownText(item.h.m)), text)} query={text} />
                   </span>
                 </span>
                 <span className="switch-team">
@@ -790,10 +807,13 @@ export function CreateChannelDialog() {
   const inTeam = teamId !== "" && teamId !== OTHER_TEAM;
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
-  const [choice, setChoice] = useState<"team" | "invite">("team");
-  const access = inTeam ? choice : "invite";
+  const [choice, setChoice] = useState<NewChannel["access"]>("team");
   const [external, setExternal] = useState(false);
   const other = useStore(onOtherServer);
+  // Un forum n’existe que sur Tchap (#1750) ; un canal d’équipe, que dans une équipe.
+  const access = (choice === "team" && !inTeam) || (choice === "forum" && other) ? "invite" : choice;
+  const forum = access === "forum";
+  const closed = useStore((s) => (s.session.kind === "ready" ? closedForumsOf(s.session.userId) : undefined));
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
   const ready = hasVisibleText(name) && available && allowed && !busy;
@@ -801,7 +821,13 @@ export function CreateChannelDialog() {
   const submit = async () => {
     if (!ready) return;
     setBusy(true);
-    await createChannel({ teamId: inTeam ? teamId : null, name: name.trim(), topic: topic.trim(), access, external });
+    await createChannel({
+      teamId: inTeam ? teamId : null,
+      name: name.trim(),
+      topic: topic.trim(),
+      access,
+      external: external && !forum,
+    });
     setBusy(false);
   };
 
@@ -862,37 +888,53 @@ export function CreateChannelDialog() {
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
-          {inTeam ? (
+          {inTeam || !other ? (
             <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
               <legend className="label" style={{ padding: 0 }}>
                 Qui peut le rejoindre ?
               </legend>
-              <label className={`choice${access === "team" ? " on" : ""}`}>
-                <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
-                <span>
-                  <span className="choice-title">Toute l’équipe</span>
-                  <span className="choice-desc">
-                    Visible dans « Parcourir les canaux ». Les membres de {isolated(team || "l’équipe")} le rejoignent
-                    en un clic, sans invitation.
+              {inTeam && (
+                <label className={`choice${access === "team" ? " on" : ""}`}>
+                  <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
+                  <span>
+                    <span className="choice-title">Toute l’équipe</span>
+                    <span className="choice-desc">
+                      Visible dans « Parcourir les canaux ». Les membres de {isolated(team || "l’équipe")} le rejoignent
+                      en un clic, sans invitation.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+              )}
               <label className={`choice${access === "invite" ? " on" : ""}`}>
                 <input type="radio" name="access" checked={access === "invite"} onChange={() => setChoice("invite")} />
                 <span>
                   <span className="choice-title">Sur invitation</span>
                   <span className="choice-desc">
-                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
+                    {inTeam ? "Invisible pour les autres membres : vous" : "Vous"} y invitez ensuite qui vous voulez.
                   </span>
                 </span>
               </label>
+              {!other && (
+                <label className={`choice${forum ? " on" : ""}`}>
+                  <input type="radio" name="access" checked={forum} onChange={() => setChoice("forum")} />
+                  <span>
+                    <span className="choice-title">Forum</span>
+                    <span className="choice-desc">
+                      {closed
+                        ? sentence`Les agents du serveur ${closed} peuvent le trouver et le rejoindre sans invitation. Ceux des autres serveurs de Tchap ne pourront jamais le rejoindre.`
+                        : "Tous les agents de Tchap peuvent le trouver et le rejoindre sans invitation."}{" "}
+                      Il n’est pas chiffré.
+                    </span>
+                  </span>
+                </label>
+              )}
             </fieldset>
           ) : (
             <p className="field-hint" style={{ margin: 0 }}>
               Hors équipe, un canal est toujours sur invitation.
             </p>
           )}
-          {!other && (
+          {!other && !forum && (
             <label className="choice" style={{ border: "none", padding: 0 }}>
               <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
               <span>
@@ -904,16 +946,26 @@ export function CreateChannelDialog() {
               </span>
             </label>
           )}
-          <div className="note">
-            <IconLock size={14} />
-            <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
-          </div>
+          {forum ? (
+            <div className="note warn">
+              <IconAlert />
+              <span>
+                Son nom et son objet sont publics dès la création. N’y écrivez rien de confidentiel : les nouveaux
+                membres voient tous les messages, même anciens. Les externes n’y ont pas accès.
+              </span>
+            </div>
+          ) : (
+            <div className="note">
+              <IconLock size={14} />
+              <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
+            </div>
+          )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
             </button>
             <button type="submit" className="btn btn-primary" disabled={!ready}>
-              {busy ? "Création…" : "Créer le canal"}
+              {busy ? "Création…" : forum ? "Créer le forum" : "Créer le canal"}
             </button>
           </div>
         </form>
@@ -1286,6 +1338,7 @@ export function AppearanceDialog() {
   const unreadFirst = useStore((s) => s.unreadFirst);
   const compact = useStore((s) => s.compact);
   const centered = useStore((s) => s.centered);
+  const foldImages = useStore((s) => s.foldImages);
   const nameColors = useStore((s) => s.nameColors);
   const pick = (next: ThemeChoice) => {
     setChoice(next);
@@ -1385,6 +1438,18 @@ export function AppearanceDialog() {
                 </span>
               </label>
             </fieldset>
+          )}
+          {!IS_MOBILE && !isNarrow() && <SideWidthSetting />}
+          {!IS_MOBILE && (
+            <label className={`choice${foldImages ? " on" : ""}`}>
+              <input type="checkbox" checked={foldImages} onChange={(e) => setFoldImages(e.target.checked)} />
+              <span>
+                <span className="choice-title">Replier les images</span>
+                <span className="choice-desc">
+                  Dans une conversation, une image ne montre que son nom et sa taille. La flèche à côté l’affiche.
+                </span>
+              </span>
+            </label>
           )}
           <label className={`choice${nameColors ? " on" : ""}`}>
             <input type="checkbox" checked={nameColors} onChange={(e) => setNameColors(e.target.checked)} />
@@ -1778,6 +1843,81 @@ function SoundSettings({
   );
 }
 
+/** « Me prévenir seulement à ces heures » (#1813) : les jours, et deux heures. */
+function HoursSetting({
+  hours,
+  disabled,
+  onChange,
+}: {
+  hours: NotifyHours;
+  disabled: boolean;
+  onChange: (hours: NotifyHours) => void;
+}) {
+  const id = useId();
+  const toggle = (day: number) => {
+    const days = hours.days.includes(day) ? hours.days.filter((d) => d !== day) : [...hours.days, day].sort((a, b) => a - b);
+    // Il en reste toujours un : pour ne plus rien recevoir, la première case coupe tout.
+    if (days.length) onChange({ ...hours, days });
+  };
+  const clock = (side: "from" | "to", label: string) => (
+    <label>
+      <span className="label">{label}</span>
+      <input
+        className="field"
+        type="time"
+        required
+        autoComplete="off"
+        value={hours[side]}
+        // Vidée pendant la frappe : l’heure d’avant reste réglée.
+        onChange={(e) => e.target.value && onChange({ ...hours, [side]: e.target.value })}
+      />
+    </label>
+  );
+  return (
+    <>
+      <label className={`choice plain${disabled ? " off" : ""}`}>
+        <input
+          type="checkbox"
+          checked={hours.enabled}
+          disabled={disabled}
+          onChange={(e) => onChange({ ...hours, enabled: e.target.checked })}
+        />
+        <span>
+          <span className="choice-title">Me prévenir seulement à ces heures</span>
+          <span className="choice-desc">
+            Le reste du temps, ni bannière ni son. Les pastilles et la liste des canaux restent à jour.
+          </span>
+        </span>
+      </label>
+      {hours.enabled && !disabled && (
+        <div className="notify-hours">
+          <fieldset aria-describedby={id}>
+            <legend className="label">Jours</legend>
+            {WEEK.map((name, index) => (
+              <label key={name}>
+                <input
+                  type="checkbox"
+                  checked={hours.days.includes(index + 1)}
+                  onChange={() => toggle(index + 1)}
+                />
+                {name}
+              </label>
+            ))}
+          </fieldset>
+          <p className="field-hint" id={id}>
+            Au moins un jour reste choisi.
+          </p>
+          <div className="notify-hours-range">
+            {clock("from", "De")}
+            {clock("to", "À")}
+            {overnight(hours) && <span className="field-hint">le lendemain</span>}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Notifications système : réglages propres à cet ordinateur, enregistrés aussitôt. */
 export function NotificationsDialog() {
   const mode = useStore((s) => s.mode);
@@ -1883,6 +2023,7 @@ export function NotificationsDialog() {
               <span className="choice-desc">Sinon, seulement leur auteur : utile en réunion ou en partage d’écran.</span>
             </span>
           </label>
+          {prefs && <HoursSetting hours={prefs.hours ?? DEFAULT_HOURS} disabled={off} onChange={(hours) => change({ hours })} />}
           {/* Pastille de l'icône (#358) : sur l'ordinateur, quand le moteur connaît ce réglage. */}
           {!IS_MOBILE && prefs && prefs.badge !== undefined && (
             <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
@@ -2560,7 +2701,29 @@ function IgnoredPeople() {
   );
 }
 
+/**
+ * La fenêtre ouverte. Si elle ne s’affiche pas, une autre le dit à sa place et se ferme comme elle
+ * (#1694) : sans cela elle emporterait l’app, et reviendrait à chaque « Réessayer ».
+ */
 export function Modals() {
+  const modal = useStore((s) => s.modal);
+  return (
+    <Protection
+      subject="Cette fenêtre"
+      watch={modal}
+      close={{ label: "Fermer", run: closeModal }}
+      frame={(content) => (
+        <Overlay label="Fenêtre en erreur">
+          <div className="dialog">{content}</div>
+        </Overlay>
+      )}
+    >
+      <OpenModal />
+    </Protection>
+  );
+}
+
+function OpenModal() {
   const modal = useStore((s) => s.modal);
   if (modal === "switcher") return <QuickSwitcher />;
   if (modal === "browse") return <BrowseDialog />;
@@ -2575,12 +2738,14 @@ export function Modals() {
   if (modal === "new-section" || modal === "rename-section") return <SectionNameDialog key={modal} />;
   if (modal === "delete-section") return <DeleteSectionDialog />;
   if (modal === "delete-message") return <DeleteMessageDialog />;
+  if (modal === "notify-room") return <NotifyRoomDialog />;
   if (modal === "poll-create") return <PollCreateDialog />;
   if (modal === "shortcuts") return <ShortcutsDialog />;
   if (modal === "welcome") return <WelcomeDialog />;
   if (modal === "forward-message") return <ForwardDialog />;
   if (modal === "mark-all-read") return <MarkAllReadDialog />;
   if (modal === "leave-channel") return <LeaveChannelDialog />;
+  if (modal === "call-question") return <CallQuestionDialog />;
   if (modal === "team-invite") return <TeamInviteDialog />;
   if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;
@@ -2589,6 +2754,7 @@ export function Modals() {
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
   if (modal === "about") return <AboutDialog />;
+  if (modal === "error-reports") return <ErrorReportsDialog />;
   if (modal === "release-notes") return <ReleaseNotesDialog onClose={closeModal} />;
   if (modal === "remind") return <RemindDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
@@ -3142,24 +3308,75 @@ function ReleaseNotesDialog({ onClose }: { onClose: () => void }) {
 /**
  * Nouveau message à une personne de l’annuaire Tchap. Comme dans Element, la
  * conversation à deux qui existe déjà s’ouvre ; sinon elle sera créée au
- * premier message.
+ * premier message. Avec plusieurs personnes (#1777), un canal sur invitation se crée : Tchap
+ * refuse une conversation directe à plus de deux. Celui qui existe déjà avec elles se rouvre.
  */
 export function NewMessageDialog() {
   const other = useStore(onOtherServer);
   const channels = useStore((s) => s.channels);
+  const me = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : ""));
   const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<Person[]>([]);
+  // Tant que l’agent n’y touche pas, le nom suit les personnes choisies.
+  const [typedName, setTypedName] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
   const people = usePeople(query);
+  const several = picked.length > 1;
+  const name = typedName ?? namedAfter(picked.map((p) => p.name), me);
+  const [existing, setExisting] = useState<Channel | null>(null);
+  useEffect(() => {
+    setExisting(null);
+    if (picked.length < 2) return;
+    let current = true;
+    void groupWith(picked).then((c) => current && setExisting(c));
+    return () => void (current = false);
+  }, [picked]);
+  const outsiders = picked.filter((p) => p.external).map((p) => p.name);
+  const canPick = canCreateChannels();
+  const isPicked = (p: Person) => picked.some((x) => x.userId === p.userId);
   // Sans recherche : les conversations récentes.
   const recent = people.typing ? [] : people.directs.slice(0, 8);
   const open = new Set(channels.filter((c) => c.kind === "dm" && !c.invited).map((c) => c.peer));
-  const first = [...recent, ...people.known, ...people.directory].find((p) => p.userId);
+  const found = [...recent, ...people.known, ...people.directory].filter((p) => p.userId);
+
+  const choose = (next: Person[]) => {
+    setPicked(next);
+    announce(next.length ? plural(next.length, "personne choisie", "personnes choisies") : "Aucune personne choisie");
+  };
+  const add = (p: Person) => {
+    choose([...picked, p]);
+    // La recherche a servi : place à la personne suivante.
+    if (!query) return;
+    setQuery("");
+    field.current?.focus();
+  };
+  const remove = (p: Person) => choose(picked.filter((x) => x.userId !== p.userId));
+  const create = async () => {
+    if (busy || !several || !(existing || hasVisibleText(name))) return;
+    setBusy(true);
+    await createChannelWith(picked, name.trim());
+    setBusy(false);
+  };
+
   const row = (p: Person) => (
     <PersonRow
       key={personKey(p)}
       p={p}
       noAccount="Pas encore de compte Tchap : invitez cette personne dans un canal, elle recevra un e-mail"
     >
-      {p.userId && (
+      {p.userId && canPick && (
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          aria-label={isPicked(p) ? `Retirer ${p.name}` : `Ajouter ${p.name}`}
+          disabled={busy}
+          onClick={() => (isPicked(p) ? remove(p) : add(p))}
+        >
+          {isPicked(p) ? "Retirer" : "Ajouter"}
+        </button>
+      )}
+      {p.userId && picked.length === 0 && (
         <button type="button" className="btn btn-primary btn-sm" onClick={() => void messagePerson(p)}>
           {open.has(p.userId) ? "Ouvrir" : "Écrire"}
         </button>
@@ -3170,12 +3387,18 @@ export function NewMessageDialog() {
   return (
     <Overlay label="Nouveau message" top={72}>
       <div className="dialog dialog-wide">
-        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne"} />
+        <DialogHead title="Nouveau message" sub={other ? "Conversation privée" : "Conversation privée avec une personne, ou plusieurs"} />
         <form
           style={{ padding: "0 20px 12px" }}
           onSubmit={(e) => {
             e.preventDefault();
-            if (first) void messagePerson(first);
+            if (busy) return;
+            if (picked.length === 0) {
+              if (found[0]) void messagePerson(found[0]);
+              return;
+            }
+            const next = people.typing && found.find((p) => !isPicked(p));
+            if (next) add(next);
           }}
         >
           <label htmlFor="message-q" className="sr-only">
@@ -3183,6 +3406,7 @@ export function NewMessageDialog() {
           </label>
           <input
             id="message-q"
+            ref={field}
             className="field"
             type="search"
             value={query}
@@ -3196,21 +3420,116 @@ export function NewMessageDialog() {
           />
           <p className="field-hint" style={{ margin: "6px 0 0" }}>
             {other
-              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur). La conversation est créée à l’envoi du premier message."
-              : "Cherchez un agent par son nom, ou saisissez son adresse e-mail. La conversation est créée à l’envoi du premier message."}
+              ? "Cherchez une personne par son nom, ou saisissez son identifiant (@nom:serveur)."
+              : "Cherchez un agent par son nom, ou saisissez son adresse e-mail."}
+            {!several && " La conversation est créée à l’envoi du premier message."}
           </p>
+          {picked.length > 0 && (
+            <ul className="picked" aria-label="Personnes choisies">
+              {picked.map((p) => (
+                <li key={personKey(p)}>
+                  <button
+                    type="button"
+                    aria-label={`Retirer ${p.name}`}
+                    title="Retirer"
+                    disabled={busy}
+                    onClick={() => {
+                      remove(p);
+                      // L’étiquette disparaît avec le focus : il revient au champ.
+                      field.current?.focus();
+                    }}
+                  >
+                    {isolated(p.name)}
+                    <IconClose size={14} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </form>
-        <div className="browse-list">
+        <div className={`browse-list${several ? " short" : ""}`}>
           {recent.length > 0 && <div className="browse-label">Conversations récentes</div>}
           {recent.map(row)}
           <FoundPeople people={people}>{row}</FoundPeople>
         </div>
-        <div className="dialog-foot">
-          <span className="grow">Les conversations directes sont chiffrées.</span>
-          <button type="button" className="btn btn-secondary" onClick={closeModal}>
-            Fermer
-          </button>
-        </div>
+        {several ? (
+          <form
+            className="dialog-body group-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void create();
+            }}
+          >
+            {existing ? (
+              <div className="note">
+                <IconLock size={14} />
+                <span>
+                  Vous avez déjà une conversation avec exactement ces {picked.length} personnes : « {isolated(existing.name)} ».
+                </span>
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label htmlFor="group-name" className="label">
+                    Nom du canal
+                  </label>
+                  <input
+                    id="group-name"
+                    required
+                    className="field"
+                    value={name}
+                    autoComplete="off"
+                    maxLength={100}
+                    onChange={(e) => setTypedName(e.target.value)}
+                    {...nameFieldError(name, "group-name-error")}
+                  />
+                  <InvisibleNameError id="group-name-error" name={name} />
+                </div>
+                <div className="note">
+                  <IconLock size={14} />
+                  <span>
+                    {other ? "Une conversation directe n’est qu’à deux." : "Dans Tchap, une conversation directe n’est qu’à deux."}{" "}
+                    Alpaga crée donc un canal chiffré, sur invitation, avec ces {picked.length} personnes. Il se range dans vos
+                    « Messages directs ».
+                  </span>
+                </div>
+                {outsiders.length > 0 && (
+                  <div className="note warn">
+                    <IconAlert />
+                    <span>
+                      Ce canal sera ouvert aux externes, pour {isolated(frenchList(outsiders))}. Ce choix est définitif : Tchap
+                      ne permet pas de le leur refermer ensuite.
+                    </span>
+                  </div>
+                )}
+              </>
+            )}
+            <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
+              <button type="button" className="btn btn-secondary" onClick={closeModal}>
+                Annuler
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy || !(existing || hasVisibleText(name))}>
+                {existing ? "Ouvrir la conversation" : busy ? "Création…" : "Créer le canal"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="dialog-foot">
+            <span className="grow">
+              {picked.length === 1
+                ? "Ajoutez une autre personne pour écrire à plusieurs."
+                : "Les conversations directes sont chiffrées."}
+            </span>
+            <button type="button" className="btn btn-secondary" onClick={closeModal}>
+              Fermer
+            </button>
+            {picked.length === 1 && (
+              <button type="button" className="btn btn-primary" onClick={() => void messagePerson(picked[0])}>
+                {open.has(picked[0].userId) ? "Ouvrir" : "Écrire"}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </Overlay>
   );
@@ -3385,6 +3704,48 @@ export function DeleteMessageDialog() {
           </button>
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Suppression…" : "Supprimer"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** « @room » dans un grand canal (#1827) : rien ne part sans cette confirmation. */
+export function NotifyRoomDialog() {
+  const notice = useStore((s) => s.roomNotice);
+  const channel = useStore((s) => [...s.channels, ...s.replaced].find((c) => c.id === s.roomNotice?.roomId));
+  const id = useId();
+  if (!notice || !channel) return null;
+  const edit = notice.body === null;
+
+  const confirm = () => {
+    confirmRoomNotice();
+    // La zone d’une modification sur place a disparu avec elle.
+    if (edit) backToComposer(tlKey(notice.roomId, notice.threadRoot));
+  };
+
+  return (
+    <Overlay label="Prévenir tout le canal" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>
+              {sentence`Prévenir les ${String(notice.count)} membres de ${channelName(channel)} ?`}
+            </h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Avec « @room », {edit ? "cette modification" : "ce message"} envoie une notification à tout le canal.
+          </p>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-primary" onClick={confirm}>
+            {edit ? "Enregistrer" : "Envoyer"}
           </button>
         </div>
       </div>
@@ -3948,6 +4309,12 @@ export function ChannelPicker({
       .sort(byRecency)
       .slice(0, 50);
   }, [channels, query]);
+  const listField = useListField({
+    list: `${id}-list`,
+    chosen: told && options[index] ? `${id}-${index}` : undefined,
+    index,
+    count: options.length,
+  });
   useEffect(() => setIndex(0), [query]);
   useEffect(() => {
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
@@ -3977,11 +4344,7 @@ export function ChannelPicker({
           // la reprend, au survol (RGAA 11.1.3, #1471).
           title={label}
           placeholder={placeholder}
-          role="combobox"
-          aria-autocomplete="list"
-          aria-expanded="true"
-          aria-controls={`${id}-list`}
-          aria-activedescendant={told && options[index] ? `${id}-${index}` : undefined}
+          {...listField}
           onChange={(e) => {
             setTold(true);
             setQuery(e.target.value);
@@ -4122,6 +4485,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
       [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
       [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
+      [[key("⌘ ⇧ V", "Ctrl Maj V")], "Coller sans mise en forme"],
       [["@"], "Mentionner quelqu’un"],
       [[":pou"], "Proposer des emojis, ici 👍"],
     ],
@@ -4262,6 +4626,8 @@ function PinRightsNote({ where, what }: { where: ReactNode; what: string }) {
 const gaveUpChannels = new Set<string>();
 /** Dit à un lecteur d’écran tant que la recherche dure, et montré à l’écran (RGAA 7.5, #1382). */
 const RECHERCHE = "Recherche d’une salle Visio déjà associée…";
+/** Le temps de lire `RECHERCHE` : dit plus tôt, le résultat la couperait (#1870). */
+const RECHERCHE_LUE_MS = 2500;
 
 /**
  * Visio du canal : une salle Visio épinglée, que les membres rejoignent d’un
@@ -4315,10 +4681,15 @@ export function VisioDialog() {
   // seulement quand la fenêtre a attendu. Le paragraphe visible n’est pas une région `status` :
   // montée avec son texte, elle n’est pas toujours lue, ou l’est deux fois (#1474).
   const waited = useRef(false);
+  /** Quand la recherche a été dite ; 0 : elle a fini avant. */
+  const searchSaidAt = useRef(0);
   useEffect(() => {
     if (!waiting) return;
     waited.current = true;
-    const dit = window.setTimeout(() => announce(RECHERCHE), 500);
+    const dit = window.setTimeout(() => {
+      searchSaidAt.current = Date.now();
+      announce(RECHERCHE);
+    }, 500);
     return () => window.clearTimeout(dit);
   }, [waiting]);
   // Un résultat se dit une fois : la salle qui arrive met fin à l’attente et se dit, lue ou pas ;
@@ -4328,8 +4699,16 @@ export function VisioDialog() {
   useEffect(() => {
     if (waiting || !waited.current || result === null || said.current === result) return;
     if (said.current !== null && !room) return;
-    said.current = result;
-    announce(result);
+    // Un autre résultat qui arrive pendant ce délai prend la place du premier ; la fenêtre fermée,
+    // rien ne se dit plus.
+    const dit = window.setTimeout(
+      () => {
+        said.current = result;
+        announce(result);
+      },
+      Math.max(0, searchSaidAt.current + RECHERCHE_LUE_MS - Date.now()),
+    );
+    return () => window.clearTimeout(dit);
   }, [result, waiting, room]);
   // La salle arrive, et « Lancer » qui avait le focus disparaît : « Rejoindre » le prend, au lieu
   // de « Fermer », premier bouton de la fenêtre.

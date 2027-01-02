@@ -25,16 +25,18 @@ import {
 } from "../lib/emoji";
 import { commandOptions, commandQuery, commandText, type Command } from "../lib/commands";
 import { emoticonBefore } from "../lib/emoticones";
-import { focusPanelComposer } from "../lib/focus";
+import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
 import { mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
+import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
   addMention,
   attachFiles,
   cancelEdit,
   cancelReply,
   editLast,
+  getState,
   lastMessage,
   loadMentionable,
   loadUploadLimit,
@@ -72,6 +74,7 @@ import {
 } from "./icons";
 import { CommandSuggestions } from "./CommandSuggestions";
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
+import { AbsentNotice } from "./AbsentNotice";
 import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { ComposerPreview } from "./LinkPreviews";
@@ -99,12 +102,6 @@ const TOUCH = typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)
 
 /** Raccourci affiché dans les infobulles, selon le système. */
 const keys = (mac: string, other: string) => (IS_MAC ? mac : other);
-
-/** Fin d'une modification sur place : le focus revient à la zone de saisie du bas. */
-const backToComposer = (key: string) =>
-  requestAnimationFrame(() =>
-    document.querySelector<HTMLTextAreaElement>(`.composer[data-draft="${CSS.escape(key)}"] textarea`)?.focus(),
-  );
 
 /** Téléphone (#369) : la mise en forme reste ouverte d'un message à l'autre, jusqu'à ce qu'on la ferme. */
 let formatOpen = false;
@@ -161,6 +158,10 @@ export function Composer({
   const typedCode = useRef<{ start: number; query: string; erased: boolean } | null>(null);
   /** Changement en cours par `retype` : onChange ne le retransforme pas. */
   const retyping = useRef(false);
+  /** Le dernier collage mis en forme : la saisie avant et après, et son texte brut (#1775). */
+  const richPasted = useRef<{ before: string; after: string; from: number; to: number; text: string } | null>(null);
+  /** ⌘⇧V, Ctrl Maj V vient d’être tapé : le collage qui suit reste brut (#1775). */
+  const pastePlain = useRef(false);
 
   // Fichiers joints (#146) : dans un canal ou un fil, pas pendant une modification.
   const canAttach = Boolean(roomId) && !inPlace && !editing;
@@ -331,6 +332,34 @@ export function Composer({
     setValue(el.value);
     setCursor(caret);
     typedCode.current = null;
+  };
+
+  /**
+   * Un tableau ou un texte mis en forme, collé, devient du Markdown (#1775). Une annulation rend
+   * le texte brut (`undoRich`), une seconde l’enlève. Pas en deux insertions à la suite : sur Mac,
+   * WebKit confie ses annulations au système, qui réunit celles d’un même geste, et une seule
+   * enlèverait tout.
+   */
+  const pasteRich = (el: HTMLTextAreaElement, html: string, text: string) => {
+    const { selectionStart: from, selectionEnd: to, value: before } = el;
+    const rich = inFence(before.slice(0, from)) ? null : richPaste(html);
+    if (!rich) return false;
+    retype(el, from, to, insertion(rich, before.slice(0, from), before.slice(to)));
+    richPasted.current = text ? { before, after: el.value, from, to, text } : null;
+    if (live && !editing) noteTyping(live, el.value);
+    return true;
+  };
+
+  /** Une annulation vient d’enlever le collage mis en forme : son texte brut prend la place. */
+  const undoRich = (el: HTMLTextAreaElement, previous: string) => {
+    const pasted = richPasted.current;
+    // La même saisie avant et après l’annulation : sinon, elle a défait autre chose.
+    if (!pasted || previous !== pasted.after || el.value !== pasted.before) return;
+    richPasted.current = null;
+    // À l’image suivante : l’annulation est finie, même si elle défait aussi la frappe d’avant.
+    requestAnimationFrame(() => {
+      if (ref.current === el && el.value === pasted.before) retype(el, pasted.from, pasted.to, pasted.text);
+    });
   };
 
   /** Le blanc qui vient d’être tapé suit-il un raccourci ? Celui-ci devient son emoji. */
@@ -572,7 +601,8 @@ export function Composer({
     if (editing) {
       if (text !== value) setEditText(draftKey, text);
       void saveEdit(draftKey);
-      if (inPlace) backToComposer(draftKey);
+      // Encore ouverte : « @room » attend sa confirmation (#1827), qui prend le focus.
+      if (inPlace && !getState().editing[draftKey]) backToComposer(draftKey);
     } else {
       if (live) stopTyping(live);
       onSend?.(text);
@@ -581,6 +611,7 @@ export function Composer({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const plain = !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey;
+    pastePlain.current = e.shiftKey && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v";
     if (suggesting) {
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
@@ -812,6 +843,9 @@ export function Composer({
             </button>
           </div>
         )}
+        {roomId && (
+          <AbsentNotice key={draftKey} roomId={roomId} text={value} refs={mentionRefs} onInvited={() => ref.current?.focus()} />
+        )}
         <label htmlFor={id} className="sr-only">
           {editing ? "Modifier le message" : label}
         </label>
@@ -840,6 +874,7 @@ export function Composer({
             if (retyping.current) return;
             const el = e.target;
             const typed = e.nativeEvent as InputEvent;
+            if (typed.inputType === "historyUndo") undoRich(el, value);
             const text = typed.inputType === "insertText" ? (typed.data ?? "") : "";
             const blank = typed.inputType === "insertLineBreak" || typed.inputType === "insertParagraph" || /^\s$/u.test(text);
             const done =
@@ -863,9 +898,21 @@ export function Composer({
           }}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
+            const data = e.clipboardData;
+            const html = data.getData("text/html");
+            const text = data.getData("text/plain").replace(/\r\n?/g, "\n");
+            const bare = pastePlain.current;
+            pastePlain.current = false;
+            // Un tableur met aussi une image de ses cellules dans le presse-papiers : le texte suffit.
+            const cells = !!text.trim() && /<table[\s>]/i.test(html);
             // Une image collée (⌘V) se joint au message.
-            const pasted = [...(e.clipboardData?.files ?? [])];
-            if (!canAttach || !pasted.length) return;
+            const pasted = cells ? [] : [...data.files];
+            if (!pasted.length) {
+              // ⌘⇧V, Ctrl Maj V : le texte brut, que le navigateur colle lui-même.
+              if (html && !bare && pasteRich(e.currentTarget, html, text)) e.preventDefault();
+              return;
+            }
+            if (!canAttach) return;
             e.preventDefault();
             void attachFiles(draftKey, pasted);
           }}

@@ -1,5 +1,7 @@
 //! Données envoyées à l'interface (sérialisées en JSON, champs en camelCase).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// État de la session, piloté par le moteur Matrix.
@@ -116,10 +118,20 @@ pub struct NewChannel {
     pub team_id: Option<String>,
     pub name: String,
     pub topic: String,
-    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation.
+    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation ; `forum` : ouvert à
+    /// tous les agents, non chiffré (#1750).
     pub access: String,
     /// Ouvert aux externes (règle Tchap `unrestricted`, définitive).
     pub external: bool,
+}
+
+/// Le canal qui vient d'être créé.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CreatedChannel {
+    pub id: String,
+    /// Faux : il existe, mais son équipe a refusé de le ranger (#1750). Ce n'est pas une erreur :
+    /// recommencer en créerait un second.
+    pub filed: bool,
 }
 
 /// Notifications d'un canal, au choix de la personne : les mêmes que dans
@@ -164,6 +176,10 @@ pub struct Channel {
     pub mentions: u64,
     /// Fils qui ont des réponses non lues (racines).
     pub unread_threads: Vec<String>,
+    /// Heure de la dernière réponse non lue de chacun de ces fils, par racine :
+    /// l'interface marque un canal dont un fil a reçu une réponse depuis la
+    /// dernière visite (#1740). Un fil gardé pour une modification seule n'y est pas.
+    pub unread_thread_ts: BTreeMap<String, u64>,
     pub favourite: bool,
     pub low_priority: bool,
     /// Réglage des notifications propre au canal, rangé dans les règles de
@@ -304,6 +320,11 @@ pub struct Message {
     /// Position partagée (`m.location`, #782) : absente sinon.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
+    /// L'appareil qui a chiffré le message est à signaler (#1730) : `unsignedDevice` (son
+    /// propriétaire ne l'a pas vérifié), `unknownDevice` (inconnu ou supprimé) ou
+    /// `mismatchedSender` (il est à un autre compte que l'auteur). Absent sinon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_warning: Option<&'static str>,
 }
 
 /// Position partagée depuis Tchap ou Element (#782), lue dans son adresse
@@ -599,7 +620,7 @@ pub struct Account {
 }
 
 /// Personne trouvée dans l'annuaire Tchap, ou par son adresse e-mail.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     /// Identifiant Matrix ; absent pour une adresse e-mail sans compte Tchap.

@@ -14,8 +14,15 @@ import { everyMessageCounts, mentionCount } from "./unread";
  * « Marie Lefèvre, 3 non lus ». Seulement marquée non lue, elle n'annonce pas de message :
  * « Marie Lefèvre, non lu », comme son point.
  * `call` : personnes dans l’appel de groupe en cours, là où la rangée le montre (#1160).
+ * `replies` : la rangée porte le point des réponses de fil (#1740).
  */
-export function channelRowLabel(c: Channel, external: boolean | null, draft = false, call = 0): string {
+export function channelRowLabel(
+  c: Channel,
+  external: boolean | null,
+  draft = false,
+  call = 0,
+  replies = false,
+): string {
   const parts = [c.name];
   if (c.kind === "invite") parts.push("sur invitation");
   else if (c.kind === "forum") parts.push("forum public");
@@ -34,6 +41,7 @@ export function channelRowLabel(c: Channel, external: boolean | null, draft = fa
   else if (c.notify === "mute") return parts.join(", ");
   else if (c.unreadCount) parts.push(plural(c.unreadCount, "non lu", "non lus"));
   else if (c.unread) parts.push("non lu");
+  else if (replies) parts.push("nouvelles réponses dans un fil");
   return parts.join(", ");
 }
 

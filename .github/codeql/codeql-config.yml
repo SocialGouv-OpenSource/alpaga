@@ -28,3 +28,6 @@ paths-ignore:
   - "**/essais.rs"
   - tui/app/tests
   - e2e
+  # Ceux de l'interface (#1761) : les motifs de `vitest.config.ts`.
+  - "src/**/*.test.ts"
+  - "src/**/*.test.tsx"

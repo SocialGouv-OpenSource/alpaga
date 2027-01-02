@@ -27,23 +27,24 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Vérification de la session depuis un autre appareil (comparaison d’emojis) ou avec la clé de récupération | ✅ |
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
-| Lecture, envoi en Markdown, réactions avec n’importe quel emoji, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) | ✅ |
+| Lecture, envoi en Markdown, réactions avec n’importe quel emoji, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) ; dans la liste des canaux, un point signale les nouvelles réponses d’un fil où l’on n’a pas participé | ✅ |
 | Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » | ✅ |
 | Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
-| Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message | ✅ |
+| Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message, dont le texte commencé est gardé dans « Brouillons » | ✅ |
 | Messages épinglés : leur liste dans le panneau de droite (menu du canal ou punaise de l’en-tête), un clic mène au message | ✅ |
 | Commandes « / » de Mattermost dans la zone de saisie, avec suggestions (`/me`, `/msg`, `/join`, `/leave`, `/mute`, `/invite`, `/header`, `/dnd`, `/shrug`) | ✅ |
 | Blocs de code : bouton « Copier », avec la langue du bloc | ✅ |
 | Messages très longs repliés, avec « Afficher plus » | ✅ |
 | Messages d’un à trois emojis seulement : affichés en grand ; couleur de peau au choix dans le sélecteur d’emoji | ✅ |
-| Fils de discussion : lecture et réponse | ✅ |
+| Fils de discussion : lecture et réponse ; sur ordinateur, « Voir dans le canal » ramène au message qui a lancé le fil | ✅ |
 | Vue « Fils de discussion » : « Mes fils », ceux où l’on a participé dans tous les salons, nouvelles réponses en tête ; ou « Tous les fils » | ✅ |
 | Parcourir les canaux d’une équipe et les rejoindre | ✅ |
 | Repère « externes autorisés » (règle d’accès Tchap) | ✅ |
 | Recherche et mentions (un seul panneau, avec ses filtres), « Tous les fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
 | Messages enregistrés : retrouvés sur tous vos appareils, le texte chiffré sur chacun | ✅ |
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
+| Forums, comme dans le client Tchap : les agents de Tchap les trouvent et les rejoignent sans invitation (sur le serveur Intradef, seuls ceux de ce serveur), avec tout l’historique ; **non chiffrés**, sans externes | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
 | Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |
@@ -145,7 +146,9 @@ Ce qu’il fait :
 - connexion à Tchap par le navigateur ;
 - canaux par équipe, avec les non-lus et les mentions ;
 - lecture des canaux et des fils, envoi de messages et réponse en citant ;
+- ouvrir le lien d’un message, copier son texte ou le lien vers lui ;
 - recherche et mentions, qui ouvrent le canal sur le message trouvé ;
+- une phrase à l’écran quand la connexion est coupée ;
 - clé de récupération, ou vérification par emojis.
 
 C’est un appareil à part de l’app de bureau : sa session est séparée, et sa base locale est chiffrée de la même façon.

@@ -51,6 +51,8 @@ class BenchRoom {
   private readonly tracks: Partial<Record<Kind, MediaStreamTrack>> = {};
   /** Ce que ce cadre a vu échouer au déchiffrement. */
   readonly errors: string[] = [];
+  /** Les participants dont ce cadre reçoit les pistes annoncées en clair. */
+  private readonly bare = new Set<string>();
   readonly localParticipant;
 
   constructor(
@@ -127,11 +129,17 @@ class BenchRoom {
       published.set(sid, {
         source: publication.source,
         isMuted: publication.isMuted,
-        isEncrypted: publication.isEncrypted,
+        isEncrypted: publication.isEncrypted && !this.bare.has(identity),
         track: shown(`${sid}-recu`, publication.source, receiver.track),
       });
     }
     return { identity, isLocal: false, trackPublications: published };
+  }
+
+  /** Annonce les pistes de ce participant en clair, ou de nouveau chiffrées. */
+  announceBare(identity: string, on: boolean): void {
+    this.bare[on ? "add" : "delete"](identity);
+    this.emit(RoomEvent.ParticipantEncryptionStatusChanged);
   }
 
   received(identity: string) {

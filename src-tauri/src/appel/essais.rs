@@ -14,6 +14,7 @@ use crate::coque::{
     commandes,
     declaration::Form,
     registre,
+    reglage::Settings,
     regles::{Asked, Rules},
 };
 use crate::matrix::appel::{Seen, essais as banc};
@@ -35,15 +36,40 @@ fn seat(request: &str, enters: bool) -> Presence {
 
 // ------------------------------------------------------ rien n'est allumé
 
-/// Tout est éteint : l'onglet d'appel n'est pas au registre, donc sans case ni
-/// menu, et aucune commande n'y mène. L'interface changera cet essai.
+/// En dessous du plancher ([`MACOS_MIN`]), comme hors du Mac, l'onglet n'est pas au registre :
+/// ni case ni « Rejoindre », et le moteur refuse.
 #[test]
-fn l_onglet_d_appel_est_eteint() {
-    assert!(registre::all().iter().all(|(integration, _)| integration.key != CALL_TAB.key));
-    let lib = include_str!("../lib.rs");
-    assert!(commandes::commands(lib).iter().all(|name| !name.contains("appel")));
-    // La déconnexion raccroche, et rien d'autre ne passe par là : rien n'ouvre un appel.
-    assert_eq!(lib.matches("appel::").count(), lib.matches("appel::hang_up(").count());
+fn en_dessous_du_plancher_de_macos_rien_n_est_propose() {
+    assert!(!opens_on(None));
+    assert!(!opens_on(Some(MACOS_MIN - 1)));
+    assert!(opens_on(Some(MACOS_MIN)) && opens_on(Some(MACOS_MIN + 1)));
+}
+
+/// Éteint par défaut (ADR 0002) : l'onglet est réservé, au registre là où un appel se rejoint
+/// seulement, et sans le réglage du poste il n'y a ni case ni appel.
+#[test]
+fn l_onglet_d_appel_est_eteint_par_defaut() {
+    let registered = registre::all().into_iter().filter(|(one, _)| one.key == CALL_TAB.key).count();
+    assert_eq!(registered, usize::from(here()));
+    assert!(CALL_TAB.reserved && Settings::default().require(CALL_TAB.key).is_err());
+    assert!(Settings::default().boxes([&CALL_TAB].into_iter()).is_empty());
+}
+
+/// Trois commandes mènent à l'appel, et une seule ouvre : elle passe par le réglage
+/// ([`join`], `seul_rejoindre_lit_le_serveur_d_appel`).
+#[test]
+fn trois_commandes_menent_a_l_appel() {
+    let calls: Vec<_> =
+        commandes::commands(include_str!("../lib.rs")).into_iter().filter(|name| name.starts_with("call_")).collect();
+    assert_eq!(calls, ["call_join", "call_hang_up", "call_current"]);
+}
+
+/// Ce que le chat lit du moteur.
+#[test]
+fn ce_que_le_chat_lit_de_l_appel() {
+    let now = Current { room_id: "!salon:localhost".into(), joined: true };
+    assert_eq!(serde_json::to_value(now).unwrap(), json!({ "roomId": "!salon:localhost", "joined": true }));
+    assert_eq!(serde_json::to_value(Joining::SansService).unwrap(), json!({ "suite": "sansService" }));
 }
 
 // ------------------------------------------------------ ce que la page reçoit
@@ -129,7 +155,7 @@ fn seul_rejoindre_lit_le_serveur_d_appel() {
     assert_eq!(source.matches(".call_server(").count(), 1);
     let join = source.split("pub async fn join(").nth(1).unwrap().split("\n}\n").next().unwrap();
     let steps = [
-        "HERE",
+        "here()",
         "reglage::current(&app).require(",
         "index.html",
         ".call_token_service(",
@@ -1219,10 +1245,38 @@ async fn plus_de_quinze_cles_en_attente_ne_perdent_rien() {
 async fn une_cle_ecartee_ne_va_pas_a_la_page_et_le_pilote_a_sa_reponse() {
     let heard = futures_util::stream::iter([key_heard(false)]);
     let (shown, answers) = relayed(key_then_answer().to_vec(), heard).await;
-    assert_eq!(names(&shown), ["suite"]);
+    // La page n'a pas la clé : elle apprend seulement qu'une clé a été écartée.
+    assert_eq!(names(&shown), ["suite", DISCARD_REQUEST]);
     let [mut expected, _] = key_then_answer();
     expected["response"] = json!({});
     assert_eq!(answers, [expected]);
+}
+
+/// D'une clé écartée, la page apprend le compte, l'appareil et un motif d'une liste fermée.
+/// Rien de la clé ; rien quand elle ne touche aucune vignette.
+#[test]
+fn la_page_apprend_de_qui_venait_une_cle_ecartee_et_pourquoi() {
+    let [key, _] = key_then_answer();
+    let raw = key.to_string();
+    for (why, motif) in [
+        (Discarded::Unsigned, "non_verifie"),
+        (Discarded::Changed, "ecartee"),
+        (Discarded::Unread, "ecartee"),
+        (Discarded::Clear, "ecartee"),
+    ] {
+        let notice: Value = serde_json::from_str(&discard_notice(&raw, &key["data"], why).unwrap()).unwrap();
+        assert_eq!(notice["action"], ecran::DISCARDED);
+        assert_eq!(notice["widgetId"], "w");
+        let claimed = &key["data"]["content"]["member"]["claimed_device_id"];
+        assert_eq!(notice["data"], json!({ "user": "@autre:localhost", "device": claimed, "motif": motif }));
+        // La réponse de la page ne va pas au pilote.
+        let mut answer = notice.clone();
+        answer["response"] = json!({});
+        assert!(matches!(route("w", &answer), Route::Dropped));
+    }
+    for why in [Discarded::Own, Discarded::Room, Discarded::Stranger] {
+        assert_eq!(discard_notice(&raw, &key["data"], why), None);
+    }
 }
 
 /// Personne à qui écrire : la page a sa réponse, et rien ne part. Un appareil qu'on n'a pas

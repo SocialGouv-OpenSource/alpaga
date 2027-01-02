@@ -177,3 +177,72 @@ it("un appareil que rien n'atteint n'est pas réessayé sans fin", async () => {
   await expect(sent).rejects.toThrow("sans notre clé");
   expect(asked).toHaveLength(30);
 });
+
+it("un destinataire injoignable pendant deux changements de clé ne retarde pas la présence", async () => {
+  vi.useFakeTimers();
+  try {
+    // La file du moteur : une demande à la fois, et un envoi vers l'appareil injoignable la tient six secondes.
+    let queue: Promise<unknown> = Promise.resolve();
+    const sent: string[] = [];
+    const transport = {
+      sendComplete: (action: string, data: { key?: string }) => {
+        const answer = queue.then(async () => {
+          if (action !== "send_to_device") return {};
+          sent.push(data.key!);
+          await new Promise((resolve) => setTimeout(resolve, 6_000));
+          return { response: { failures: { "@b:exemple.fr": ["B"] } } };
+        });
+        queue = answer;
+        return answer;
+      },
+    };
+    nameOutages({ transport } as unknown as Parameters<typeof nameOutages>[0]);
+    const client = {
+      encryptAndSendToDevice: (_type: string, _devices: unknown, content: { media_key: { key: string } }) =>
+        transport.sendComplete("send_to_device", { key: content.media_key.key }),
+    } as unknown as Parameters<typeof insistOnKeys>[0];
+    const leave = insistOnKeys(client);
+    const share = (key: string) =>
+      void client
+        .encryptAndSendToDevice("type", [{ userId: "@b:exemple.fr", deviceId: "B" }], { media_key: { key } })
+        .catch(() => undefined);
+
+    // La bibliothèque repousse notre départ toutes les 3 s.
+    const waits: number[] = [];
+    const renewals = setInterval(() => {
+      const asked = Date.now();
+      void transport.sendComplete("update_delayed_event", {}).then(() => waits.push(Date.now() - asked));
+    }, 3_000);
+
+    for (const key of ["une", "deux", "trois"]) {
+      share(key);
+      await vi.advanceTimersByTimeAsync(10_000);
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    // Au plus l'envoi en cours et celui de la clé neuve devant un renouvellement.
+    expect(Math.max(...waits)).toBeLessThanOrEqual(12_000);
+    expect(sent.slice(-5)).toEqual(Array(5).fill("trois"));
+
+    // Partis de l'appel, plus rien n'est renvoyé.
+    leave();
+    await vi.advanceTimersByTimeAsync(10_000);
+    const count = sent.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent.length).toBe(count);
+    clearInterval(renewals);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("la même clé envoyée à un nouvel arrivant n'arrête pas les renvois en cours", async () => {
+  const send = vi.fn().mockRejectedValueOnce(new ConnectionError("coupé")).mockResolvedValue("envoyée");
+  const client = { encryptAndSendToDevice: send } as unknown as Parameters<typeof insistOnKeys>[0];
+  insistOnKeys(client, 1);
+  const content = { media_key: { key: "une" } };
+  await Promise.all([
+    client.encryptAndSendToDevice("type", [{ userId: "@b:exemple.fr", deviceId: "B" }], content),
+    client.encryptAndSendToDevice("type", [{ userId: "@c:exemple.fr", deviceId: "C" }], content),
+  ]);
+  expect(send).toHaveBeenCalledTimes(3);
+});

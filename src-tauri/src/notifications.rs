@@ -46,9 +46,10 @@ use tauri::{
 #[cfg(not(sans_tauri))]
 use tauri_plugin_notification::NotificationExt;
 
+use crate::heures::{self, NotifyHours};
 #[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
-use crate::matrix::{room_mentions, unmarked::unmarked};
+use crate::matrix::{followed, room_mentions, unmarked::unmarked};
 use crate::model::{NotifyMode, RoomsUpdate};
 use crate::sound;
 // Caractères invisibles et contrôles du sens d'écriture : une seule liste (#448).
@@ -96,6 +97,9 @@ pub struct NotificationPrefs {
     /// Linux (#993) : volume du son des bannières, de 0 à 100.
     #[serde(deserialize_with = "volume_up_to_100")]
     pub volume: u8,
+    /// « Me prévenir seulement à ces heures » (#1813) ; rien : jamais réglé.
+    #[serde(deserialize_with = "heures::readable", skip_serializing_if = "Option::is_none")]
+    pub hours: Option<NotifyHours>,
 }
 
 /// Le volume lu dans le fichier des réglages ou reçu de la page : au-delà de
@@ -106,7 +110,14 @@ fn volume_up_to_100<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result
 
 impl Default for NotificationPrefs {
     fn default() -> Self {
-        Self { enabled: true, sound: true, preview: true, badge: BadgeCount::All, volume: sound::DEFAULT_VOLUME }
+        Self {
+            enabled: true,
+            sound: true,
+            preview: true,
+            badge: BadgeCount::All,
+            volume: sound::DEFAULT_VOLUME,
+            hours: None,
+        }
     }
 }
 
@@ -446,6 +457,14 @@ pub(crate) struct TestDesk {
     pub in_front: AtomicBool,
 }
 
+/// Le fil ouvert à droite : son canal et le message qui l'a lancé.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenThread {
+    pub room_id: String,
+    pub root_id: String,
+}
+
 #[cfg(not(sans_tauri))]
 pub struct Alerts {
     desk: Desk,
@@ -454,6 +473,8 @@ pub struct Alerts {
     session: Mutex<Option<Session>>,
     /// Canal affiché : pas de bannière pour lui tant que la fenêtre a le focus.
     active_room: Mutex<Option<String>>,
+    /// Le fil ouvert à droite, qui peut être d'un autre canal que celui affiché (#1841).
+    active_thread: Mutex<Option<OpenThread>>,
     /// Derniers événements signalés : le SDK peut revoir un même événement.
     seen: Mutex<VecDeque<String>>,
     /// Non-lus d'après la dernière liste des salons, pastille montrée et
@@ -506,6 +527,7 @@ impl Alerts {
             saved: Mutex::new(saved),
             session: Mutex::new(None),
             active_room: Mutex::new(None),
+            active_thread: Mutex::new(None),
             seen: Mutex::new(VecDeque::new()),
             badge: Mutex::new(BadgeState::default()),
             catching_up: AtomicBool::new(false),
@@ -540,11 +562,25 @@ impl Alerts {
         self.do_not_disturb()
     }
 
+    /// Ni bannière ni son en ce moment : « Ne pas déranger », ou hors des heures
+    /// choisies (#1813).
+    pub fn quiet(&self) -> bool {
+        self.do_not_disturb().is_some() || self.outside_hours(now_ms())
+    }
+
+    /// L'instant `at` (ms) est hors des heures choisies (#1813). Notifications
+    /// coupées, ces heures ne disent plus rien : un rappel demandé part à la sienne.
+    fn outside_hours(&self, at: u64) -> bool {
+        let prefs = self.prefs();
+        prefs.enabled && prefs.hours.is_some_and(|hours| hours.silent_at(at))
+    }
+
     /// Rappel d'un message (#661) : la bannière que l'agent a demandée, même
     /// quand celles des messages sont coupées, avec le son s'il est réglé. Faux
-    /// pendant « Ne pas déranger » : le rappel attend sa fin.
+    /// pendant « Ne pas déranger » ou hors des heures choisies (#1813) : le
+    /// rappel attend la reprise.
     pub fn remind(&self, title: &str, body: &str, room_id: &str) -> bool {
-        if self.do_not_disturb().is_some() {
+        if self.quiet() {
             return false;
         }
         self.show(title, body, Some(room_id), self.prefs().sound);
@@ -649,6 +685,10 @@ impl Alerts {
         *self.active_room.lock().unwrap() = room_id;
     }
 
+    pub fn set_active_thread(&self, thread: Option<OpenThread>) {
+        *self.active_thread.lock().unwrap() = thread;
+    }
+
     /// Début d'une synchronisation : ce qui la précède n'est pas signalé.
     pub fn session_started(&self, known: HashSet<String>) {
         *self.session.lock().unwrap() = Some(Session { started: Instant::now(), started_ms: now_ms(), known });
@@ -710,6 +750,7 @@ impl Alerts {
     pub fn session_ended(&self) {
         *self.session.lock().unwrap() = None;
         *self.active_room.lock().unwrap() = None;
+        *self.active_thread.lock().unwrap() = None;
         self.seen.lock().unwrap().clear();
         // Verrou tenu jusqu'à l'envoi, comme dans `set_badge` : la remise à
         // zéro part la dernière, et un compte encore en route n'y change plus
@@ -799,8 +840,9 @@ impl Alerts {
     /// mots-clés, salons en sourdine…) : bannière ou simple pastille. Vrai si
     /// une bannière a été demandée au système.
     pub async fn on_notification(&self, notification: Notification, room: Room) -> bool {
-        // « Ne pas déranger » (#645) : ni bannière ni son ; la pastille suit la liste.
-        if !self.prefs().enabled || self.do_not_disturb().is_some() {
+        // « Ne pas déranger » (#645) et hors des heures choisies (#1813) : ni
+        // bannière ni son ; la pastille suit la liste.
+        if !self.prefs().enabled || self.quiet() {
             return false;
         }
         let room_id = room.room_id().to_string();
@@ -813,11 +855,24 @@ impl Alerts {
                 if event.sender() == room.own_user_id() || !self.fresh(event.origin_server_ts().0.into()) {
                     return false;
                 }
+                // Arrivé hors des heures choisies, pendant une veille : il ne
+                // prévient pas non plus au réveil (#1813).
+                if self.outside_hours(event.origin_server_ts().0.into()) {
+                    return false;
+                }
                 let Some(what) = describe(&event) else { return false };
                 if !wants_banner(&notification.actions, &room, raw).await {
                     return false;
                 }
-                if self.on_screen(&room_id) || !self.first_time(event.event_id().as_str()) {
+                // Un fil que l'on ne suit plus se tait, sauf pour une mention (#1773).
+                let thread = thread_root(&event);
+                if !highlight
+                    && let Some(root) = &thread
+                    && followed::silenced(&room.client(), root).await
+                {
+                    return false;
+                }
+                if self.on_screen(&room_id, thread.as_deref()) || !self.first_time(event.event_id().as_str()) {
                     return false;
                 }
                 // Réveil en arrière-plan : rien pour un canal déjà lu ailleurs.
@@ -833,7 +888,7 @@ impl Alerts {
                     return false;
                 }
                 // Un message : sa bannière porte « Répondre » (#967).
-                reply = Some(BannerReply { thread_root: thread_root(&event) });
+                reply = Some(BannerReply { thread_root: thread });
                 let sender = member_name(&room, event.sender()).await;
                 compose(what, &sender, &room_name(&room).await, targets == 1, highlight, self.prefs().preview)
             }
@@ -876,11 +931,14 @@ impl Alerts {
             .is_some_and(|s| s.started.elapsed() >= INVITE_GRACE && !s.known.contains(room_id))
     }
 
-    /// Le canal est sous les yeux de la personne.
-    fn on_screen(&self, room_id: &str) -> bool {
-        if self.active_room.lock().unwrap().as_deref() != Some(room_id) {
+    /// Le canal est sous les yeux de la personne, ou le fil où arrive ce message.
+    fn on_screen(&self, room_id: &str, thread: Option<&str>) -> bool {
+        let channel = self.active_room.lock().unwrap().as_deref() == Some(room_id);
+        let open = self.active_thread.lock().unwrap();
+        if !channel && !open.as_ref().is_some_and(|open| open.room_id == room_id && thread == Some(&*open.root_id)) {
             return false;
         }
+        drop(open);
         #[cfg(test)]
         if let Desk::Test(desk) = &self.desk {
             return desk.in_front.load(Ordering::Relaxed);
@@ -1810,6 +1868,25 @@ mod tests {
         let before: Saved = serde_json::from_value(serde_json::json!({ "closeHintShown": true })).unwrap();
         assert_eq!(before.do_not_disturb, None);
     }
+
+    /// Les heures choisies (#1813) : absentes d'un fichier d'avant, gardées avec
+    /// les autres réglages, et oubliées seules si elles ne se lisent pas.
+    #[test]
+    fn les_heures_choisies_dans_le_fichier_des_reglages() {
+        let read = |hours: serde_json::Value| -> NotificationPrefs {
+            serde_json::from_value(serde_json::json!({ "sound": false, "volume": 40, "hours": hours })).unwrap()
+        };
+        let written = serde_json::json!({ "enabled": true, "days": [1, 2], "from": "09:00", "to": "18:00" });
+        let prefs = read(written.clone());
+        assert_eq!(serde_json::to_value(prefs).unwrap()["hours"], written);
+        for hours in [serde_json::Value::Null, serde_json::json!("9 h"), serde_json::json!({ "enabled": true })] {
+            let prefs = read(hours);
+            assert_eq!((prefs.hours, prefs.sound, prefs.volume), (None, false, 40));
+        }
+        let before: NotificationPrefs = serde_json::from_value(serde_json::json!({ "sound": false })).unwrap();
+        assert_eq!(before.hours, None);
+        assert!(serde_json::to_value(before).unwrap().get("hours").is_none());
+    }
     use crate::model::Channel;
 
     /// Un canal de la liste, avec ce qui compte pour la pastille.
@@ -1829,6 +1906,7 @@ mod tests {
             unread_count: u64::from(unread),
             mentions,
             unread_threads: Vec::new(),
+            unread_thread_ts: Default::default(),
             favourite: false,
             low_priority: false,
             notify,

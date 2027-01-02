@@ -196,6 +196,12 @@ button.head-members.on {
   flex-direction: column;
   gap: 10px;
 }
+.cards-note {
+  flex: none;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
 .card {
   display: block;
   width: 100%;

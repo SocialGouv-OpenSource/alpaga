@@ -5,7 +5,7 @@
 
 use std::{
     collections::{
-        HashMap, HashSet,
+        BTreeMap, HashMap, HashSet,
         hash_map::{DefaultHasher, Entry},
     },
     future::Future,
@@ -77,7 +77,7 @@ use matrix_sdk::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
                 history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
-                join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
+                join_rules::JoinRule,
                 member::MembershipState,
                 message::{
                     AddMentions, EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
@@ -86,7 +86,7 @@ use matrix_sdk::{
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
             },
-            space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
+            space::child::SpaceChildEventContent,
             tag::{TagInfo, TagName},
         },
         room::{JoinRuleSummary, RoomType},
@@ -140,6 +140,7 @@ mod calls_tests;
 #[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;
+mod creation;
 mod dates;
 pub(crate) mod digest;
 pub(crate) mod drafts;
@@ -150,8 +151,13 @@ pub(crate) mod edits;
 mod expired_calls_tests;
 #[cfg(test)]
 mod files_tests;
+pub(crate) mod followed;
+#[cfg(test)]
+mod followed_tests;
 #[cfg(test)]
 mod formatting_tests;
+#[cfg(test)]
+mod group_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -165,6 +171,7 @@ mod known_people;
 mod known_people_tests;
 mod leaving;
 mod left_rooms;
+pub(crate) mod linked;
 mod memory;
 #[cfg(test)]
 mod messages_tests;
@@ -215,7 +222,7 @@ mod search_tests;
 mod sending;
 mod session_tasks;
 #[cfg(test)]
-mod session_tests;
+pub(crate) mod session_tests;
 mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
@@ -224,6 +231,7 @@ mod sync_loops;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
+mod trust;
 mod turns;
 #[cfg(test)]
 mod turns_tests;
@@ -490,6 +498,11 @@ pub struct MatrixService {
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
+    /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
+    follow_writes: AsyncMutex<()>,
+    /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
+    /// s'il ne les suivait plus (#1773).
+    written_threads: StdMutex<HashMap<String, String>>,
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
@@ -582,6 +595,8 @@ pub struct MatrixService {
     fetched_targets: receipts::Fetched,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
+    /// « Tous les fils » des équipes ouvertes dans cette vue (#1644).
+    team_threads: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
     antivirus: antivirus::Antivirus,
     /// Essais seulement (#1604) : l'étape de la fermeture en cours et depuis
@@ -618,6 +633,8 @@ impl MatrixService {
             rooms_refresh: Arc::new(room_rows::RoomsRefresh::default()),
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
+            follow_writes: AsyncMutex::new(()),
+            written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_handle: StdMutex::new(None),
@@ -654,6 +671,7 @@ impl MatrixService {
             focused: StdMutex::new(HashMap::new()),
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
+            team_threads: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
             #[cfg(test)]
             fermeture_etape: Arc::new(StdMutex::new(("inactif", Instant::now()))),
@@ -894,7 +912,17 @@ impl MatrixService {
         let passphrase = storage::random_hex(32)?;
         let dir = self.stores_root()?.join(&store_id);
         let client = Self::build_client(&homeserver, &dir, &passphrase).await?;
-        let outcome = self.sso_login(&client, &homeserver, &cancel).await;
+        let outcome = async {
+            let callback = self.sso_page(&client, &homeserver, &cancel).await?;
+            client
+                .matrix_auth()
+                .login_with_sso_callback(UrlOrQuery::Url(callback))
+                .context("lien de retour de connexion invalide")?
+                .initial_device_display_name(&device_name())
+                .await
+                .context("connexion refusée par le serveur")
+        }
+        .await;
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
@@ -975,7 +1003,9 @@ impl MatrixService {
         !self.on_other_server() && is_external_server(user_id.server_name().as_str())
     }
 
-    async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
+    /// Ouvre la page de connexion du serveur dans le navigateur, et attend le
+    /// lien qui rouvre l'app. Rend ce lien.
+    async fn sso_page(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<Url> {
         let state = storage::random_hex(16)?;
         let redirect = self.app.sso_redirect(&state)?;
         let url =
@@ -988,18 +1018,10 @@ impl MatrixService {
         if let Err(e) = self.app.open_browser(&url) {
             tracing::warn!("navigateur non ouvert, le lien de connexion reste à copier : {e:#}");
         }
-        let callback = tokio::select! {
-            res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
-            _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
-        };
-        client
-            .matrix_auth()
-            .login_with_sso_callback(UrlOrQuery::Url(callback))
-            .context("lien de retour de connexion invalide")?
-            .initial_device_display_name(&device_name())
-            .await
-            .context("connexion refusée par le serveur")?;
-        Ok(())
+        tokio::select! {
+            res = received => res.map_err(|_| anyhow!("Connexion interrompue.")),
+            _ = cancel.notified() => Err(anyhow!("Connexion annulée.")),
+        }
     }
 
     /// Lien `fr.gouv.social.alpaga://…` ouvert par le système : c'est le
@@ -1112,6 +1134,11 @@ impl MatrixService {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         if let Some(service) = service.upgrade() {
                             tasks.spawn(service.saved_changed());
+                        }
+                    }
+                    Some(followed::FOLLOWS_EVENT) => {
+                        if let Some(service) = service.upgrade() {
+                            tasks.spawn(service.follows_changed());
                         }
                     }
                     _ => {}
@@ -2035,6 +2062,8 @@ impl MatrixService {
         self.focused.lock().unwrap().clear();
         self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
+        self.written_threads.lock().unwrap().clear();
+        self.team_threads.clear();
         self.antivirus.clear();
         self.forget(|service| &service.identity);
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
@@ -2356,16 +2385,21 @@ impl MatrixService {
             self.note_fermeture("blocage d'essai");
             std::future::pending::<()>().await;
         }
-        if let Some(active) = self.active.lock().await.take() {
+        if let Some(mut active) = self.active.lock().await.take() {
             self.note_fermeture("arrêt des tâches");
             for task in &active.tasks {
                 task.abort();
             }
             active.stop_timelines();
+            // Une tâche en plein travail ne s'arrête qu'à sa prochaine attente. Sans sa fin,
+            // l'app fermée envoie encore un état, que l'essai prend pour celui de l'app
+            // rouverte (#1861).
+            self.note_fermeture("fin des tâches");
+            for task in std::mem::take(&mut active.tasks) {
+                let _ = task.await;
+            }
             self.note_fermeture("fin des tâches de session");
             self.end_session_tasks().await;
-            #[cfg(all(desktop, not(sans_tauri)))]
-            let mut active = active;
             #[cfg(all(desktop, not(sans_tauri)))]
             self.note_fermeture("digest.halt");
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -2493,8 +2527,8 @@ impl MatrixService {
     }
 
     /// Fils du salon qui ont des réponses non lues, chacun avec les mentions
-    /// qu'elles contiennent ; et le total de ces mentions.
-    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<(OwnedEventId, u64)>, u64) {
+    /// qu'elles contiennent et l'heure de la dernière ; et le total de ces mentions.
+    async fn thread_unreads(&self, client: &Client, room_id: &RoomId) -> (Vec<(OwnedEventId, u64, Option<u64>)>, u64) {
         let roots: Vec<OwnedEventId> = self
             .known_threads
             .lock()
@@ -2517,7 +2551,8 @@ impl MatrixService {
             // Une réponse déjà lue, modifiée pour mentionner l'utilisateur : le
             // fil redevient non lu, sinon rien ne mènerait à cette mention.
             if thread.num_unread_messages().await.unwrap_or(0) > 0 || thread_mentions > 0 {
-                unread.push((root, thread_mentions));
+                let latest = receipts::latest_unread_reply(&thread, &root).await;
+                unread.push((root, thread_mentions, latest));
             }
             mentions += thread_mentions;
         }
@@ -2667,8 +2702,12 @@ impl MatrixService {
             // sauf ceux où l'utilisateur est mentionné (#378). La sourdine
             // cache ces mentions au SDK : elles se lisent dans les réponses.
             let mut unread_threads = Vec::new();
-            for (root, mentions) in threads {
+            let mut unread_thread_ts = BTreeMap::new();
+            for (root, mentions, latest) in threads {
                 if !muted || mentions > 0 || self.muted_thread_mentions(client, room, &root).await {
+                    if let Some(latest) = latest {
+                        unread_thread_ts.insert(root.to_string(), latest);
+                    }
                     unread_threads.push(root.to_string());
                 }
             }
@@ -2721,6 +2760,7 @@ impl MatrixService {
                     (main_mentions + thread_mentions).max(counts.highlight_count)
                 },
                 unread_threads,
+                unread_thread_ts,
                 favourite: room.is_favourite(),
                 low_priority: room.is_low_priority(),
                 notify,
@@ -2985,11 +3025,9 @@ impl MatrixService {
         Ok(())
     }
 
-    /// Crée un canal avec les réglages du client officiel Tchap (tchap-web-v4,
-    /// `createTchapRoom.ts`) : chiffré, historique visible à partir de l'arrivée,
-    /// règle d'accès Tchap (externes ou non), rangé dans l'équipe et ouvert à ses
-    /// membres, ou sur invitation.
-    pub async fn create_channel(&self, input: NewChannel) -> Result<String> {
+    /// Crée un canal ou un forum, avec les réglages du client officiel Tchap
+    /// (`creation.rs`), et le range dans l'équipe.
+    pub async fn create_channel(&self, input: NewChannel) -> Result<CreatedChannel> {
         let client = self.client().await?;
         let name = input.name.trim();
         if name.is_empty() {
@@ -3007,62 +3045,23 @@ impl MatrixService {
             }
             None => None,
         };
-        let team_only = space.is_some() && input.access == "team";
-
-        // Règle d'accès Tchap : « restricted » ferme le canal aux externes,
-        // « unrestricted » le leur ouvre (le serveur interdit ensuite de revenir en arrière).
-        let rule = if input.external { "unrestricted" } else { "restricted" };
-        let mut initial_state = vec![
-            InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::new(
-                EventEncryptionAlgorithm::MegolmV1AesSha2,
-            ))
-            .to_raw_any(),
-            InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(HistoryVisibility::Invited))
-                .to_raw_any(),
-        ];
-        if !self.on_other_server() {
-            initial_state.push(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
-                "type": ACCESS_RULES_EVENT,
-                "state_key": "",
-                "content": { "rule": rule },
-            }))?));
+        let team = space.as_ref().map(|space| space.room_id());
+        let mut request = creation::request(&input, name, team, &server, !self.on_other_server())?;
+        if creation::team_only(&input) {
+            request.room_version = restricted_room_version(&client).await?;
         }
-        let mut room_version = None;
-        if let Some(space) = &space {
-            let mut parent = SpaceParentEventContent::new(vec![server.clone()]);
-            parent.canonical = true;
-            initial_state.push(InitialStateEvent::new(space.room_id().to_owned(), parent).to_raw_any());
-            if team_only {
-                let allow = vec![AllowRule::room_membership(space.room_id().to_owned())];
-                initial_state.push(
-                    InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::restricted(allow)).to_raw_any(),
-                );
-                room_version = restricted_room_version(&client).await?;
-            }
-        }
-        if !team_only {
-            initial_state.push(
-                InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(JoinRule::Invite)).to_raw_any(),
-            );
-        }
-
-        let mut request = create_room::v3::Request::new();
-        request.name = Some(name.to_owned());
-        request.topic = Some(input.topic.trim().to_owned()).filter(|t| !t.is_empty());
-        request.preset = Some(RoomPreset::PrivateChat);
-        request.creation_content =
-            Some(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({ "m.federate": true }))?));
-        request.initial_state = initial_state;
-        request.room_version = room_version;
         let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
         let room_id = room.room_id().to_owned();
 
+        let mut filed = true;
         if let Some(space) = space {
-            space.send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server])).await.with_context(
-                || format!("le canal «\u{a0}{name}\u{a0}» a été créé, mais n'a pas pu être rangé dans l'équipe"),
-            )?;
+            let child = SpaceChildEventContent::new(vec![server]);
+            if let Err(e) = space.send_state_event_for_key(&room_id, child).await {
+                tracing::warn!("canal créé, mais pas rangé dans son équipe : {e}");
+                filed = false;
+            }
         }
-        Ok(room_id.to_string())
+        Ok(CreatedChannel { id: room_id.to_string(), filed })
     }
 
     // ------------------------------------------------- conversations directes
@@ -3072,6 +3071,21 @@ impl MatrixService {
         let client = self.client().await?;
         let user = UserId::parse(&user_id).context("identifiant Tchap invalide")?;
         Ok(find_direct(&client, &user).map(|room| room.room_id().to_string()))
+    }
+
+    /// Conversation à plusieurs déjà ouverte avec exactement ces personnes (#1777), s'il y en a une.
+    pub async fn group_room(&self, user_ids: Vec<String>) -> Result<Option<String>> {
+        let client = self.client().await?;
+        Ok(find_group(&client, &user_ids.into_iter().collect()).map(|room| room.room_id().to_string()))
+    }
+
+    /// Range un canal dans les messages directs du compte, avec ces personnes (#1777). Tchap refuse
+    /// une conversation directe à plus de deux : pour les autres, il reste un canal sur invitation.
+    pub async fn mark_group(&self, room_id: String, user_ids: Vec<String>) -> Result<()> {
+        let users = user_ids.iter().map(UserId::parse).collect::<Result<Vec<_>, _>>();
+        let users = users.context("identifiant Tchap invalide")?;
+        let account = self.client().await?.account();
+        account.mark_as_dm(&RoomId::parse(&room_id)?, &users).await.context("rangement refusé")
     }
 
     /// Premier message à une personne, comme Element : dans la conversation
@@ -3500,8 +3514,9 @@ impl MatrixService {
             let mut guard = self.active.lock().await;
             let active = guard.as_mut().context("non connecté")?;
             if let Some(handle) = active.timelines.get(&key) {
+                let device_key = trust::own_key(&handle.timeline.room().client()).await;
                 let items = handle.timeline.items().await;
-                self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items);
+                self.emit_timeline(&handle.timeline, thread_root.as_deref(), &items, device_key.as_deref());
                 if thread_root.is_none()
                     && let Some(refresh) =
                         active.timelines.get(&Self::pins_key(&room_id)).and_then(|pins| pins.refresh.as_ref())
@@ -3546,11 +3561,17 @@ impl MatrixService {
             place.insert(TimelineHandle { timeline: timeline.clone(), task, typing, refresh: None });
             self.spawn_in_session(self.clone().load_names(timeline, thread_root.clone()));
         }
+        // Abonnement au salon ouvert, comme dans Element X : la
+        // synchronisation y envoie plus de messages récents et l'état
+        // affiché à l'écran, dont la liste des messages épinglés. Les autres
+        // salons ouverts gardent le leur : un fil reste à côté d'un autre canal (#1841).
+        if thread_root.is_none() || !active.timelines.contains_key(&room_id) {
+            let open = left_rooms::open_rooms(active);
+            let others = open.iter().map(|id| &**id).filter(|id| *id != room.room_id());
+            let shown: Vec<&RoomId> = std::iter::once(room.room_id()).chain(others).collect();
+            active.sync.room_list_service().set_room_subscriptions(&shown).await;
+        }
         if thread_root.is_none() {
-            // Abonnement au salon ouvert, comme dans Element X : la
-            // synchronisation y envoie plus de messages récents et l'état
-            // affiché à l'écran, dont la liste des messages épinglés.
-            active.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
             self.spawn_in_session(self.clone().refresh_threads(room.clone()));
             self.spawn_in_session(self.clone().open_pins(room.clone()));
             if !self.on_other_server()
@@ -3620,7 +3641,8 @@ impl MatrixService {
             for handle in [main, pins].into_iter().flatten() {
                 handle.abort();
             }
-            if thread_root.is_none()
+            // Le canal ou l'un de ses fils reste ouvert : l'abonnement aussi (#1841).
+            if !Self::room_is_open(active, &room_id)
                 && let Ok(id) = RoomId::parse(&room_id)
             {
                 active.sync.room_list_service().remove_room_subscriptions(&[&id]);
@@ -3783,12 +3805,13 @@ impl MatrixService {
         let can_pin = room_levels(room)
             .await
             .is_some_and(|levels| levels.user_can_send_state(own, StateEventType::RoomPinnedEvents));
+        let device_key = trust::own_key(&room.client()).await;
         let messages = {
             let names = self.names.lock().unwrap();
             let avatars = self.avatars.lock().unwrap();
             let counts = self.thread_counts.lock().unwrap();
             let lost = self.replies_lost.lock().unwrap();
-            let known = Known { names: &names, avatars: &avatars, lost: &lost };
+            let known = Known { names: &names, avatars: &avatars, lost: &lost, device_key: device_key.as_deref() };
             items
                 .iter()
                 .filter_map(|item| {
@@ -3934,9 +3957,11 @@ impl MatrixService {
     }
 
     async fn timeline_task(self: Arc<Self>, timeline: Arc<Timeline>, thread: Option<String>) {
+        // La même pour toute la session.
+        let device_key = trust::own_key(&timeline.room().client()).await;
         let (mut items, stream) = timeline.subscribe().await;
         pin_mut!(stream);
-        self.emit_timeline(&timeline, thread.as_deref(), &items);
+        self.emit_timeline(&timeline, thread.as_deref(), &items, device_key.as_deref());
         if thread.is_some() {
             // Un fil se charge jusqu'à sa racine (#490, #392). Le SDK n'en
             // donne qu'un morceau par appel : une page du serveur, ou un bloc
@@ -3986,7 +4011,7 @@ impl MatrixService {
                 diff.apply(&mut items);
             }
             let open = settle(&mut stream, &mut items).await;
-            self.emit_timeline(&timeline, thread.as_deref(), &items);
+            self.emit_timeline(&timeline, thread.as_deref(), &items, device_key.as_deref());
             if !open {
                 break;
             }
@@ -3998,6 +4023,7 @@ impl MatrixService {
         timeline: &Arc<Timeline>,
         thread: Option<&str>,
         items: &Vector<Arc<TimelineItem>>,
+        device_key: Option<&str>,
     ) {
         // Deux envois calculés en même temps, sur deux fils d'exécution, pouvaient
         // partir dans le désordre : le dernier reçu par la page restait alors sans
@@ -4052,7 +4078,7 @@ impl MatrixService {
                     continue;
                 }
                 let Some(event) = item.as_event() else { continue };
-                let known = Known { names: &names, avatars: &avatars, lost: &lost };
+                let known = Known { names: &names, avatars: &avatars, lost: &lost, device_key };
                 let Some(message) = map_event(&item.unique_id().0, event, own, &known, &counts) else { continue };
                 if after_read_marker {
                     after_read_marker = false;
@@ -4161,8 +4187,9 @@ impl MatrixService {
                 active.timelines.get(&Self::key(room_id, thread)).map(|handle| handle.timeline.clone())
             });
         if let Some(timeline) = timeline {
+            let device_key = trust::own_key(&timeline.room().client()).await;
             let items = timeline.items().await;
-            self.emit_timeline(&timeline, thread, &items);
+            self.emit_timeline(&timeline, thread, &items, device_key.as_deref());
         }
     }
 
@@ -4471,6 +4498,7 @@ impl MatrixService {
         let (this, to) = (self.clone(), room_id.clone());
         self.in_turn(&to, async move {
             let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let thread = thread_root.clone();
             // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
             let mut extra = previews::outgoing(&link_previews, &body);
             if let Some(extra) = extra.as_mut() {
@@ -4503,6 +4531,9 @@ impl MatrixService {
             };
             sending::wake(timeline.room());
             timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+            if let Some(root) = thread {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }
@@ -4521,6 +4552,9 @@ impl MatrixService {
             let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
             sending::wake(timeline.room());
             timeline.send(content.into()).await.context("envoi du message")?;
+            if let Some(root) = thread_root {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }
@@ -4685,11 +4719,12 @@ impl MatrixService {
         let items = timeline.items().await;
         let room = timeline.room();
         let own = room.own_user_id();
+        let device_key = trust::own_key(&room.client()).await;
         let names = self.names.lock().unwrap();
         let avatars = self.avatars.lock().unwrap();
         let counts = self.thread_counts.lock().unwrap();
         let lost = self.replies_lost.lock().unwrap();
-        let known = Known { names: &names, avatars: &avatars, lost: &lost };
+        let known = Known { names: &names, avatars: &avatars, lost: &lost, device_key: device_key.as_deref() };
         let mut files = Vec::new();
         let mut searched_since = None;
         for item in items.iter() {
@@ -5040,6 +5075,23 @@ fn find_direct(client: &Client, user: &UserId) -> Option<Room> {
     client
         .get_dm_rooms(user)
         .filter(|room| matches!(room.active_members_count(), 0 | 2))
+        .max_by_key(|room| room.recency_stamp())
+}
+
+/// Conversation à plusieurs avec exactement ces personnes (#1777) : notée directe avec elles toutes,
+/// et sans départ ni arrivée depuis. Effectifs inconnus et choix entre plusieurs : comme `find_direct`.
+fn find_group(client: &Client, users: &HashSet<String>) -> Option<Room> {
+    client
+        .joined_rooms()
+        .into_iter()
+        .filter(|room| {
+            let targets = room.direct_targets();
+            let count = room.active_members_count();
+            users.len() > 1
+                && targets.len() == users.len()
+                && targets.iter().all(|target| users.contains(target.as_str()))
+                && (count == 0 || count == users.len() as u64 + 1)
+        })
         .max_by_key(|room| room.recency_stamp())
 }
 
@@ -5457,6 +5509,8 @@ struct Known<'a> {
     avatars: &'a HashMap<String, String>,
     /// Réponses dont le message cité ne sera pas trouvé.
     lost: &'a HashSet<OwnedEventId>,
+    /// La clé de cet appareil : un message qu'il a chiffré n'est pas à signaler (#1730).
+    device_key: Option<&'a str>,
 }
 
 /// Traduit un élément de timeline du SDK en message pour l'interface.
@@ -5640,6 +5694,7 @@ fn map_event(
         reply_to,
         poll,
         location,
+        device_warning: trust::warning(event, known.device_key).filter(|_| kind != "redacted"),
     })
 }
 
@@ -5706,13 +5761,7 @@ const EXCERPT_CHARS: usize = 200;
 fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
     let TimelineItemContent::MsgLike(msg) = content else { return None };
     let text = match &msg.kind {
-        MsgLikeKind::Message(message) => match message.msgtype() {
-            MessageType::Image(_) => "Image",
-            MessageType::Video(_) => "Vidéo",
-            MessageType::Audio(_) => "Message audio",
-            MessageType::File(file) => file.filename(),
-            other => return excerpt(&unmarked::unmarked(other)),
-        },
+        MsgLikeKind::Message(message) => return message_excerpt(message.msgtype()),
         MsgLikeKind::Redacted => "Message supprimé",
         MsgLikeKind::UnableToDecrypt(_) => "Message chiffré",
         MsgLikeKind::Sticker(_) => "Autocollant",
@@ -5720,6 +5769,17 @@ fn quoted_excerpt(content: &TimelineItemContent) -> Option<String> {
         _ => return None,
     };
     excerpt(text)
+}
+
+/// Début d'un message, sur une ligne et sans ses marques, ou ce qu'il est.
+fn message_excerpt(msgtype: &MessageType) -> Option<String> {
+    match msgtype {
+        MessageType::Image(_) => excerpt("Image"),
+        MessageType::Video(_) => excerpt("Vidéo"),
+        MessageType::Audio(_) => excerpt("Message audio"),
+        MessageType::File(file) => excerpt(file.filename()),
+        other => excerpt(&unmarked::unmarked(other)),
+    }
 }
 
 /// Invitation en attente à un espace. La personne qui invite se lit dans

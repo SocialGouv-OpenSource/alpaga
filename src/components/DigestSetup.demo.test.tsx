@@ -91,6 +91,8 @@ async function activate() {
 
 describe("« Tous » au passage, sur la démo (#1023)", () => {
   beforeEach(() => {
+    // Le temps passe comme d'habitude, pour les attentes de la démo ; ses minuteries s'arrêtent avec l'essai.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     captured.backend = null;
   });
 
@@ -98,6 +100,9 @@ describe("« Tous » au passage, sur la démo (#1023)", () => {
     await act(async () => root?.unmount());
     host?.remove();
     await act(async () => store.logout());
+    // La confirmation simulée de la clé et l'effacement d'une annonce attendent encore (#1787).
+    vi.clearAllTimers();
+    vi.useRealTimers();
   });
 
   it("un canal rejoint après l'étape « Les canaux » n'est pas lu d'office : il attend d'être ajouté", async () => {

@@ -20,7 +20,7 @@ import { copyText } from "./clipboard";
 import { errorText, trimEndOf, withoutOrganisation } from "./format";
 import type { CodeToken } from "./highlight";
 import { openExternal, textShowsDestination } from "./links";
-import { isPermalinkTo, parsePermalink } from "./permalinks";
+import { isPermalinkTo, parsePermalink, type Permalink } from "./permalinks";
 import { avatarSrc, channelTitle, notify, openPermalink, personName, useStore } from "./store";
 
 /** Nœud de l'arbre : du texte, ou une balise connue. */
@@ -36,7 +36,7 @@ const node = (tag: string, children: RichNode[] = [], attrs?: Record<string, str
   attrs ? { tag, children, attrs } : { tag, children };
 
 /** Seuls ces liens s'ouvrent, dans le navigateur ou la messagerie du système. */
-const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
+export const SAFE_URL = /^(?:https?:\/\/|mailto:)/i;
 
 /**
  * Lien d'un message : une pastille pour une personne ou un salon Tchap (lien
@@ -257,7 +257,7 @@ const INDENTED = /^ {4}/;
  * niveaux, citations et listes ne s'imbriquent plus : chaque niveau est un
  * appel de fonction, et des milliers de « > » feraient déborder la pile.
  */
-const MAX_MARKDOWN = 10_000;
+export const MAX_MARKDOWN = 10_000;
 const MAX_DEPTH = 16;
 
 /**
@@ -778,7 +778,7 @@ function Pill({
   });
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
-    openPermalink({ kind, id }, href);
+    openPermalink(parsePermalink(href) ?? { kind, id }, href);
   };
   // Canal dont on n'est pas membre, sous un texte de l'auteur : un lien
   // ordinaire (ce texte, et l'adresse au survol), pas une pastille.
@@ -1056,6 +1056,9 @@ export interface MessageLink {
   label: string | null;
 }
 
+/** Le message visé par un lien : son canal (identifiant ou adresse) et son identifiant. */
+export type MessageTarget = Permalink & { eventId: string };
+
 /** Texte qui n'est qu'une adresse (avec ou sans `https://`). */
 const LOOKS_LIKE_URL = /^(?:https?:\/\/)?[\w-]+(?:\.[\w-]+)+(?:[/?#]\S*)?$/i;
 
@@ -1077,6 +1080,21 @@ function collectLinks(nodes: RichNode[], out: MessageLink[] = []): MessageLink[]
   }
   return out;
 }
+
+/** Messages visés par les liens d'un arbre (#1814), sans doublon ; ceux d'un texte masqué restent cachés. */
+function collectTargets(nodes: RichNode[], out: MessageTarget[] = []): MessageTarget[] {
+  for (const n of nodes) {
+    if (typeof n === "string" || n.tag === "spoiler") continue;
+    const target = n.tag === "mention" ? parsePermalink(n.attrs?.href ?? "") : null;
+    if (target?.eventId) {
+      if (!out.some((t) => t.id === target.id && t.eventId === target.eventId)) out.push({ ...target, eventId: target.eventId });
+    } else collectTargets(n.children, out);
+  }
+  return out;
+}
+
+/** Messages visés par les liens d'un message. */
+export const messageTargets = (body: string, html?: string | null): MessageTarget[] => collectTargets(parseBody(body, html));
 
 /** Liens web d'un message (adresse et intitulé), pour ses cartes et les signets d'un canal. */
 export function messageLinks(body: string, html?: string | null): MessageLink[] {
@@ -1141,20 +1159,21 @@ function FormattedBody({
   body: string;
   html?: string | null;
   prefix?: ReactNode;
-  after?: (links: MessageLink[]) => ReactNode;
+  after?: (links: MessageLink[], targets: MessageTarget[]) => ReactNode;
 }) {
   const nodes = useMemo(() => parseBody(body, html), [body, html]);
   const me = useStore((s) => (s.session.kind === "ready" ? s.session.displayName : ""));
   const hl = useMemo(() => mentionMatcher(me), [me]);
   const wantsLinks = !!after;
   const links = useMemo(() => (wantsLinks ? collectLinks(nodes) : []), [nodes, wantsLinks]);
+  const targets = useMemo(() => (wantsLinks ? collectTargets(nodes) : []), [nodes, wantsLinks]);
   return (
     <>
       <div className="md">
         {prefix}
         {render(nodes, "m", hl)}
       </div>
-      {after?.(links)}
+      {after?.(links, targets)}
     </>
   );
 }
