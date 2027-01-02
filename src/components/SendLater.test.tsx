@@ -218,6 +218,24 @@ const montrer = async (m: Scheduled) => {
   );
 };
 
+it("« Supprimer » est annoncé une fois fait ; refusé, l’erreur seule (#1984)", async () => {
+  const supprimer = async () => {
+    await act(async () => setState({ spoken: null, toast: null }));
+    await act(async () => bouton("Supprimer")!.click());
+    await attendre(200);
+  };
+  await montrer(programme("waiting"));
+  faux.refus = "Message non supprimé.";
+  await supprimer();
+  expect(getState()).toMatchObject({ spoken: null, toast: faux.refus });
+  expect(getState().scheduled).toHaveLength(1);
+
+  faux.refus = "";
+  await supprimer();
+  expect(getState()).toMatchObject({ spoken: "Message programmé supprimé.", toast: null });
+  expect(getState().scheduled).toEqual([]);
+});
+
 it("« Envoyer maintenant » qui échoue le dit dans la page", async () => {
   await montrer(programme("missed"));
   faux.refus = "Message non envoyé : le serveur ne répond pas.";
