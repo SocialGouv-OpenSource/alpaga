@@ -371,12 +371,13 @@ Limites :
 4. Une fois la version étiquetée, vérifier que rien d'autre n'est entré depuis l'analyse. La commande répond « rien d'autre » si seuls les numéros et le CHANGELOG ont changé :
 
    ```bash
+   git fetch origin main --tags
    outils/version-seule.sh <commit analysé> vX.Y.Z && echo "rien d'autre" || echo "du code est entré après l'analyse"
    ```
 
 Si l'analyse n'a pas réussi, ou si du code est entré après elle, les notes de la version le disent, avec le commit analysé.
 
-**Le tri des alertes.** QUALITE en est responsable, sous un jour. Une alerte haute ou critique confirmée donne un correctif et une version. Une alerte ne se décrit jamais dans un ticket public : `SECURITY.md` dit où en parler.
+**Le tri des alertes.** QUALITE lit les alertes ouvertes chaque jour où l'équipe travaille, et les trie sous un jour. Aucun ticket ne les annonce : elles se lisent dans l'onglet Security, et ALPAGA les relit avant chaque version. Une alerte haute ou critique confirmée donne un correctif et une version. Une alerte ne se décrit jamais dans un ticket public : `SECURITY.md` dit où en parler.
 
 ### Failles connues des dépendances (2026-12-27)
 
