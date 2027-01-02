@@ -1033,6 +1033,7 @@ impl Appli {
                     salons.ranger_les_equipes();
                     self.salons = salons;
                     self.recaler();
+                    self.marquer_les_fils_non_lus();
                 }
                 Err(e) => tracing::warn!("liste des salons illisible : {e}"),
             }
@@ -1225,6 +1226,7 @@ impl Appli {
         }
         vue.timeline = timeline;
         self.epingles.marquer(vue);
+        crate::fils::marquer(&self.salons, vue);
         vue.montrer_la_page_attendue();
         if let Some(action) = vue.chercher_le_vise() {
             return Some(action);
