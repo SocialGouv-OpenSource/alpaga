@@ -157,10 +157,8 @@ async fn sans_le_message_cote_moteur_la_cle_est_ecartee() {
     // Il a bien reçu une clé, mais pas celle-là.
     let stream = futures_util::stream::iter([heard(OTHER, &other, Some(from(OTHER, "AUTRE", SIGNED)))])
         .chain(futures_util::stream::pending());
-    let since = std::time::Instant::now();
-    let verdict = Inbox::hearing(room, Box::pin(stream)).admit(&given(OTHER, &later)).await;
+    let verdict = banc::cut(Inbox::hearing(room, Box::pin(stream)).admit(&given(OTHER, &later))).await;
     assert_eq!(verdict, Err(Discarded::Unheard));
-    assert!(since.elapsed() < ARRIVAL + Duration::from_secs(1), "{:?}", since.elapsed());
 }
 
 /// Le salon de l'appel avec ces membres en plus, pour les essais de la relecture d'une clé.
@@ -325,7 +323,7 @@ async fn un_destinataire_sans_reponse_n_est_demande_qu_une_fois() {
 /// sans sa signature, ou répondue sans l'appareil.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_relecture_ratee_se_retente_a_la_cle_suivante() {
-    for (known, delay) in [(false, READ * 3), (true, READ * 3), (false, Duration::ZERO)] {
+    for (known, delay) in [(false, banc::SILENT), (true, banc::SILENT), (false, Duration::ZERO)] {
         let case = format!("connu\u{a0}: {known}, réponse après {delay:?}");
         let server = mock_server().await;
         let bench = banc::signed_session(&server).await;
@@ -360,9 +358,7 @@ async fn une_relecture_ratee_se_retente_a_la_cle_suivante() {
             .await;
 
         let data = given("@signe:localhost", &content);
-        let since = std::time::Instant::now();
-        assert_eq!(inbox.admit(&data).await, Err(Discarded::Unread), "{case}");
-        assert!(since.elapsed() < Duration::from_secs(4), "{case}\u{a0}: {:?}", since.elapsed());
+        assert_eq!(banc::cut(inbox.admit(&data)).await, Err(Discarded::Unread), "{case}");
         assert_eq!(inbox.admit(&data).await, Ok(()), "{case}");
     }
 }
@@ -376,7 +372,7 @@ async fn les_relectures_des_cles_en_attente_ne_s_ajoutent_pas() {
     sync(&bench, &server, room_with(&users)).await;
     let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
     Mock::given(path_regex("/keys/query$"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})).set_delay(READ * 3))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})).set_delay(banc::SILENT))
         .with_priority(1)
         .mount(server.server())
         .await;
@@ -388,12 +384,19 @@ async fn les_relectures_des_cles_en_attente_ne_s_ajoutent_pas() {
     });
     let mut inbox = Inbox::hearing(room, Box::pin(futures_util::stream::iter(heard)));
 
-    let since = std::time::Instant::now();
-    inbox.read_ahead(data.iter()).await;
+    // Tous à la fois : l'un après l'autre, trois relectures sans réponse dureraient trois limites,
+    // comptées par la même horloge que celle-ci.
+    let one_by_one = READ * 3 - Duration::from_millis(500);
+    tokio::time::timeout(one_by_one, inbox.read_ahead(data.iter())).await.expect("une attente par clé");
     for key in &data {
-        assert_eq!(inbox.admit(key).await, Err(Discarded::Unread));
+        assert_eq!(banc::cut(inbox.admit(key)).await, Err(Discarded::Unread));
     }
-    assert!(since.elapsed() < READ * 2, "{:?}", since.elapsed());
+    // Les clés jugées ensuite n'ont rien redemandé.
+    let requests = server.server().received_requests().await.unwrap();
+    for user in users {
+        let asked = requests.iter().filter(|request| String::from_utf8_lossy(&request.body).contains(user));
+        assert_eq!(asked.count(), 1, "{user}");
+    }
 }
 
 /// La relecture ne suffit pas : la clé du message doit être celle de l'appareil relu.

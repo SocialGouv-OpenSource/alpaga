@@ -30,6 +30,8 @@ jobs:
     runs-on: ${{ matrix.nom == 'alpaga-tui-linux-x64' && 'ubuntu-22.04' || 'macos-15-intel' }}
     permissions:
       contents: read # la copie du dépôt
+    # Pour la seule adresse des rapports d'erreur (#1698).
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'versions' || '' }}
     timeout-minutes: 110
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer # sans effet sous Linux
@@ -47,6 +49,12 @@ jobs:
         if: runner.os == 'Linux'
         run: outils/apt-installer.sh libdbus-1-dev pkg-config
 
+      # Éteints tant que ce secret n'existe pas (#1698, docs/sentry.md). Hors d'un tag, jamais d'adresse.
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.RAPPORTS_ADRESSE_TERMINAL || '' }}
+        run: outils/adresse-rapports.sh poser
+
       - name: Compilation
         env:
           CIBLE: ${{ matrix.cible }}
@@ -56,6 +64,11 @@ jobs:
           mkdir -p sortie
           cp "tui/target/$CIBLE/release/alpaga-tui" "sortie/$NOM"
           file "sortie/$NOM"
+
+      - name: L'adresse des rapports est dans alpaga-tui
+        env:
+          NOM: ${{ matrix.nom }}
+        run: outils/adresse-rapports.sh verifier "sortie/$NOM"
 
       # Avant l'envoi (#1180) : le binaire se lance, et répond le numéro du tag ; à la demande sur
       # une branche, celui de l'app. Sous Linux, c'est ici la plus ancienne Ubuntu visée. Un échec

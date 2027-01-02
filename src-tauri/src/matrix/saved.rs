@@ -348,6 +348,8 @@ impl SavedStore<'_> {
     /// Une autre liste gardée sur l'appareil, chiffrée avec la même clé : le
     /// journal des mentions (#629). Rien d'écrit : la valeur par défaut.
     pub(super) async fn read_value<T: serde::de::DeserializeOwned + Default>(&self, key: &[u8]) -> Result<T> {
+        #[cfg(all(test, unix))]
+        pause::check(key).await;
         match self.client.state_store().get_custom_value(key).await.context("lecture de la base")? {
             Some(data) => self.cipher.decrypt_value(&data).context("déchiffrement"),
             None => Ok(T::default()),
@@ -541,6 +543,49 @@ fn merge_legacy(
         }
     }
     list
+}
+
+/// Essais : une commande arrêtée au moment où elle lit une valeur, la base prise. Les autres
+/// passent alors derrière elle, dans un ordre que l'essai connaît. L'arrêt ne vaut que pour cette
+/// commande : une tâche de fond qui lit la même valeur, comme le suivi des salons, passe.
+/// Comme les essais qui s'en servent (`digest/run_tests.rs`), pas sous Windows.
+#[cfg(all(test, unix))]
+pub(super) mod pause {
+    use std::cell::Cell;
+
+    use tokio::sync::oneshot;
+
+    /// La valeur, de quoi dire que la lecture y est, et de quoi attendre qu'on la relâche.
+    type Stop = (&'static [u8], oneshot::Sender<()>, oneshot::Receiver<()>);
+
+    tokio::task_local! {
+        static STOP: Cell<Option<Stop>>;
+    }
+
+    /// `command`, arrêtée à sa prochaine lecture (`read_value`) de `key`. Le premier canal dit
+    /// qu'elle y est ; le second la relâche, comme son abandon.
+    pub(in crate::matrix) fn on_read<F: Future>(
+        key: &'static [u8],
+        command: F,
+    ) -> (impl Future<Output = F::Output>, oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, reading) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        (STOP.scope(Cell::new(Some((key, reached, released))), command), reading, release)
+    }
+
+    pub(super) async fn check(key: &[u8]) {
+        let stop = STOP.try_with(|stop| match stop.take() {
+            Some(found) if found.0 == key => Some(found),
+            other => {
+                stop.set(other);
+                None
+            }
+        });
+        if let Ok(Some((_, reached, released))) = stop {
+            let _ = reached.send(());
+            let _ = released.await;
+        }
+    }
 }
 
 /// Essais : une panne de la base sur une valeur. Une écriture ou un effacement

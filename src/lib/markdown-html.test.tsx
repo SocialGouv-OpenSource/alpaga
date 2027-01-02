@@ -204,7 +204,7 @@ describe("rendu", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await act(async () => root.render(<RichBody body={"```bash\necho un\necho deux\n```"} />));
     expect(container.querySelector(".md-code-lang")?.textContent).toBe("bash");
-    const button = container.querySelector<HTMLButtonElement>(".md-code-copy");
+    const button = container.querySelector<HTMLButtonElement>(".md-copy");
     expect(button?.getAttribute("aria-label")).toBe("Copier le code bash");
     await act(async () => button?.click());
     expect(writeText).toHaveBeenCalledWith("echo un\necho deux");

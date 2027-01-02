@@ -37,14 +37,14 @@ const MINE: &str = "$message-a-moi";
 const THEIRS: &str = "$message-d-un-autre";
 
 /// Le salon tel que le serveur l'envoie à la synchronisation : création, les
-/// deux membres, puis les deux messages.
-fn sync_response() -> Value {
+/// deux membres, puis les deux messages. `mine` : le type de celui de l'utilisateur.
+fn sync_response(mine: &str) -> Value {
     let me = user_id();
     let state = |kind: &str, key: &str, sender: &str, id: &str, ts: u64, content: Value| json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": ts, "content": content });
-    let message = |sender: &str, id: &str, ts: u64, body: &str| {
+    let message = |sender: &str, id: &str, ts: u64, msgtype: &str, body: &str| {
         json!({
             "type": "m.room.message", "sender": sender, "event_id": id, "origin_server_ts": ts,
-            "content": { "msgtype": "m.text", "body": body },
+            "content": { "msgtype": msgtype, "body": body },
         })
     };
     json!({
@@ -56,7 +56,7 @@ fn sync_response() -> Value {
                 state("m.room.member", &me, &me, "$arrivee-moi", 3, json!({ "membership": "join" })),
             ] },
             "timeline": {
-                "events": [message(&me, MINE, 4, "Bonjour"), message(OTHER, THEIRS, 5, "Salut")],
+                "events": [message(&me, MINE, 4, mine, "Bonjour"), message(OTHER, THEIRS, 5, "m.text", "Salut")],
                 "limited": false,
                 "prev_batch": "p0",
             },
@@ -72,6 +72,11 @@ fn sync_response() -> Value {
 /// d'événements au bout de 5 s : sur une machine lente, avant que la timeline
 /// montre les messages, qui ne reviendraient plus (#1298).
 pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
+    session_with_mine(server, "m.text").await
+}
+
+/// La même, où le message de l'utilisateur est du type `mine`.
+async fn session_with_mine(server: &MatrixMockServer, mine: &str) -> Bench {
     server.mock_versions().ok().mount().await;
     // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;
@@ -86,7 +91,7 @@ pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
     let client = bench.service.client().await.unwrap();
     let _sync = Mock::given(method("GET"))
         .and(path("/_matrix/client/v3/sync"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sync_response()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sync_response(mine)))
         .mount_as_scoped(server.server())
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
@@ -191,6 +196,30 @@ async fn modification_d_un_message() {
     assert_eq!(edit["m.mentions"], json!({}), "{edit}");
     // Texte de repli pour les clients qui ne gèrent pas les modifications.
     assert_eq!(edit["body"], "* Bonjour à **tous**", "{edit}");
+}
+
+/// Une action (« /me ») modifiée reste une action (#1915), aussi pour les clients qui ne gèrent
+/// pas les modifications.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modification_d_une_action() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$modification")).mount().await;
+    let bench = session_with_mine(&server, "m.emote").await;
+
+    let edit = |body: &str| bench.service.clone().edit_message(ROOM.into(), None, MINE.into(), body.into(), None);
+    edit("arrive dans **5 minutes**").await.unwrap();
+    edit("arrive dans 10 minutes").await.unwrap();
+    let sent = received(&server, "/send/m.room.message/", 2).await;
+    let mut new_content =
+        serde_json::to_value(RoomMessageEventContent::emote_markdown("arrive dans **5 minutes**")).unwrap();
+    new_content["m.mentions"] = json!({});
+    assert_eq!(sent[0].1["m.new_content"], new_content, "{}", sent[0].1);
+    // La seconde part de ce que la première a laissé à l'écran.
+    for (_, edit) in &sent {
+        assert_eq!(edit["m.relates_to"], json!({ "rel_type": "m.replace", "event_id": MINE }), "{edit}");
+        assert_eq!(edit["m.new_content"]["msgtype"], "m.emote", "{edit}");
+        assert_eq!(edit["msgtype"], "m.emote", "{edit}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -25,6 +25,39 @@ L'équipe `alpaga` de Sentry, et les propriétaires de l'organisation, qui voien
 
 L'adresse d'envoi d'un projet (son DSN) ne s'écrit ni dans le dépôt, ni dans un ticket, ni dans une PR.
 
+## Donner l'adresse à une version
+
+L'adresse entre dans l'app au moment de la construire. Sans elle, l'app est exactement la même qu'avant : rien n'est relevé, et aucun réglage ne se montre. `outils/adresse-rapports.sh` la pose et refuse une adresse mal écrite ou un autre serveur, sans jamais l'afficher. Après la compilation, il vérifie qu'elle est bien dans l'app.
+
+Quatre secrets, dans l'environnement GitHub « versions », que seuls les tags `v*` atteignent. Une PR ou un build à la demande n'a jamais d'adresse.
+
+| Secret | Adresse du projet | Versions |
+| --- | --- | --- |
+| `RAPPORTS_ADRESSE_ESSAI` | `alpaga-essai` | « Alpaga Essai » |
+| `RAPPORTS_ADRESSE_BUREAU` | `alpaga-bureau` | Mac, Windows, Linux |
+| `RAPPORTS_ADRESSE_TELEPHONE` | `alpaga-telephone` | Android, et l'iPhone quand la CI le construit |
+| `RAPPORTS_ADRESSE_TERMINAL` | `alpaga-terminal` | `alpaga-tui` |
+
+**Les créer est la décision du responsable du projet, et de lui seul**, une fois remplies les conditions de [rapports-d-erreur.md](rapports-d-erreur.md), « Avant d'allumer ». Chacun se crée à part, et pas avant que le code qui s'en sert soit dans `main` :
+
+- bureau et téléphone : après l'écran où l'agent voit ce qui part et peut couper (#1695). Avant lui, l'agent n'aurait aucun réglage à l'écran ;
+- terminal : après #1697. Avant lui, `alpaga-tui` ne se sert pas de l'adresse : elle manquerait dans l'app, et la vérification arrêterait la version ;
+- essai : il ne change rien pour les agents, c'est par lui que l'on commence.
+
+L'adresse se copie dans Sentry, « Client Keys (DSN) », puis se colle quand la commande la demande :
+
+```bash
+gh secret set RAPPORTS_ADRESSE_ESSAI --env versions -R SocialGouv-OpenSource/alpaga
+```
+
+`RAPPORTS_ADRESSE_TELEPHONE` allume Android, mais aussi l'iPhone dès que la CI le construit. Ne pas le créer avant la déclaration de confidentialité de l'iPhone, décrite plus bas (« Avant d'allumer l'envoi sur iPhone »).
+
+Pour éteindre : supprimer le secret. Les versions déjà installées gardent leur adresse ; pour elles, désactiver la clé dans Sentry.
+
+Une adresse d'envoi n'est pas secrète au sens strict : qui a l'app peut l'y lire, et elle ne permet que d'envoyer. Un secret plutôt qu'une variable, pour que GitHub la masque dans les journaux.
+
+**L'iPhone construit depuis un Mac** n'a pas d'adresse : ce Mac ne lit pas les secrets de GitHub. Il faudrait que le responsable la pose lui-même dans le dossier de construction, avec le même script, avant de construire.
+
 ## Ce qu'un rapport contient
 
 Une liste fermée : le type de l'erreur, sa place dans notre code, la version d'Alpaga, le système et sa version, l'architecture, l'heure.
@@ -79,6 +112,18 @@ Pour une même erreur, un message toutes les trois heures au plus. Les trois cas
 **Une erreur, c'est un type, un fichier et une ligne.** Le moteur le demande au serveur (`fingerprint`) : deux plantages d'un même fichier à deux lignes différentes font deux erreurs, et le second déclenche l'alerte « nouvelle ». En retour, un plantage déjà connu dont la ligne a bougé d'une version à l'autre arrive comme une erreur nouvelle : avant de créer un ticket, chercher le même type et le même fichier. De même pour une erreur de la page, dont le nom de fichier change à chaque construction.
 
 **Une erreur de la page** (`page.render.…`, `page.error.…`, `page.rejection.…`) se distingue aussi par sa colonne, car le code livré tient sur quelques lignes. Un refus attendu (pas de réseau, droit manquant, micro refusé) n'en est pas une : il ne part pas.
+
+## Retrouver une erreur de la page dans le code
+
+Pour une erreur du moteur, le rapport nomme le fichier Rust et sa ligne. Pour une erreur de la page, il donne un fichier de l'app, réduit donc illisible. Ce script refait la page du même tag et traduit la place, en quelques secondes :
+
+```bash
+node outils/place-page.mjs v0.4.33 main-Dk3fA1b2.js 12 3456
+```
+
+Il répond, par exemple, `src/components/Navigation.tsx:1331:47`. La construction est reproductible : vérifié sur la 0.4.32, dont les dix fichiers de code portent le même nom que dans la version publiée. Rien n'est donc gardé ni envoyé au serveur à chaque version, ni cartes de la page, ni symboles du moteur : un rapport ne porte aucune adresse mémoire que des symboles traduiraient.
+
+Pour « Alpaga Essai », le rapport porte le numéro de `Cargo.toml`, sans `-essai.N` : chercher l'essai dont la page contient ce nom de fichier.
 
 ## Quoi faire d'une alerte
 

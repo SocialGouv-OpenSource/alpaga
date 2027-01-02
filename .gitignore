@@ -48,6 +48,8 @@ dist-ssr
 .env.*
 !.env.example
 .dev.vars
+# L'adresse d'envoi des rapports d'erreur (outils/adresse-rapports.sh)
+/.cargo/rapports.toml
 .wrangler/
 
 # Essais dans les navigateurs (Playwright)

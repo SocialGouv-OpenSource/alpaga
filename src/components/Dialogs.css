@@ -160,6 +160,11 @@
 .remind-custom .field {
   flex: 1 1 200px;
 }
+/* Le refus d’une heure (#1985), sur sa propre ligne. */
+.remind-custom .row-error {
+  flex: 1 1 100%;
+  margin: 0;
+}
 
 /* Fenêtres modales */
 .overlay {

@@ -5,6 +5,7 @@ use matrix_sdk::{
     ToDeviceMessage,
     deserialized_responses::{AlgorithmInfo, EncryptionInfo, VerificationLevel, VerificationState},
     ruma::{UserId, serde::Raw},
+    test_utils::wiremock::{Mock, Request, ResponseTemplate, matchers::method},
 };
 
 use futures_util::StreamExt as _;
@@ -1057,28 +1058,40 @@ async fn une_entree_dans_un_appel_vide_est_dite_terminee_sans_rien_envoyer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_pilote_s_arrete_avant_le_retrait_des_presences() {
     let (server, key, service, _session) = banc::leaving_refused().await;
-    banc::slow_write(&server, Duration::from_millis(600)).await;
-    let late = Arc::new(AtomicUsize::new(0));
-    let pending = tauri::async_runtime::spawn({
-        let late = late.clone();
-        async move {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            late.fetch_add(1, Ordering::SeqCst);
-        }
+    // Tenu par le pilote tant qu'il n'est pas arrêté ; le serveur regarde en recevant le retrait.
+    let held = Arc::new(());
+    let driver = Arc::downgrade(&held);
+    let running = Arc::new(AtomicUsize::new(usize::MAX));
+    let seen = running.clone();
+    Mock::given(method("PUT"))
+        .respond_with(move |_: &Request| {
+            seen.store(driver.strong_count(), Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_json(json!({ "event_id": "$retrait" }))
+        })
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let (started, running_now) = tokio::sync::oneshot::channel();
+    let pending = tauri::async_runtime::spawn(async move {
+        let _held = held;
+        let _ = started.send(());
+        // Abandonné, il lui reste un passage sans point d'arrêt : un retrait qui ne l'attendrait
+        // pas le trouverait encore là.
+        std::thread::sleep(Duration::from_secs(1));
+        std::future::pending::<()>().await;
     });
-    end(&service, "!salon:localhost", &[key].into(), vec![pending], Duration::from_secs(5)).await;
-    assert_eq!(late.load(Ordering::SeqCst), 0);
+    running_now.await.unwrap();
+    banc::cut(end(&service, "!salon:localhost", &[key].into(), vec![pending], banc::SILENT)).await;
     assert_eq!(banc::written(&server, CALL_MEMBER).await.len(), 1);
+    assert_eq!(running.load(Ordering::SeqCst), 0, "le pilote tournait encore au retrait");
 }
 
 /// Un serveur qui ne répond pas ne retient pas la fin de l'appel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn le_retrait_des_presences_a_une_limite() {
     let (server, key, service, _session) = banc::leaving_refused().await;
-    banc::slow_write(&server, Duration::from_secs(8)).await;
-    let since = std::time::Instant::now();
-    end(&service, "!salon:localhost", &[key].into(), Vec::new(), Duration::from_millis(300)).await;
-    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+    banc::slow_write(&server, banc::SILENT).await;
+    banc::cut(end(&service, "!salon:localhost", &[key].into(), Vec::new(), Duration::from_millis(300))).await;
 }
 
 /// La limite vaut pour l'arrêt des tâches et le retrait ensemble : une tâche qui ne
@@ -1087,15 +1100,15 @@ async fn le_retrait_des_presences_a_une_limite() {
 async fn une_tache_qui_ne_s_arrete_pas_ne_retient_pas_la_fin() {
     let (server, key, service, _session) = banc::leaving_refused().await;
     let (started, running) = tokio::sync::oneshot::channel();
+    // Lâchée à la fin de l'essai, même raté.
+    let (_release, released) = std::sync::mpsc::channel::<()>();
     let stuck = tauri::async_runtime::spawn(async move {
         let _ = started.send(());
         // Sans point d'arrêt : l'abandon ne l'atteint pas.
-        std::thread::sleep(Duration::from_secs(4));
+        let _ = released.recv();
     });
     running.await.unwrap();
-    let since = std::time::Instant::now();
-    end(&service, "!salon:localhost", &[key].into(), vec![stuck], Duration::from_millis(300)).await;
-    assert!(since.elapsed() < Duration::from_secs(3), "{:?}", since.elapsed());
+    banc::cut(end(&service, "!salon:localhost", &[key].into(), vec![stuck], Duration::from_millis(300))).await;
     // Le pilote n'est pas arrêté : rien n'est retiré, une demande en file le remettrait.
     assert_eq!(banc::written(&server, CALL_MEMBER).await.len(), 0);
 }

@@ -722,6 +722,20 @@ function fateText(m: Scheduled): string {
   }
 }
 
+/**
+ * « le message pour #général, demain à 09:00 » : ce que dit le nom de ses boutons (#1983). Deux
+ * messages au même endroit et à la même heure se distinguent par le début de leur texte.
+ */
+function scheduledName(m: Scheduled, all: Scheduled[]): string {
+  const where = (s: Scheduled) => {
+    const channel = channelById(getState(), s.roomId);
+    return `le message pour ${channel ? channelTitle(channel) : s.roomName}${s.threadRoot ? ", dans un fil" : ""}, ${reminderWhen(s.at)}`;
+  };
+  const name = where(m);
+  const twin = all.some((other) => other.key !== m.key && where(other) === name);
+  return twin ? `${name} : ${[...quotePreview(m.text)].slice(0, 60).join("")}` : name;
+}
+
 /** Messages à envoyer plus tard (#1776) : leur heure, et de quoi les modifier, les envoyer ou les annuler. */
 function ScheduledPanel() {
   const scheduled = useStore((s) => s.scheduled);
@@ -739,6 +753,7 @@ function ScheduledPanel() {
             {scheduled.map((m) => {
               const channel = channelById(getState(), m.roomId);
               const late = m.fate !== "waiting" && !onItsWay(m);
+              const name = scheduledName(m, scheduled);
               return (
                 <div key={m.key} role="listitem" className="scheduled" tabIndex={-1}>
                   <div className="result-where">
@@ -773,6 +788,8 @@ function ScheduledPanel() {
                         key={label}
                         type="button"
                         className="btn btn-secondary btn-sm"
+                        // Le texte affiché reste en tête, pour la commande vocale.
+                        aria-label={`${label} ${name}`}
                         disabled={onItsWay(m)}
                         onClick={(e) => act(e.currentTarget)}
                       >

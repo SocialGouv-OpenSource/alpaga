@@ -1,3 +1,7 @@
+# L'adresse d'envoi des rapports d'erreur, pour une version seulement (#1698). Ce fichier n'existe pas
+# sur un poste ni dans une PR : outils/adresse-rapports.sh le pose avant la compilation.
+include = [{ path = "rapports.toml", optional = true }]
+
 [env]
 # Android : wry génère à chaque build le client de la WebView
 # (gen/android/…/generated/RustWebViewClient.kt, hors de git) et y recopie ce

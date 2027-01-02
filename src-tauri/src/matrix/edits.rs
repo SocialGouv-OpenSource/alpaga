@@ -13,6 +13,7 @@ use std::time::Duration;
 use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::{
     room::edit::EditedContent,
+    ruma::events::room::message::MessageType,
     send_queue::{LocalEcho, LocalEchoContent, RoomSendQueue, RoomSendQueueUpdate, SendHandle},
 };
 use matrix_sdk_ui::timeline::{EventTimelineItem, Timeline};
@@ -21,7 +22,7 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use super::{
     Arc, Context, EventId, MatrixService, OwnedEventId, Result, RoomId, TimelineEventItemId, anyhow,
-    compose::{OutgoingMentions, message_content},
+    compose::{OutgoingMentions, emote_content, message_content},
     room_levels,
 };
 
@@ -102,8 +103,9 @@ pub async fn room_rights(service: tauri::State<'_, Arc<MatrixService>>, room_id:
 impl MatrixService {
     /// Remplace le texte d'un de ses messages, en Markdown et avec ses mentions
     /// comme à l'envoi. Le message est cherché dans la timeline où il est
-    /// affiché : le canal, ou le fil (`thread_root`). Le SDK ne notifie que les
-    /// personnes ajoutées par la modification.
+    /// affiché : le canal, ou le fil (`thread_root`). Une action (« /me ») en
+    /// reste une (#1915). Le SDK ne notifie que les personnes ajoutées par la
+    /// modification.
     pub async fn edit_message(
         self: Arc<Self>,
         room_id: String,
@@ -114,8 +116,14 @@ impl MatrixService {
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let event_id = EventId::parse(&event_id)?;
-        let content = EditedContent::RoomMessage(message_content(body, mentions)?);
-        let Some(item) = remote_item(&timeline, &event_id).await else {
+        let item = timeline.item_by_event_id(&event_id).await;
+        let content = match item.as_ref().and_then(|item| item.content().as_message()).map(|message| message.msgtype())
+        {
+            Some(MessageType::Emote(_)) => emote_content(body, mentions)?,
+            _ => message_content(body, mentions)?,
+        };
+        let content = EditedContent::RoomMessage(content);
+        let Some(item) = item.filter(on_server) else {
             // Pas encore parti : le SDK modifie la requête en file.
             timeline.edit(&TimelineEventItemId::EventId(event_id), content).await.context("modification du message")?;
             return Ok(());
@@ -137,7 +145,7 @@ impl MatrixService {
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let event_id = EventId::parse(&event_id)?;
-        let Some(item) = remote_item(&timeline, &event_id).await else {
+        let Some(item) = timeline.item_by_event_id(&event_id).await.filter(on_server) else {
             // Pas encore parti : le SDK annule son envoi.
             timeline.redact(&TimelineEventItemId::EventId(event_id), None).await.context("suppression du message")?;
             return Ok(());
@@ -198,11 +206,10 @@ impl MatrixService {
     }
 }
 
-/// Le message tel que la timeline l'affiche, s'il est déjà sur le serveur.
-/// `None` pour un écho local (pas encore parti) ou un message absent de la
-/// timeline : le SDK s'en charge.
-async fn remote_item(timeline: &Timeline, event_id: &EventId) -> Option<EventTimelineItem> {
-    timeline.item_by_event_id(event_id).await.filter(|item| !item.is_local_echo())
+/// Le message est déjà sur le serveur. Sinon, c'est un écho local (pas encore
+/// parti), et le SDK s'en charge, comme d'un message absent de la timeline.
+fn on_server(item: &EventTimelineItem) -> bool {
+    !item.is_local_echo()
 }
 
 /// Texte affiché du message ; `None` s'il est supprimé.
