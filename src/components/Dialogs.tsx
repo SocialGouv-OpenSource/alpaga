@@ -103,6 +103,7 @@ import {
   type UpdateStatus,
   useStore,
 } from "../lib/store";
+import { closedForumsOf } from "../lib/servers";
 import { copyRich, copyText } from "../lib/clipboard";
 import { isTauri, openExternal, SITE } from "../lib/links";
 import { DEFAULT_HOURS, overnight, WEEK } from "../lib/notifyhours";
@@ -125,6 +126,7 @@ import type {
   Channel,
   Members,
   MessageVersion,
+  NewChannel,
   NotificationPrefs,
   NotifyHours,
   NotifyMode,
@@ -805,10 +807,13 @@ export function CreateChannelDialog() {
   const inTeam = teamId !== "" && teamId !== OTHER_TEAM;
   const [name, setName] = useState("");
   const [topic, setTopic] = useState("");
-  const [choice, setChoice] = useState<"team" | "invite">("team");
-  const access = inTeam ? choice : "invite";
+  const [choice, setChoice] = useState<NewChannel["access"]>("team");
   const [external, setExternal] = useState(false);
   const other = useStore(onOtherServer);
+  // Un forum n’existe que sur Tchap (#1750) ; un canal d’équipe, que dans une équipe.
+  const access = (choice === "team" && !inTeam) || (choice === "forum" && other) ? "invite" : choice;
+  const forum = access === "forum";
+  const closed = useStore((s) => (s.session.kind === "ready" ? closedForumsOf(s.session.userId) : undefined));
   const [busy, setBusy] = useState(false);
   const available = canCreateChannels();
   const ready = hasVisibleText(name) && available && allowed && !busy;
@@ -816,7 +821,13 @@ export function CreateChannelDialog() {
   const submit = async () => {
     if (!ready) return;
     setBusy(true);
-    await createChannel({ teamId: inTeam ? teamId : null, name: name.trim(), topic: topic.trim(), access, external });
+    await createChannel({
+      teamId: inTeam ? teamId : null,
+      name: name.trim(),
+      topic: topic.trim(),
+      access,
+      external: external && !forum,
+    });
     setBusy(false);
   };
 
@@ -877,37 +888,53 @@ export function CreateChannelDialog() {
               onChange={(e) => setTopic(e.target.value)}
             />
           </div>
-          {inTeam ? (
+          {inTeam || !other ? (
             <fieldset style={{ margin: 0, padding: 0, border: "none", display: "flex", flexDirection: "column", gap: 8 }}>
               <legend className="label" style={{ padding: 0 }}>
                 Qui peut le rejoindre ?
               </legend>
-              <label className={`choice${access === "team" ? " on" : ""}`}>
-                <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
-                <span>
-                  <span className="choice-title">Toute l’équipe</span>
-                  <span className="choice-desc">
-                    Visible dans « Parcourir les canaux ». Les membres de {isolated(team || "l’équipe")} le rejoignent
-                    en un clic, sans invitation.
+              {inTeam && (
+                <label className={`choice${access === "team" ? " on" : ""}`}>
+                  <input type="radio" name="access" checked={access === "team"} onChange={() => setChoice("team")} />
+                  <span>
+                    <span className="choice-title">Toute l’équipe</span>
+                    <span className="choice-desc">
+                      Visible dans « Parcourir les canaux ». Les membres de {isolated(team || "l’équipe")} le rejoignent
+                      en un clic, sans invitation.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+              )}
               <label className={`choice${access === "invite" ? " on" : ""}`}>
                 <input type="radio" name="access" checked={access === "invite"} onChange={() => setChoice("invite")} />
                 <span>
                   <span className="choice-title">Sur invitation</span>
                   <span className="choice-desc">
-                    Invisible pour les autres membres : vous y invitez ensuite qui vous voulez.
+                    {inTeam ? "Invisible pour les autres membres : vous" : "Vous"} y invitez ensuite qui vous voulez.
                   </span>
                 </span>
               </label>
+              {!other && (
+                <label className={`choice${forum ? " on" : ""}`}>
+                  <input type="radio" name="access" checked={forum} onChange={() => setChoice("forum")} />
+                  <span>
+                    <span className="choice-title">Forum</span>
+                    <span className="choice-desc">
+                      {closed
+                        ? sentence`Les agents du serveur ${closed} peuvent le trouver et le rejoindre sans invitation. Ceux des autres serveurs de Tchap ne pourront jamais le rejoindre.`
+                        : "Tous les agents de Tchap peuvent le trouver et le rejoindre sans invitation."}{" "}
+                      Il n’est pas chiffré.
+                    </span>
+                  </span>
+                </label>
+              )}
             </fieldset>
           ) : (
             <p className="field-hint" style={{ margin: 0 }}>
               Hors équipe, un canal est toujours sur invitation.
             </p>
           )}
-          {!other && (
+          {!other && !forum && (
             <label className="choice" style={{ border: "none", padding: 0 }}>
               <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
               <span>
@@ -919,16 +946,26 @@ export function CreateChannelDialog() {
               </span>
             </label>
           )}
-          <div className="note">
-            <IconLock size={14} />
-            <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
-          </div>
+          {forum ? (
+            <div className="note warn">
+              <IconAlert />
+              <span>
+                Son nom et son objet sont publics dès la création. N’y écrivez rien de confidentiel : les nouveaux
+                membres voient tous les messages, même anciens. Les externes n’y ont pas accès.
+              </span>
+            </div>
+          ) : (
+            <div className="note">
+              <IconLock size={14} />
+              <span>Chiffré de bout en bout. Les nouveaux membres voient les messages publiés à partir de leur arrivée.</span>
+            </div>
+          )}
           <div className="dialog-foot" style={{ padding: "4px 0 20px" }}>
             <button type="button" className="btn btn-secondary" onClick={closeModal}>
               Annuler
             </button>
             <button type="submit" className="btn btn-primary" disabled={!ready}>
-              {busy ? "Création…" : "Créer le canal"}
+              {busy ? "Création…" : forum ? "Créer le forum" : "Créer le canal"}
             </button>
           </div>
         </form>
@@ -4448,6 +4485,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ B", "Ctrl B"), key("⌘ I", "Ctrl I")], "Gras, italique"],
       [[key("⌘ ⇧ X", "Ctrl Maj X")], "Barré"],
       [[key("⌥ ⌘ K", "Ctrl Alt K")], "Lien"],
+      [[key("⌘ ⇧ V", "Ctrl Maj V")], "Coller sans mise en forme"],
       [["@"], "Mentionner quelqu’un"],
       [[":pou"], "Proposer des emojis, ici 👍"],
     ],

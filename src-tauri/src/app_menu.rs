@@ -54,6 +54,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::cut(app, Some("Couper"))?,
             &PredefinedMenuItem::copy(app, Some("Copier"))?,
             &PredefinedMenuItem::paste(app, Some("Coller"))?,
+            &item("paste-plain", "Coller sans mise en forme", Some("CmdOrCtrl+Shift+V"))?,
             &PredefinedMenuItem::select_all(app, Some("Tout sélectionner"))?,
             &separator()?,
             &item("switcher", "Aller à…", Some("CmdOrCtrl+K"))?,
@@ -113,12 +114,25 @@ pub fn on_event(app: &AppHandle, event: MenuEvent) {
             let _ = app.emit("menu", id);
         }
         _ if id.starts_with("tab-") => crate::coque::menu(app, id),
+        "paste-plain" => paste_plain(),
         "zoom-in" => zoom(app, 1),
         "zoom-out" => zoom(app, -1),
         "zoom-reset" => zoom(app, 0),
         "guide" => open(app, GUIDE),
         "report" => open(app, ISSUES),
         _ => {}
+    }
+}
+
+/// « Coller sans mise en forme » (#1775) : l'action de macOS, reçue par la vue qui a le focus.
+/// La page ne voit alors que le texte brut. Tauri n'a pas cet élément de menu.
+fn paste_plain() {
+    use objc2::{class, msg_send, runtime::AnyObject, sel};
+    let nobody: *mut AnyObject = std::ptr::null_mut();
+    // SAFETY: un menu répond sur le fil principal, et `sendAction:to:from:` accepte deux objets nuls.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: bool = msg_send![app, sendAction: sel!(pasteAsPlainText:), to: nobody, from: nobody];
     }
 }
 

@@ -1,6 +1,6 @@
 // Entrer dans un canal (#941) : « Parcourir les canaux » liste ceux de l'équipe que l'on peut
 // rejoindre, et « Nouveau canal » en crée un avec les réglages de Tchap : ouvert à toute
-// l'équipe ou sur invitation, ouvert ou non aux externes.
+// l'équipe ou sur invitation, ouvert ou non aux externes, ou forum (#1750).
 import type { Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
@@ -125,6 +125,28 @@ test("« Nouveau canal » ouvert à toute l'équipe : il est dans « Parcourir l
   const rangee = liste.locator(".browse-row").filter({ hasText: "entraide-bureautique" });
   await expect(rangee).toContainText("1 membre");
   await expect(rangee.getByRole("button")).toHaveText("Ouvrir");
+});
+
+test("« Nouveau canal », « Forum » : la fenêtre dit qu'il est public et non chiffré ; créé, il est dans l'équipe (#1750)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: "Nouveau canal", exact: true }).click();
+  const fenetre = page.getByRole("dialog", { name: "Nouveau canal" });
+  await fenetre.getByRole("textbox", { name: "Nom", exact: true }).fill("entraide-tableurs");
+  await fenetre.getByRole("radio", { name: /^Forum/ }).check();
+  await expect(fenetre).toContainText("Tous les agents de Tchap peuvent le trouver et le rejoindre sans invitation. Il n’est pas chiffré.");
+  await expect(fenetre).toContainText("N’y écrivez rien de confidentiel");
+  await expect(fenetre.getByRole("checkbox", { name: /^Autoriser les invités externes/ })).toHaveCount(0);
+  await fenetre.getByRole("button", { name: "Créer le forum" }).click();
+
+  await expect(fenetre).toBeHidden();
+  await expect(page.getByRole("heading", { level: 1, name: /entraide-tableurs/ })).toBeVisible();
+  await expect(page.getByRole("main").locator("header")).toContainText("Forum public · non chiffré");
+  await expect(canaux(page).getByRole("button", { name: /^entraide-tableurs(,|$)/ })).toBeVisible();
+  const liste = await parcourir(page);
+  await expect(liste.locator(".browse-row").filter({ hasText: "entraide-tableurs" })).toHaveCount(1);
 });
 
 test("« Nouveau canal » dans une équipe où l'on n'est pas administrateur : la raison est dite, rien ne se crée (#941)", async ({
