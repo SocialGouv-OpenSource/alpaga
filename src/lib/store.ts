@@ -2519,6 +2519,7 @@ export async function scheduleMessage(at: number, confirmed = false): Promise<vo
 export async function removeScheduled(key: string) {
   try {
     setState({ scheduled: await backend.scheduledRemove(key) });
+    announce("Message programmé supprimé.");
   } catch (e) {
     notify(errorText(e));
   }
