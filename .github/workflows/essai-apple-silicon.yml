@@ -88,6 +88,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
+        # Le journal, pas le verdict : s'il ne part pas, l'essai a quand même eu lieu (#2083).
+        continue-on-error: true
         with:
           name: demarrage-apple-silicon
           path: resultat
