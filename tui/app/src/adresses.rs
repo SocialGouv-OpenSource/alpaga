@@ -32,11 +32,13 @@ fn du_web(adresse: &str) -> Option<Url> {
     (matches!(url.scheme(), "http" | "https") && url.has_host()).then_some(url)
 }
 
-/// Le serveur est écrit en lettres simples : les autres signes se remplacent à la
-/// lecture de l'adresse, ou ressemblent à une autre lettre.
-fn serveur_simple(adresse: &str) -> bool {
-    let serveur = adresse.split_once("://").map_or(adresse, |(_, suite)| suite);
-    serveur.split(['/', '?', '#', '\\']).next().is_some_and(str::is_ascii)
+/// Le serveur ouvert est celui qui est écrit : ni nom d'utilisateur devant, ni
+/// signe que la lecture de l'adresse remplace.
+fn meme_serveur(adresse: &str, url: &Url) -> bool {
+    let ecrit = adresse.split_once("://").map_or("", |(_, suite)| suite);
+    let ecrit = ecrit.split(['/', '?', '#', '\\']).next().unwrap_or_default();
+    let ecrit = ecrit.split_once(':').map_or(ecrit, |(serveur, _)| serveur);
+    url.host_str() == Some(ecrit.to_ascii_lowercase().as_str()) && url.username().is_empty() && url.password().is_none()
 }
 
 /// Les adresses écrites dans le texte, et si chacune s'ouvre telle qu'elle se lit.
@@ -68,8 +70,10 @@ fn ecrites(texte: &str) -> Vec<(Url, bool)> {
             }
             adresse = sans;
         }
-        let lue = !coupee && serveur_simple(adresse);
-        liens.extend(du_web(adresse).map(|url| (url, lue)));
+        liens.extend(du_web(adresse).map(|url| {
+            let lue = !coupee && meme_serveur(adresse, &url);
+            (url, lue)
+        }));
     }
     liens
 }
@@ -379,6 +383,19 @@ pub(crate) mod tests {
         }
         assert_eq!(texte("https://ⓔxemple.org/a"), montrees(&["https://exemple.org/a"]));
         assert_eq!(texte("https://exempl\u{435}.org/a"), montrees(&["https://xn--exempl-8of.org/a"]));
+        for (ecrite, ouverte) in [
+            ("https://ex%65mple.org/a", "https://exemple.org/a"),
+            ("https://0x7f.1/", "https://127.0.0.1/"),
+            ("https://exemple.fr@exemple.org/a", "https://exemple.fr@exemple.org/a"),
+            ("https://exemple.fr:443@exemple.org/a", "https://exemple.fr:443@exemple.org/a"),
+            ("https://exemple.org:x@exemple.org/a", "https://exemple.org:x@exemple.org/a"),
+        ] {
+            assert_eq!(texte(ecrite), montrees(&[ouverte]));
+        }
+        // Une majuscule, un numéro de port ou un « @ » plus loin n'y changent rien.
+        let port = ouvrir(json!({"kind": "text", "body": "https://exemple.fr:8443/@a"}));
+        assert_eq!(port, directe("https://exemple.fr:8443/@a"));
+        assert!(ecrites("https://Exemple.fr/a")[0].1);
         // Un retour à la ligne, une espace insécable : l'adresse finit là où on le voit.
         for suite in ["\nSuite", "\r\nSuite", "\tSuite"] {
             assert_eq!(texte(&format!("https://exemple.fr/a{suite}")), directe("https://exemple.fr/a"), "{suite:?}");
