@@ -10,7 +10,7 @@ use ratatui::{
 };
 use serde::Deserialize;
 
-use crate::{curseur::TABULATION, lecteurs::Lecteur, sondages::Sondage, trouve::Autour};
+use crate::{curseur::TABULATION, lecteurs::Lecteur, mise_en_forme, sondages::Sondage, trouve::Autour};
 
 /// Les messages d'un canal (`thread_root` absent) ou d'un fil.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -110,6 +110,27 @@ impl Message {
             }
             _ => None,
         }
+    }
+
+    /// Le HTML que l'écran montre. Une légende s'affiche en texte brut : le SDK ne
+    /// nettoie pas le HTML d'une pièce jointe.
+    fn html_montre(&self) -> Option<&str> {
+        self.html.as_deref().filter(|_| matches!(self.kind.as_str(), "text" | "notice" | "emote"))
+    }
+
+    /// Le texte en lignes, avec sa mise en forme (#1884). Un passage masqué par
+    /// son auteur ne se lit que sur le message choisi.
+    fn corps(&self, largeur: usize, choisi: bool) -> Vec<Line<'static>> {
+        let riche = self.html_montre().map(|html| mise_en_forme::lignes(html, largeur, choisi));
+        riche
+            .filter(|lignes| !lignes.is_empty())
+            .unwrap_or_else(|| couper(&self.body, largeur).into_iter().map(Line::from).collect())
+    }
+
+    /// Le texte que l'écran montre, sans ses styles.
+    pub(crate) fn texte_lisible(&self, choisi: bool) -> String {
+        let riche = self.html_montre().map(|html| mise_en_forme::texte(html, choisi));
+        riche.filter(|texte| !texte.is_empty()).unwrap_or_else(|| self.body.clone())
     }
 
     /// Un de ses messages déjà partis, pas encore supprimé (#932).
@@ -222,6 +243,11 @@ fn couper_un_paragraphe(paragraphe: &str, largeur: usize) -> Vec<String> {
     lignes
 }
 
+fn decaler(retrait: &'static str, mut ligne: Line<'static>) -> Line<'static> {
+    ligne.spans.insert(0, Span::raw(retrait));
+    ligne
+}
+
 /// Les lignes d'un message à l'écran, sur `largeur` colonnes.
 pub fn lignes(
     message: &Message,
@@ -291,11 +317,11 @@ pub fn lignes(
             }
             l
         }
-        "emote" => couper(&format!("* {} {}", message.sender_name, message.body), texte_largeur)
+        "emote" => couper(&format!("* {} {}", message.sender_name, message.texte_lisible(choisi)), texte_largeur)
             .into_iter()
             .map(|t| Line::from(format!("{retrait}{t}").italic()))
             .collect(),
-        _ => couper(&message.body, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))).collect(),
+        _ => message.corps(texte_largeur, choisi).into_iter().map(|l| decaler(retrait, l)).collect(),
     };
     sortie.extend(corps);
 
@@ -464,6 +490,30 @@ mod tests {
                 assert_eq!(ligne.spans[0].style.fg.or(ligne.style.fg), couleur, "{marque}");
             }
         }
+    }
+
+    /// La mise en forme remplace le texte brut, et un passage masqué ne se lit
+    /// que sur le message choisi (#1884).
+    #[test]
+    fn mise_en_forme_du_message() {
+        let mut message = Message {
+            sender_name: "Camille".into(),
+            body: "**Vu** : - a ||secret||".into(),
+            html: Some("<p><strong>Vu</strong> :</p><ul><li>a <span data-mx-spoiler>secret</span></li></ul>".into()),
+            kind: "text".into(),
+            ..Default::default()
+        };
+        let vu = |message: &Message, choisi| texte(&lignes(message, 60, Local::now(), false, choisi))[1..].to_vec();
+        assert_eq!(vu(&message, false), ["  Vu :", "  • a [masqué]"]);
+        assert_eq!(vu(&message, true), ["  Vu :", "  • a secret"]);
+        message.kind = "emote".into();
+        assert_eq!(vu(&message, false), ["  * Camille Vu :", "  • a [masqué]"]);
+        // Rien à montrer du HTML, ou pas de HTML : le texte brut, comme avant.
+        message.kind = "text".into();
+        message.html = Some("<p></p>".into());
+        assert_eq!(vu(&message, false), ["  **Vu** : - a ||secret||"]);
+        message.html = None;
+        assert_eq!(vu(&message, false), ["  **Vu** : - a ||secret||"]);
     }
 
     /// Sa propre réaction est en gras, les autres en gris (#929).
