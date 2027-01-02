@@ -951,6 +951,11 @@ jobs:
   # En deux lots (#1924) : entière, la suite y prend de 19 à plus de 25 minutes, sa limite. Le
   # premier lot annule la copie restée sur le Mac de l'utilisateur ; le second a son propre groupe,
   # sinon les deux s'annuleraient.
+  # macos-15-intel et non macos-26-intel (#1942), dont une machine se fige parfois : le lot bloque alors
+  # la file 35 minutes. Ici, le risque est de ne pas avoir de machine : GitHub abandonne au bout de 15
+  # minutes, et la PR sort de la file. C'est arrivé à 14 travaux sur 125 les 28 et 29/12/2026, puis à
+  # aucun sur 181. Si cela revient, repasser à macos-26-intel. La construction d'une version prend ces
+  # mêmes machines : garder alors la file courte.
   navigateurs-mac:
     name: Navigateurs sur macOS (${{ matrix.lot }})
     needs: [changements, choix-mac, veille-mac]
@@ -965,7 +970,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}${{ matrix.lot != '1/2' && '-lot-2' || '' }}
       cancel-in-progress: true
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     env:
       LOT: ${{ matrix.lot }}
     permissions:
