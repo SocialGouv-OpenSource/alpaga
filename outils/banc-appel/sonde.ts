@@ -17,19 +17,26 @@ export interface Cryptor {
 // Une image d'une seule teinte et un son continu : rien n'est demandé à la machine.
 const tint = new URLSearchParams(window.name.split("|")[1] ?? "").get("teinte") ?? "#808080";
 let sound: AudioContext | undefined;
+
+/** Une image d'une seule teinte, avec un repère qui bouge. */
+function picture(colour: string, width: number, height: number): MediaStreamTrack {
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const pen = canvas.getContext("2d")!;
+  let turn = 0;
+  setInterval(() => {
+    pen.fillStyle = colour;
+    pen.fillRect(0, 0, width, height);
+    pen.fillStyle = "white";
+    pen.fillRect((turn++ * 4) % width, 0, 6, 12);
+  }, 40);
+  return canvas.captureStream(25).getVideoTracks()[0];
+}
+
+/** Un écran partagé : jaune, et d'un autre format que les caméras. */
+export const screenPicture = () => picture("#e0c000", 640, 400);
+
 export function source(kind: Kind): MediaStreamTrack {
-  if (kind === "video") {
-    const canvas = Object.assign(document.createElement("canvas"), { width: 320, height: 180 });
-    const pen = canvas.getContext("2d")!;
-    let turn = 0;
-    setInterval(() => {
-      pen.fillStyle = tint;
-      pen.fillRect(0, 0, 320, 180);
-      pen.fillStyle = "white";
-      pen.fillRect((turn++ * 4) % 320, 0, 6, 12);
-    }, 40);
-    return canvas.captureStream(25).getVideoTracks()[0];
-  }
+  if (kind === "video") return picture(tint, 320, 180);
   sound ??= new AudioContext();
   // Sans un geste, le navigateur garde la source muette.
   document.addEventListener("click", () => void sound?.resume());

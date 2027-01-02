@@ -1,6 +1,6 @@
 // La page : ce qu'elle montre de l'appel. Tout texte venu d'ailleurs passe par `textContent`.
 
-import { Track, type Participant } from "livekit-client";
+import { Track, type Participant, type TrackPublication } from "livekit-client";
 import type { MatrixRTCSession } from "matrix-js-sdk/lib/matrixrtc/index";
 import type { Call, Phase } from "./call";
 import type { Discard } from "./keys";
@@ -61,6 +61,14 @@ function hint(microphone: boolean, camera: boolean): string {
 
 const people = (count: number) => `${count} personne${count > 1 ? "s" : ""}`;
 
+/** Un écran partagé et son son : ils vont dans la vignette de l'écran, pas dans celle de la personne. */
+const ofScreen = (publication: TrackPublication) =>
+  publication.source === Track.Source.ScreenShare || publication.source === Track.Source.ScreenShareAudio;
+
+/** Ce participant partage un écran, qu'on le montre ou non. */
+const sharing = (participant: Participant) =>
+  [...participant.trackPublications.values()].some((one) => one.source === Track.Source.ScreenShare && !one.isMuted);
+
 interface Shown {
   participants: () => MatrixRTCSession["memberships"];
   nameOf: (user: string) => string | undefined;
@@ -87,6 +95,10 @@ interface Tile {
 
 export class Screen {
   private readonly tiles = new Map<string, HTMLLIElement>();
+  /** Les écrans partagés, à part : un écran n'est pas une personne. */
+  private readonly screens = new Map<string, HTMLLIElement>();
+  /** Qui partage, parmi les écrans déjà montrés, pour n'annoncer que le début et la fin. */
+  private readonly shares = new Map<string, string>();
   /** La piste que joue chaque élément, pour l'en détacher. */
   private readonly playing = new WeakMap<HTMLMediaElement, { detach(element: HTMLMediaElement): unknown }>();
   /** Qui était là au dernier affichage, pour annoncer les arrivées et les départs. */
@@ -145,9 +157,9 @@ export class Screen {
       const next = BUTTONS.find((id) => visible[id]);
       if (next) this.button(next).focus();
     }
-    this.renderTiles(inCall || phase.name === "joining");
+    const shared = this.renderTiles(inCall || phase.name === "joining");
     this.text("head-count", inCall ? ` · ${people(this.tiles.size)}` : "");
-    this.announce(inCall);
+    this.announce(inCall, shared);
   }
 
   private renderCentre(phase: Phase, joinable: boolean, others: number): void {
@@ -178,28 +190,53 @@ export class Screen {
     return this.shown.nameOf(user) ?? "Participant";
   }
 
-  /** Les arrivées et les départs, pour le lecteur d'écran. Pas la prise de parole. */
-  private announce(inCall: boolean): void {
+  /** Les arrivées, les départs et les partages d'écran, pour le lecteur d'écran. Pas la prise de parole. */
+  private announce(inCall: boolean, shared: string[]): void {
     if (!inCall) {
       this.here = undefined;
+      this.shares.clear();
       return;
     }
     const now = new Map(this.others().map((member) => [`${member.userId} ${member.deviceId}`, this.nameOf(member.userId!)]));
+    const said: string[] = [];
     // La première liste est celle qu'on trouve en entrant.
     if (this.here) {
       const before = this.here;
-      const said = [
+      said.push(
         ...[...now].filter(([key]) => !before.has(key)).map(([, name]) => `${name} a rejoint l’appel.`),
         ...[...before].filter(([key]) => !now.has(key)).map(([, name]) => `${name} a quitté l’appel.`),
-      ].join(" ");
-      if (said) this.text("announce", said);
+      );
     }
     this.here = now;
+    said.push(...shared);
+    if (said.length) this.text("announce", said.join(" "));
   }
 
-  private renderTiles(inCall: boolean): void {
+  /**
+   * Un écran montré pour la première fois commence à être partagé. Il cesse quand sa piste
+   * disparaît, et non quand on le cache : la vignette de la personne dit alors pourquoi.
+   */
+  private announced(shown: Map<string, string>, published: Set<string>): string[] {
+    const said: string[] = [];
+    for (const [identity, name] of shown) {
+      if (!this.shares.has(identity)) said.push(`${name} partage son écran.`);
+      this.shares.set(identity, name);
+    }
+    for (const [identity, name] of this.shares) {
+      if (published.has(identity)) continue;
+      said.push(`${name} ne partage plus son écran.`);
+      this.shares.delete(identity);
+    }
+    return said;
+  }
+
+  /** Rend ce qu'il y a à annoncer des partages d'écran. */
+  private renderTiles(inCall: boolean): string[] {
     const room = inCall ? this.call.room : undefined;
     const present = new Set<string>();
+    const screens = new Set<string>();
+    const shown = new Map<string, string>();
+    const published = new Set<string>();
     let mine: string | undefined;
     if (room?.localParticipant.identity) {
       const local = room.localParticipant;
@@ -240,16 +277,51 @@ export class Screen {
       }
       // Rien ne se joue d'un participant dont on dit ne rien voir ni entendre.
       this.tile(identity, tile, tile.masked ? undefined : participant, mine);
+      if (!participant || !sharing(participant)) continue;
+      published.add(identity);
+      // L'écran, lui, attend la clé : sans elle, il n'a pas même de vignette.
+      if (tile.masked || !known || unencrypted(participant)) continue;
+      for (const key of this.screenTiles(identity, name, participant)) {
+        screens.add(key);
+        shown.set(identity, name);
+      }
     }
-    for (const [identity, tile] of this.tiles) {
-      if (present.has(identity)) continue;
-      tile.querySelectorAll<HTMLMediaElement>("video, audio").forEach((element) => this.drop(element));
-      tile.remove();
-      this.tiles.delete(identity);
-    }
+    this.prune(this.tiles, present);
+    this.prune(this.screens, screens);
     const list = this.page.getElementById("participants")!;
     const count = this.tiles.size;
     list.dataset.n = count <= 2 ? String(count) : count <= 4 ? "4" : "12";
+    // Sans salle, pendant une reconnexion, on ne sait rien des partages.
+    return room ? this.announced(shown, published) : [];
+  }
+
+  /** Une vignette par écran que ce participant partage ; le son va à la première. */
+  private screenTiles(identity: string, name: string, participant: Participant): string[] {
+    const publications = [...participant.trackPublications.values()].filter(ofScreen);
+    const videos = publications.filter((one) => one.source === Track.Source.ScreenShare && one.track && !one.isMuted);
+    const sounds = publications.filter((one) => one.source === Track.Source.ScreenShareAudio);
+    return videos.map((video, index) => {
+      const key = `${identity} ${video.track!.sid}`;
+      const wanted = index ? [video] : [video, ...sounds];
+      let tile = this.screens.get(key);
+      if (!tile) {
+        tile = this.make("screens");
+        tile.classList.add("ecran");
+        this.screens.set(key, tile);
+      }
+      this.write(tile, { name: `Écran de ${name}`, initials: "" });
+      this.attach(tile, participant, wanted);
+      return key;
+    });
+  }
+
+  private prune(tiles: Map<string, HTMLLIElement>, present: Set<string>): void {
+    for (const [key, tile] of tiles) {
+      if (present.has(key)) continue;
+      tile.querySelectorAll<HTMLMediaElement>("video, audio").forEach((element) => this.drop(element));
+      tile.remove();
+      tiles.delete(key);
+    }
   }
 
   /** Le son et l'image d'un participant. */
@@ -273,12 +345,22 @@ export class Screen {
   private tile(identity: string, shown: Tile, participant?: Participant, mine?: string): void {
     let tile = this.tiles.get(identity);
     if (!tile) {
-      const model = this.page.querySelector<HTMLTemplateElement>("#tile")!;
-      tile = model.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
-      const last = mine ? this.tiles.get(mine) : undefined;
-      this.page.getElementById("participants")!.insertBefore(tile, last ?? null);
+      tile = this.make("participants", mine ? this.tiles.get(mine) : undefined);
       this.tiles.set(identity, tile);
     }
+    this.write(tile, shown);
+    const publications = [...(participant?.trackPublications.values() ?? [])];
+    this.attach(tile, participant, publications.filter((one) => !ofScreen(one)));
+  }
+
+  private make(list: "participants" | "screens", before?: HTMLLIElement): HTMLLIElement {
+    const model = this.page.querySelector<HTMLTemplateElement>("#tile")!;
+    const tile = model.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
+    this.page.getElementById(list)!.insertBefore(tile, before ?? null);
+    return tile;
+  }
+
+  private write(tile: HTMLElement, shown: Tile): void {
     const write = (selector: string, said: string) => {
       const element = tile.querySelector(selector)!;
       if (element.textContent !== said) element.textContent = said;
@@ -293,17 +375,13 @@ export class Screen {
     tile.querySelector(".coupe.camera")!.toggleAttribute("hidden", shown.camera !== false);
     tile.classList.toggle("parle", !!shown.speaking);
     tile.classList.toggle("masque", !!shown.masked);
-    this.attach(tile, participant);
-    tile.classList.toggle("video", !!tile.querySelector("video"));
   }
 
   /** Une piste en clair n'est jamais montrée ni jouée. */
-  private attach(tile: HTMLElement, participant?: Participant): void {
+  private attach(tile: HTMLElement, participant: Participant | undefined, publications: TrackPublication[]): void {
     const wanted =
       participant && !unencrypted(participant)
-        ? [...participant.trackPublications.values()].flatMap((publication) =>
-            publication.track && !publication.isMuted ? [publication.track] : [],
-          )
+        ? publications.flatMap((publication) => (publication.track && !publication.isMuted ? [publication.track] : []))
         : [];
     const elements = [...tile.querySelectorAll<HTMLMediaElement>("video, audio")];
     for (const element of elements) {
@@ -319,6 +397,7 @@ export class Screen {
       if (participant!.isLocal) element.muted = true;
       tile.prepend(element);
     }
+    tile.classList.toggle("video", !!tile.querySelector("video"));
   }
 
   /**
