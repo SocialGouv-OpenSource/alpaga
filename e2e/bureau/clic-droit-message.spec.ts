@@ -57,6 +57,17 @@ test("sur le texte : le menu s'ouvre à l'endroit du clic, et rend le focus au m
   await expect(ligne).toBeFocused();
 });
 
+test("un choix sans fenêtre rend le focus au message, pas au bouton « ⋯ »", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const ligne = message(page, "séminaire de direction");
+  await clicDroit(page, texteDe(ligne));
+  await menu(page).getByRole("menuitem", { name: "Copier le texte" }).press("Enter");
+  await expect(menu(page)).toBeHidden();
+  // Le temps que le focus aurait été rendu au bouton, une image plus tard.
+  await page.evaluate(() => new Promise((fin) => requestAnimationFrame(() => requestAnimationFrame(fin))));
+  await expect(ligne).toBeFocused();
+});
+
 test("une fenêtre ouverte depuis ce menu rend le focus au message", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const ligne = message(page, "séminaire de direction");
