@@ -365,6 +365,11 @@ html.mobile .msg-state.failed .btn-link {
   width: 30px;
   height: 30px;
 }
+/* Message à la suite qui commence par un bloc de code : la barre monte, pour laisser libre le
+   « Copier » du bloc (#2015). */
+.msg.grouped:has(.md > .md-code:first-child) > .acts {
+  top: -32px;
+}
 /* Premier message après le repère « Nouveaux messages » (#358) : sa barre reste dans le
    message, sans cacher l'étiquette du repère. */
 .new-line + .msg .acts {
