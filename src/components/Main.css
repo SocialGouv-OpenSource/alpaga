@@ -9,6 +9,7 @@
   min-height: 0;
 }
 .head {
+  position: relative;
   flex: none;
   height: 64px;
   border-bottom: 1px solid var(--line);
@@ -27,6 +28,57 @@
 .head-topic {
   font-size: 13px;
   color: var(--muted);
+}
+.head-topic > .ellipsis {
+  display: block;
+}
+/* Personne ou canal cité dans la description : son nom est isolé du texte, comme dans un
+   message (#333). */
+.head .pill {
+  unicode-bidi: isolate;
+}
+/* Description trop longue pour la ligne (#2006) : un bouton l’ouvre en entier sous l’en-tête. */
+.head-topic-more {
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.head-topic-more:hover {
+  color: var(--text-2);
+}
+.head-topic-more .icon {
+  flex: none;
+  transform: rotate(90deg);
+}
+.head-topic-full {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 14px;
+  z-index: 20;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(640px, calc(100% - 28px));
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: 0 12px 32px rgba(15, 22, 36, 0.22);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
 }
 /* Nom du canal, bouton du menu du canal. */
 .head-menu {

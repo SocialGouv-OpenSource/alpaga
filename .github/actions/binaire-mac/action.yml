@@ -35,6 +35,13 @@ runs:
         echo "$MACHINE, $RUNNER_NAME, macOS $(sw_vers -productVersion), $(xcodebuild -version | sed -n 1p), tentative $GITHUB_RUN_ATTEMPT" |
           tee "binaires-mac/$CIBLE/machine.txt"
 
+    # Posée par le job, avant cette action, sur un tag seulement (#1698).
+    - name: L'adresse des rapports est dans l'app
+      shell: bash
+      env:
+        CIBLE: ${{ inputs.cible }}
+      run: outils/adresse-rapports.sh verifier "binaires-mac/$CIBLE/alpaga"
+
     # « overwrite » : une machine peut se perdre après l'envoi. Le binaire du secours prend alors la
     # place du sien, et il n'en reste qu'un par architecture.
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -145,6 +145,11 @@ impl Message {
             && self.kind != "redacted"
     }
 
+    /// Un message que le serveur a refusé, encore sur cet appareil (#1997).
+    pub fn en_echec(&self) -> bool {
+        self.send_state.as_deref() == Some("failed")
+    }
+
     /// Un sondage encore ouvert (#948).
     pub fn votable(&self) -> bool {
         self.event_id.is_some() && self.poll.as_ref().is_some_and(|s| !s.ended && !s.answers.is_empty())

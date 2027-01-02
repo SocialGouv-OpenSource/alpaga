@@ -30,15 +30,52 @@ test("un message programmé attend dans sa liste ; on le modifie, puis on l'envo
   await expect(saisie(page)).toBeFocused();
   await expect(programmes).toHaveCount(0);
 
-  // Une date passée ne se choisit pas ; une date à venir, si.
+  // Une date passée ne se choisit pas, et la fenêtre dit pourquoi (#1985) ; une date à venir, si.
   await plusTard.click();
   const heure = fenetre(page).getByLabel("Une autre heure");
   await heure.fill("2020-01-01T09:00");
-  await expect(fenetre(page).getByRole("button", { name: "Programmer" })).toBeDisabled();
+  await fenetre(page).getByRole("button", { name: "Programmer" }).click();
+  await expect(fenetre(page).getByRole("alert")).toHaveText("Choisissez une heure à venir.");
+  await expect(heure).toHaveAccessibleDescription("Choisissez une heure à venir.");
+  await expect(heure).toHaveAttribute("aria-invalid", "true");
   await heure.fill("2096-01-02T10:30");
+  await expect(fenetre(page).getByRole("alert")).toHaveCount(0);
+  await expect(heure).not.toHaveAttribute("aria-invalid");
   await fenetre(page).getByRole("button", { name: "Programmer" }).click();
   // Le panneau est resté ouvert.
   await panneau(page).getByRole("button", { name: "Envoyer maintenant" }).click();
   await expect(page.getByRole("main").locator(".msg[data-id]").last()).toContainText("Le compte rendu est prêt.");
   await expect(programmes).toHaveCount(0);
+});
+
+test("supprimer puis envoyer au clavier : un second Entrée ne touche pas le message voisin (#1982)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  for (const texte of ["Premier point.", "Deuxième point.", "Troisième point."]) {
+    await saisie(page).fill(texte);
+    await page.getByRole("button", { name: "Envoyer plus tard" }).click();
+    await fenetre(page).getByRole("button", { name: "Demain à 9 h" }).click();
+    await expect(fenetre(page)).toBeHidden();
+  }
+  await canaux(page).getByRole("button", { name: "Programmés" }).click();
+  const attente = panneau(page).getByRole("listitem");
+  const premier = attente.filter({ hasText: "Premier point." });
+  const deuxieme = attente.filter({ hasText: "Deuxième point." });
+  const troisieme = attente.filter({ hasText: "Troisième point." });
+
+  // Le focus va au message voisin, pas à son « Envoyer maintenant ».
+  await premier.getByRole("button", { name: "Supprimer" }).press("Enter");
+  await expect(premier).toHaveCount(0);
+  await expect(deuxieme).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  await deuxieme.getByRole("button", { name: "Envoyer maintenant" }).press("Enter");
+  await expect(page.getByRole("main").locator(".msg[data-id]").last()).toContainText("Deuxième point.");
+  await expect(troisieme).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  // Le dernier laisse le focus au titre du panneau.
+  await expect(attente).toHaveCount(1);
+  await troisieme.getByRole("button", { name: "Supprimer" }).press("Enter");
+  await expect(panneau(page).getByRole("heading", { name: "Messages programmés" })).toBeFocused();
+  await expect(page.getByRole("main").locator(".msg[data-id]").last()).toContainText("Deuxième point.");
 });

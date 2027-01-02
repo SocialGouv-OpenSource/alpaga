@@ -31,7 +31,12 @@ test("à 320 px, « Programmer » tient dans la fenêtre du rappel", async ({ pa
   await message.hover();
   await message.getByRole("button", { name: "Plus d’actions" }).click();
   await page.getByRole("menuitem", { name: "Me le rappeler…" }).click();
-  await expect(page.getByRole("dialog", { name: "Me le rappeler" })).toBeVisible();
+  const fenetre = page.getByRole("dialog", { name: "Me le rappeler" });
+  // Entrée dans le champ vaut « Programmer », et le refus tient aussi dans la fenêtre (#1985).
+  const heure = fenetre.getByLabel("Une autre heure");
+  await heure.fill("2020-01-01T09:00");
+  await heure.press("Enter");
+  await expect(fenetre.getByRole("alert")).toHaveText("Choisissez une heure à venir.");
   await page.setViewportSize({ width: 320, height: 640 });
   await expect.poll(() => sortis(page)).toEqual([]);
 });

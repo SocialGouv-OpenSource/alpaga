@@ -14,6 +14,7 @@ import { focusChannelList, focusComposer, pickFilesForComposer } from "./lib/foc
 import { stepHistory, useChannelHistory } from "./lib/history";
 import { useHoverBarEscape } from "./lib/hoverbar";
 import type { SessionState } from "./lib/types";
+import { stepZone } from "./lib/zones";
 import {
   closeModal,
   digestAsksBeforeLeaving,
@@ -72,6 +73,11 @@ function useShortcuts() {
           stepChannel(e.key === "ArrowDown" ? 1 : -1, e.shiftKey);
           return;
         }
+      }
+      // Zone suivante ou précédente (#1921) : F6 et Maj F6, comme dans les apps de Windows.
+      if (e.key === "F6" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (stepZone(e.shiftKey ? -1 : 1)) e.preventDefault();
+        return;
       }
       // Raccourcis de Mattermost (#740), hors des fenêtres : ⌘. ferme ou rouvre le panneau de
       // droite, ⌘⇧L revient à la zone de saisie, ⌘[ et ⌘] (Alt ← et Alt → ailleurs) vont au

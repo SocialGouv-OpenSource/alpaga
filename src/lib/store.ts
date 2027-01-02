@@ -252,6 +252,8 @@ export type Modal =
   | "send-later"
   /** Renvoyer un message programmé peut-être déjà parti : `resending` (#1776). */
   | "send-again"
+  /** Se déconnecter alors que des messages programmés attendent : ils seraient perdus (#1912). */
+  | "logout"
   /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
   | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
@@ -445,6 +447,11 @@ export interface State {
   drafts: Record<string, string>;
   /** Heure de la dernière frappe de chaque brouillon de la session (#662). */
   draftTimes: Record<string, number>;
+  /**
+   * Zones de saisie dont le texte reprend un message programmé peut-être déjà parti (#1962). Comme
+   * la réponse citée, ce rappel ne survit pas à un redémarrage.
+   */
+  maybeSent: Record<string, true>;
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
@@ -490,7 +497,7 @@ export interface State {
   /** Message programmé peut-être déjà parti, dont on confirme le renvoi. */
   resending: Scheduled | null;
   /** Message dont on choisit l’heure du rappel (#661). */
-  remindTarget: { roomId: string; threadRoot: string | null; m: Message } | null;
+  remindTarget: Omit<Reminder, "at" | "due"> | null;
   /** La Synthèse (#1022), telle que le moteur la connaît. */
   digest: DigestState;
   /** Échec du dernier « Actualiser » de la Synthèse, gardé à l’écran jusqu’à l’exécution suivante. */
@@ -884,6 +891,7 @@ let state: State = {
   collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   draftTimes: {},
+  maybeSent: {},
   editing: {},
   replying: {},
   deleting: null,
@@ -1810,6 +1818,7 @@ function emptyAccount(): Partial<State> {
     collapsed: {},
     drafts: {},
     draftTimes: {},
+    maybeSent: {},
     editing: {},
     replying: {},
     deleting: null,
@@ -2214,7 +2223,7 @@ async function bind() {
     savedMessages: onSavedMessages,
     recentMentions: (mentionLog) => setState({ mentionLog }),
     searchIndex: (searchIndex) => setState({ searchIndex }),
-    reminders: (reminders) => setState({ reminders }),
+    reminders: setReminders,
     reminderDue: onReminderDue,
     scheduledMessages: (scheduled) => setState({ scheduled }),
     notificationSound: onNotificationSound,
@@ -2368,6 +2377,17 @@ function onReminderDue(reminder: Reminder) {
   dueReminders.set(reminder.roomId, reminder);
 }
 
+/**
+ * La liste du moteur. Un rappel retiré ou reporté (#2004) n’attend plus le clic sur sa bannière :
+ * sans cela, la bannière suivante du même canal mènerait encore à lui.
+ */
+function setReminders(reminders: Reminder[]) {
+  for (const [roomId, { key }] of dueReminders) {
+    if (!reminders.some((r) => r.key === key && r.due)) dueReminders.delete(roomId);
+  }
+  setState({ reminders });
+}
+
 function loadReminders() {
   const target = backend;
   Promise.resolve()
@@ -2383,44 +2403,55 @@ function loadReminders() {
 /** « Me le rappeler… » : la fenêtre des heures, pour ce message. */
 export function askReminder(roomId: string, threadRoot: string | null, m: Message) {
   if (!m.eventId) return;
-  setState({ remindTarget: { roomId, threadRoot, m }, modal: "remind" });
-}
-
-/** Programme le rappel du message choisi, à `at` (ms). */
-export async function addReminder(at: number) {
-  const target = state.remindTarget;
-  if (!target?.m.eventId) return;
-  const channel = channelById(state, target.roomId);
-  const { m } = target;
-  const reminder: Reminder = {
-    key: m.eventId!,
-    roomId: target.roomId,
+  const channel = channelById(state, roomId);
+  const remindTarget = {
+    key: m.eventId,
+    roomId,
     roomName: channel ? channelTitle(channel) : "",
-    threadRoot: target.threadRoot,
+    threadRoot,
     sender: m.sender,
     senderName: m.senderName,
     senderAvatar: m.senderAvatar,
     body: quotePreview(m.body),
     ts: m.ts,
-    at,
   };
+  setState({ remindTarget, modal: "remind" });
+}
+
+/** « Reporter… » (#2004) : la même fenêtre, pour un rappel échu ou à venir. */
+export function postponeReminder({ at: _at, due: _due, ...remindTarget }: Reminder) {
+  setState({ remindTarget, modal: "remind" });
+}
+
+/** Programme le rappel du message choisi, à `at` (ms), ou le reporte s’il en avait un. */
+export async function addReminder(at: number) {
+  const target = state.remindTarget;
+  if (!target) return;
+  const known = state.reminders.some((r) => r.key === target.key);
   setState({ remindTarget: null, modal: null });
   try {
-    setState({ reminders: await backend.reminderAdd(reminder) });
-    announce(`Rappel programmé ${reminderWhen(at)}.`);
+    setReminders(await backend.reminderAdd({ ...target, at }));
+    announce(`Rappel ${known ? "reporté" : "programmé"} ${reminderWhen(at)}.`);
   } catch (e) {
     notify(errorText(e));
   }
 }
 
 export async function removeReminder(key: string) {
+  const due = isDue(key);
   try {
-    setState({ reminders: await backend.reminderRemove(key) });
-    announce("Rappel annulé.");
+    setReminders(await backend.reminderRemove(key));
+    announce(due ? "Rappel retiré." : "Rappel annulé.");
   } catch (e) {
     notify(errorText(e));
   }
 }
+
+/** Ce message a un rappel échu (#2004), encore dans la liste. */
+const isDue = (key: string) => state.reminders.some((r) => r.key === key && r.due);
+
+/** Combien de rappels échus attendent qu’on les ouvre ou les retire (#2004). */
+export const dueCount = (list: Reminder[]) => list.filter((r) => r.due).length;
 
 /** « à 15:30 », « demain à 09:00 », « le 23 décembre à 09:00 » : l’heure d’un rappel. */
 export function reminderWhen(at: number, now = Date.now()): string {
@@ -2432,12 +2463,27 @@ export function reminderWhen(at: number, now = Date.now()): string {
   return `le ${new Date(at).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })} à ${formatTime(at)}`;
 }
 
-/** Ouvre le message d’un rappel : son canal ou son fil, et le message en vue, signalé. */
+/**
+ * Ouvre le message d’un rappel : son canal ou son fil, et le message en vue, signalé. Échu, le
+ * rappel a fini son travail : il quitte la liste (#2004), une fois le message à l’écran seulement.
+ */
 export async function openReminder(reminder: Reminder) {
+  // Ouvert depuis la liste, il n’attend plus le clic sur sa bannière.
+  if (dueReminders.get(reminder.roomId)?.key === reminder.key) dueReminders.delete(reminder.roomId);
   // La bannière peut être touchée sous une fenêtre ouverte : ouvrir le canal la ferme.
   if (!reminder.threadRoot) await openChannel(reminder.roomId, true, true);
   // Même hors de ce qui est chargé, et avec le focus (#1466).
-  await goToMessage(reminder.roomId, reminder.key, reminder.threadRoot);
+  await goToMessage(reminder.roomId, reminder.key, reminder.threadRoot, () => void forgetDue(reminder.key));
+}
+
+/** Retire un rappel échu dont le message vient d’être montré. Reporté entre-temps, il n’est plus échu : on le garde. */
+async function forgetDue(key: string) {
+  if (!isDue(key)) return;
+  try {
+    setReminders(await backend.reminderRemove(key));
+  } catch (e) {
+    console.warn("rappel échu non retiré :", errorText(e));
+  }
 }
 
 // ---------------------------------------------------------------- envoyer plus tard (#1776)
@@ -2520,6 +2566,7 @@ export async function scheduleMessage(at: number, confirmed = false): Promise<vo
 export async function removeScheduled(key: string) {
   try {
     setState({ scheduled: await backend.scheduledRemove(key) });
+    announce("Message programmé supprimé.");
   } catch (e) {
     notify(errorText(e));
   }
@@ -2589,6 +2636,8 @@ export async function editScheduled(message: Scheduled): Promise<boolean> {
   // Le brouillon gardé d’abord : lu après, il serait écarté par le texte repris.
   await draftPlaces.get(key)?.loaded;
   if (account() !== author) return false;
+  // Relu ici : le moteur a pu l’essayer pendant l’ouverture du canal.
+  const { fate } = state.scheduled.find((m) => m.key === message.key) ?? message;
   try {
     // Retiré avant d’être montré : il ne peut plus partir pendant qu’on le modifie.
     setState({ scheduled: await backend.scheduledRemove(message.key) });
@@ -2597,7 +2646,7 @@ export async function editScheduled(message: Scheduled): Promise<boolean> {
     return false;
   }
   const { text, refs } = editableMentions(message.text, message.html);
-  giveBack(author, key, text, refs);
+  giveBack(author, key, text, refs, fate === "doubtful");
   const quoted = message.reply;
   if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
   return true;
@@ -3669,6 +3718,18 @@ export function cancelVerification() {
 /** « Quitter Alpaga » (#557), depuis le menu du compte ou Ctrl+Q sous Windows et Linux. */
 export const quitApp = () => void backend.quit().catch(() => {});
 
+/** « Se déconnecter » : des messages programmés s’effaceraient avec le compte, on demande d’abord (#1912). */
+export function askLogout() {
+  if (state.scheduled.length) setState({ modal: "logout" });
+  else void logout();
+}
+
+/** « Voir les messages », depuis cette question : leur panneau, même s’il est déjà ouvert. */
+export function showScheduled() {
+  closeModal();
+  if (state.rhs?.kind !== "scheduled") openPanel("scheduled");
+}
+
 export async function logout() {
   if (state.mode === "demo") {
     if (isTauri()) {
@@ -4066,9 +4127,15 @@ export function toggleSection(id: string) {
 export function setDraft(key: string, value: string) {
   setState((s) => {
     const draftTimes = { ...s.draftTimes };
-    if (value.trim()) draftTimes[key] = Date.now();
-    else delete draftTimes[key];
-    return { drafts: { ...s.drafts, [key]: value }, draftTimes };
+    const drafts = { ...s.drafts, [key]: value };
+    if (value.trim()) {
+      draftTimes[key] = Date.now();
+      return { drafts, draftTimes };
+    }
+    delete draftTimes[key];
+    // Envoyé ou effacé : plus rien à rappeler (#1962).
+    const { [key]: _gone, ...maybeSent } = s.maybeSent;
+    return { drafts, draftTimes, maybeSent };
   });
   keepDraft(key);
   schedulePreview(key, value);
@@ -4257,15 +4324,17 @@ function putBack(kept: string, draft: string, text: string) {
 /**
  * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
  * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
- * Plusieurs refus de suite reviennent dans l’ordre des messages.
+ * Plusieurs refus de suite reviennent dans l’ordre des messages. Avec `maybeSent`, la zone de
+ * saisie rappelle que ce texte est peut-être déjà parti (#1962).
  */
-function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
+function giveBack(author: string | null, key: string, text: string, refs: MentionRef[], maybeSent = false) {
   if (account() !== author) return;
   const draft = state.drafts[key] ?? "";
   const { from, head, next } = putBack(givenBack.get(key) ?? "", draft, text);
   keepCaret(key, draft, next, from);
   setDraft(key, next);
   setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+  if (maybeSent) setState((s) => ({ maybeSent: { ...s.maybeSent, [key]: true } }));
   givenBack.set(key, head);
 }
 
@@ -4405,6 +4474,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   // aussi, le seul autre texte qu’une commande envoie dans ce canal.
   const shown = written === null && parsed.kind === "command" ? (parsed.command.name === "me" ? parsed.arg : "") : text;
   if (!confirmed && asksRoomNotice(roomId, threadRoot, shown, body)) return;
+  // Refusé, le texte revient avec son rappel (#1962).
+  const maybeSent = !!state.maybeSent[key];
   if (written === null && parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
     // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
@@ -4415,7 +4486,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs).catch(errorText);
     release(failure === null);
     if (failure !== null) {
-      giveBack(author, key, body, refs);
+      giveBack(author, key, body, refs, maybeSent);
       if (failure) notify(failure);
     }
     return;
@@ -4457,7 +4528,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     release?.(false);
-    if (typed) giveBack(author, key, typed, refs);
+    if (typed) giveBack(author, key, typed, refs, maybeSent);
     const quoted = reply;
     if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
@@ -4556,7 +4627,8 @@ async function runCommand(
     case "me":
       if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
       try {
-        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, arg));
+        const { markdown, mentions } = withMentions(arg, refs);
+        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, markdown, mentions));
         return null;
       } catch (e) {
         return `Message non envoyé : ${errorText(e)}`;
@@ -5239,7 +5311,13 @@ async function answered(roomId: string): Promise<boolean> {
  * réponse. Déjà chargé, il est montré tout de suite ; sinon, au bureau, le moteur ouvre le canal
  * centré sur lui, et « Aller aux messages récents » ramène au direct.
  */
-export async function goToMessage(roomId: string, eventId: string, threadRoot: string | null = null) {
+export async function goToMessage(
+  roomId: string,
+  eventId: string,
+  threadRoot: string | null = null,
+  /** Le message est à l’écran (#2004) : pas appelé s’il reste introuvable. */
+  onShown?: () => void,
+) {
   // Au téléphone, « Enregistrés », « Rappels », « Épinglés » ou un fil ouvert sont des couches
   // par-dessus le canal : on les referme, sinon le message s’ouvre dessous, sans rien montrer
   // (#1538). Vers un fil, il prend leur place. Au bureau, le panneau reste ouvert.
@@ -5248,7 +5326,7 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   // canal affiché, qui peut être un autre (#1841).
   const rhs = state.rhs;
   const inPanel = !IS_MOBILE && rhs?.kind === "thread" && rhs.roomId === roomId && rhs.rootId === threadRoot;
-  if (inPanel) return showMessage(eventId, true);
+  if (inPanel) return showMessage(eventId, true, onShown);
   if (threadRoot) await openThread(roomId, threadRoot);
   else if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
   if (!threadRoot && !(await answered(roomId))) return;
@@ -5266,7 +5344,7 @@ export async function goToMessage(roomId: string, eventId: string, threadRoot: s
   }
   // Quitté entre-temps : rien à chercher dans le nouveau canal (#1555).
   if (state.channelId !== roomId) return;
-  showMessage(eventId, threadRoot !== null);
+  showMessage(eventId, threadRoot !== null, onShown);
 }
 
 // --------------------------------------------------- le message visé par un lien (#1814)
@@ -5358,7 +5436,7 @@ function unfold(message: HTMLElement) {
  * panneau : `inThread` dit lequel on veut. Sans cela, celui du panneau serait pris pour l’autre
  * tant que le canal se charge (#1673).
  */
-function showMessage(eventId: string, inThread = false) {
+function showMessage(eventId: string, inThread = false, onShown?: () => void) {
   let tries = 0;
   const look = () => {
     const wanted = `.msg[data-event-id="${CSS.escape(eventId)}"]`;
@@ -5371,6 +5449,7 @@ function showMessage(eventId: string, inThread = false) {
       el.focus({ preventScroll: true });
       el.classList.add("found");
       window.setTimeout(() => el.classList.remove("found"), 2000);
+      onShown?.();
     } else if (++tries < 100) window.setTimeout(look, 50);
   };
   window.setTimeout(look, 50);

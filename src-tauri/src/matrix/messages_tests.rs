@@ -37,14 +37,14 @@ const MINE: &str = "$message-a-moi";
 const THEIRS: &str = "$message-d-un-autre";
 
 /// Le salon tel que le serveur l'envoie à la synchronisation : création, les
-/// deux membres, puis les deux messages.
-fn sync_response() -> Value {
+/// deux membres, puis les deux messages. `mine` : le type de celui de l'utilisateur.
+fn sync_response(mine: &str) -> Value {
     let me = user_id();
     let state = |kind: &str, key: &str, sender: &str, id: &str, ts: u64, content: Value| json!({ "type": kind, "state_key": key, "sender": sender, "event_id": id, "origin_server_ts": ts, "content": content });
-    let message = |sender: &str, id: &str, ts: u64, body: &str| {
+    let message = |sender: &str, id: &str, ts: u64, msgtype: &str, body: &str| {
         json!({
             "type": "m.room.message", "sender": sender, "event_id": id, "origin_server_ts": ts,
-            "content": { "msgtype": "m.text", "body": body },
+            "content": { "msgtype": msgtype, "body": body },
         })
     };
     json!({
@@ -56,7 +56,7 @@ fn sync_response() -> Value {
                 state("m.room.member", &me, &me, "$arrivee-moi", 3, json!({ "membership": "join" })),
             ] },
             "timeline": {
-                "events": [message(&me, MINE, 4, "Bonjour"), message(OTHER, THEIRS, 5, "Salut")],
+                "events": [message(&me, MINE, 4, mine, "Bonjour"), message(OTHER, THEIRS, 5, "m.text", "Salut")],
                 "limited": false,
                 "prev_batch": "p0",
             },
@@ -72,6 +72,11 @@ fn sync_response() -> Value {
 /// d'événements au bout de 5 s : sur une machine lente, avant que la timeline
 /// montre les messages, qui ne reviendraient plus (#1298).
 pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
+    session_with_mine(server, "m.text").await
+}
+
+/// La même, où le message de l'utilisateur est du type `mine`.
+async fn session_with_mine(server: &MatrixMockServer, mine: &str) -> Bench {
     server.mock_versions().ok().mount().await;
     // Salon non chiffré : la file d'envoi le vérifie auprès du serveur.
     server.mock_room_state_encryption().plain().mount().await;
@@ -86,7 +91,7 @@ pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
     let client = bench.service.client().await.unwrap();
     let _sync = Mock::given(method("GET"))
         .and(path("/_matrix/client/v3/sync"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(sync_response()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(sync_response(mine)))
         .mount_as_scoped(server.server())
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
@@ -184,10 +189,37 @@ async fn modification_d_un_message() {
     assert_eq!(segment_after(path, "rooms"), ROOM);
     assert_eq!(edit["m.relates_to"], json!({ "rel_type": "m.replace", "event_id": MINE }), "{edit}");
     // Le nouveau texte, en Markdown comme à l'envoi.
-    let new_content = serde_json::to_value(RoomMessageEventContent::text_markdown("Bonjour à **tous**")).unwrap();
+    let mut new_content = serde_json::to_value(RoomMessageEventContent::text_markdown("Bonjour à **tous**")).unwrap();
+    // Personne de cité, et `m.mentions` le dit aux deux niveaux (#1843).
+    new_content["m.mentions"] = json!({});
     assert_eq!(edit["m.new_content"], new_content, "{edit}");
+    assert_eq!(edit["m.mentions"], json!({}), "{edit}");
     // Texte de repli pour les clients qui ne gèrent pas les modifications.
     assert_eq!(edit["body"], "* Bonjour à **tous**", "{edit}");
+}
+
+/// Une action (« /me ») modifiée reste une action (#1915), aussi pour les clients qui ne gèrent
+/// pas les modifications.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn modification_d_une_action() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$modification")).mount().await;
+    let bench = session_with_mine(&server, "m.emote").await;
+
+    let edit = |body: &str| bench.service.clone().edit_message(ROOM.into(), None, MINE.into(), body.into(), None);
+    edit("arrive dans **5 minutes**").await.unwrap();
+    edit("arrive dans 10 minutes").await.unwrap();
+    let sent = received(&server, "/send/m.room.message/", 2).await;
+    let mut new_content =
+        serde_json::to_value(RoomMessageEventContent::emote_markdown("arrive dans **5 minutes**")).unwrap();
+    new_content["m.mentions"] = json!({});
+    assert_eq!(sent[0].1["m.new_content"], new_content, "{}", sent[0].1);
+    // La seconde part de ce que la première a laissé à l'écran.
+    for (_, edit) in &sent {
+        assert_eq!(edit["m.relates_to"], json!({ "rel_type": "m.replace", "event_id": MINE }), "{edit}");
+        assert_eq!(edit["m.new_content"]["msgtype"], "m.emote", "{edit}");
+        assert_eq!(edit["msgtype"], "m.emote", "{edit}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -241,10 +273,10 @@ async fn envoi_avec_et_sans_mention() {
     let sent = received(&server, "/send/m.room.message/", 2).await;
     assert_eq!(sent.len(), 2, "{sent:?}");
 
-    // Sans mention : le contenu d'avant #139, Markdown tapé en texte brut.
-    let before = serde_json::to_value(RoomMessageEventContent::text_markdown("**Réunion** à 10 h")).unwrap();
+    // Sans mention : le contenu d'avant #139, Markdown tapé en texte brut, et `m.mentions` vide.
+    let mut before = serde_json::to_value(RoomMessageEventContent::text_markdown("**Réunion** à 10 h")).unwrap();
+    before["m.mentions"] = json!({});
     assert_eq!(sent[0].1, before);
-    assert!(sent[0].1.get("m.mentions").is_none(), "{}", sent[0].1);
 
     // Avec une mention : « @Nom » en texte brut, le lien dans le HTML, et la
     // personne dans `m.mentions`, qui déclenche sa notification.
@@ -431,7 +463,49 @@ async fn transfert_d_un_message() {
     assert_eq!(forwarded["body"], "Salut", "{forwarded}");
     assert_eq!(forwarded["msgtype"], "m.text", "{forwarded}");
     assert!(forwarded.get("m.relates_to").is_none(), "{forwarded}");
-    assert!(forwarded.get("m.mentions").is_none_or(|mentions| mentions == &json!({})), "{forwarded}");
+    assert_eq!(forwarded["m.mentions"], json!({}), "{forwarded}");
+}
+
+/// « @room » que personne n'a choisi comme mention (#1843) : dans du code, dans une action, ou tapé
+/// dans la réponse d'une bannière, qui passe aussi par `send_message` sans mention. `m.mentions`
+/// part vide : sans lui, les anciennes règles de notification préviendraient tout le canal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn room_non_choisi_ne_previent_personne() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$envoi")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    let message =
+        |body: &str| bench.service.clone().send_message(ROOM.into(), None, body.into(), None, Vec::new(), None);
+    message("Tapez `@room` pour prévenir tout le canal").await.unwrap();
+    message("@room je suis en retard").await.unwrap();
+    bench.service.clone().send_emote(ROOM.into(), None, "explique `@room`".into(), None).await.unwrap();
+
+    let sent = received(&server, "/send/m.room.message/", 3).await;
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    for (_, content) in &sent {
+        assert_eq!(content["m.mentions"], json!({}), "{content}");
+    }
+    assert_eq!(sent[2].1["msgtype"], "m.emote", "{}", sent[2].1);
+}
+
+/// Un signet ou une visio épinglés (#1843) : leur titre est du texte, même quand il contient « @room ».
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn titre_d_un_lien_epingle_ne_previent_personne() {
+    let server = mock_server().await;
+    server.mock_room_send().ok(event_id!("$lien")).mount().await;
+    let bench = session_with_room(&server).await;
+
+    for title in [Some("Règles de @room".to_owned()), None] {
+        // Seul l'envoi compte ici : ce serveur ne répond pas à l'épinglage qui le suit.
+        let _ = bench.service.pin_link(ROOM.into(), "https://exemple.fr/regles".into(), title, None).await;
+    }
+    let sent = received(&server, "/send/m.room.message/", 2).await;
+    let bodies: Vec<&Value> = sent.iter().map(|(_, content)| &content["body"]).collect();
+    assert_eq!(bodies, ["Règles de @room : https://exemple.fr/regles", "https://exemple.fr/regles"]);
+    for (_, content) in &sent {
+        assert_eq!(content["m.mentions"], json!({}), "{content}");
+    }
 }
 
 /// Refusé après coup (#1919) : le canal a pu être quitté, son fil ne dit plus rien. Le bandeau

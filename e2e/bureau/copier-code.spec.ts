@@ -23,7 +23,7 @@ test("« Copier le code » copie le bloc tel quel et le confirme (#893)", async 
   const copier = bloc.getByRole("button", { name: "Copier le code rust", exact: true });
 
   // Sans survol, les outils du bloc sont effacés ; au clavier, le focus les montre.
-  const outils = bloc.locator(".md-code-tools");
+  const outils = bloc.locator(".md-tools");
   await expect(outils).toHaveCSS("opacity", "0");
   await copier.focus();
   await expect(outils).toHaveCSS("opacity", "1");

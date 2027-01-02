@@ -169,7 +169,10 @@ fn une_action(
     texte: String,
 ) -> Envoi {
     let auteur = compte(&service);
-    let envoi = service.send_emote(room_id.clone(), thread_root.clone(), texte.clone());
+    // « @room » y vaut une mention, comme dans un message.
+    let (markdown, mentions) = citations::rendre(&texte, &[]);
+    let mentions = mentions.and_then(|m| serde_json::from_value(m).ok());
+    let envoi = service.send_emote(room_id.clone(), thread_root.clone(), markdown, mentions);
     Box::pin(async move {
         if let Err(e) = envoi.await {
             let texte = format!("/me {texte}");

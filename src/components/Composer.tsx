@@ -32,6 +32,7 @@ import { toggleReaction } from "../lib/reactions";
 import { nextLine } from "../lib/nextLine";
 import { insertion, inFence, linkPaste, richPaste } from "../lib/richPaste";
 import {
+  announce,
   askSendLater,
   canSendLater,
   addMention,
@@ -60,6 +61,7 @@ import { openSheet } from "../mobile/nav";
 import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { EmojiPicker } from "./EmojiPickerLazy";
 import {
+  IconAlert,
   IconAt,
   IconCheck,
   IconClip,
@@ -115,6 +117,21 @@ let formatOpen = false;
 /** Aucune mention : la même liste à chaque rendu. */
 const NO_MENTIONS: MentionRef[] = [];
 
+/**
+ * Fait défiler la zone de saisie jusqu’au curseur, s’il est sous le bord : le navigateur ne le fait
+ * pas pour un texte que l’app insère. Une copie de la zone mesure la hauteur du texte d’avant.
+ */
+function showCaret(el: HTMLTextAreaElement) {
+  const copy = el.cloneNode() as HTMLTextAreaElement;
+  copy.removeAttribute("id");
+  copy.value = el.value.slice(0, el.selectionEnd);
+  copy.style.cssText = `position: absolute; visibility: hidden; min-height: 0; height: 0; width: ${el.offsetWidth}px`;
+  el.after(copy);
+  const bottom = copy.scrollHeight;
+  copy.remove();
+  if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+}
+
 export function Composer({
   draftKey,
   label,
@@ -132,6 +149,7 @@ export function Composer({
   const editing = useStore((s) => (inPlace || IS_MOBILE ? s.editing[draftKey] : undefined));
   // Réponse citée en préparation (#603) : pas dans la modification sur place.
   const replying = useStore((s) => (inPlace ? undefined : s.replying[draftKey]));
+  const maybeSent = useStore((s) => !inPlace && !!s.maybeSent[draftKey]);
   /** Mentions choisies du brouillon, ou du message modifié : en étiquettes dans la zone (#552). */
   const mentionRefs = useStore((s) => (editing ? editing.mentions : s.mentionRefs[draftKey]) ?? NO_MENTIONS);
   const value = editing ? editing.text : draft;
@@ -407,6 +425,7 @@ export function Composer({
     // Un raccourci juste avant devient son emoji, comme devant un retour à la ligne tapé.
     const found = emoticons && next.start === caret ? emoticonBefore(el.value, caret) : null;
     retype(el, found?.start ?? next.start, next.end, (found?.emoji ?? "") + next.text);
+    showCaret(el);
     if (live && !editing) noteTyping(live, el.value);
     return true;
   };
@@ -918,6 +937,7 @@ export function Composer({
             </button>
           </div>
         )}
+        {maybeSent && !editing && <MaybeSentNotice key={`${draftKey}-maybe`} />}
         {roomId && (
           <AbsentNotice key={draftKey} roomId={roomId} text={value} refs={mentionRefs} onInvited={() => ref.current?.focus()} />
         )}
@@ -1170,6 +1190,19 @@ export function Composer({
       ) : (
         writers && writers.length > 0 && <TypingLine names={writers} />
       )}
+    </div>
+  );
+}
+
+const MAYBE_SENT = "Ce message est peut-être déjà parti. Vérifiez dans la conversation avant de l’envoyer.";
+
+/** Message programmé repris alors que son envoi est incertain (#1962) : « Modifier » ne fait pas oublier le doublon. */
+function MaybeSentNotice() {
+  useEffect(() => announce(MAYBE_SENT), []);
+  return (
+    <div className="composer-context composer-absent">
+      <IconAlert size={16} />
+      <span className="grow">{MAYBE_SENT}</span>
     </div>
   );
 }

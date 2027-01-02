@@ -35,7 +35,9 @@ import {
   installUpdate,
   invitePerson,
   joinChannel,
+  draftList,
   leaveChannel,
+  logout,
   loadIgnoredUsers,
   setUserIgnored,
   personName,
@@ -77,6 +79,7 @@ import {
   renameSection,
   resetNotificationSound,
   saveAutostart,
+  showScheduled,
   scheduleMessage,
   saveNotificationPrefs,
   saveRedList,
@@ -2762,6 +2765,7 @@ function OpenModal() {
   if (modal === "remind") return <RemindDialog />;
   if (modal === "send-later") return <SendLaterDialog />;
   if (modal === "send-again") return <SendAgainDialog />;
+  if (modal === "logout") return <LogoutDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "digest") return <DigestSetupDialog />;
@@ -2950,20 +2954,87 @@ function localInput(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * Un moment choisi, et son bouton : un rappel, un envoi, une date. Un moment refusé se dit sous le
+ * champ, annoncé et relié à lui ; le bouton n’est jamais grisé sans explication (#1985).
+ */
+function MomentForm({
+  type,
+  label,
+  action,
+  start,
+  bounds,
+  accepts,
+  refusal,
+  onChoose,
+}: {
+  type: "datetime-local" | "date";
+  label: string;
+  action: string;
+  start: () => string;
+  bounds: { min?: string; max?: string };
+  accepts: (at: number) => boolean;
+  refusal: string;
+  onChoose: (at: number) => void;
+}) {
+  const [value, setValue] = useState(start);
+  // Combien de refus de suite : chacun s’annonce, même le même.
+  const [refusals, setRefusals] = useState(0);
+  const id = useId();
+  return (
+    <>
+      <label className="label" htmlFor={`${id}-at`}>
+        {label}
+      </label>
+      <form
+        className="remind-custom"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const at = new Date(type === "date" ? `${value}T00:00` : value).getTime();
+          if (Number.isFinite(at) && accepts(at)) onChoose(at);
+          else setRefusals((n) => n + 1);
+        }}
+      >
+        <input
+          id={`${id}-at`}
+          className="field"
+          type={type}
+          autoComplete="off"
+          value={value}
+          {...bounds}
+          aria-invalid={refusals > 0 || undefined}
+          aria-describedby={refusals > 0 ? `${id}-error` : undefined}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setRefusals(0);
+          }}
+        />
+        <button type="submit" className="btn btn-primary">
+          {action}
+        </button>
+        {refusals > 0 && (
+          <p key={refusals} id={`${id}-error`} className="row-error" role="alert">
+            {refusal}
+          </p>
+        )}
+      </form>
+    </>
+  );
+}
+
+const TO_COME = "Choisissez une heure à venir.";
+
 /** « Me le rappeler » : l’heure, d’un clic, ou une heure choisie. */
 function RemindDialog() {
   const target = useStore((s) => s.remindTarget);
-  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
-  const id = useId();
   if (!target) return null;
-  const chosen = new Date(custom).getTime();
-  const valid = Number.isFinite(chosen) && chosen > Date.now();
   return (
     <Overlay label="Me le rappeler" top={56}>
       <div className="dialog">
         <DialogHead
           title="Me le rappeler"
-          sub={sentence`Une bannière vous ramènera au message de ${target.m.senderName}.`}
+          sub={sentence`Une bannière vous ramènera au message de ${target.senderName}.`}
         />
         <div className="dialog-body">
           <div className="quiet-choices" role="group" aria-label="Quand">
@@ -2979,23 +3050,16 @@ function RemindDialog() {
               </button>
             ))}
           </div>
-          <label className="label" htmlFor={`${id}-at`}>
-            Une autre heure
-          </label>
-          <div className="remind-custom">
-            <input
-              id={`${id}-at`}
-              className="field"
-              type="datetime-local"
-              autoComplete="off"
-              value={custom}
-              min={localInput(Date.now())}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void addReminder(chosen)}>
-              Programmer
-            </button>
-          </div>
+          <MomentForm
+            type="datetime-local"
+            label="Une autre heure"
+            action="Programmer"
+            start={() => localInput(Date.now() + 60 * 60_000)}
+            bounds={{ min: localInput(Date.now()) }}
+            accepts={(at) => at > Date.now()}
+            refusal={TO_COME}
+            onChoose={(at) => void addReminder(at)}
+          />
         </div>
       </div>
     </Overlay>
@@ -3006,11 +3070,7 @@ function RemindDialog() {
 
 /** « Envoyer plus tard » : l’heure, d’un clic, ou une heure choisie. C’est l’app qui envoie, et elle le dit. */
 function SendLaterDialog() {
-  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
-  const id = useId();
   const [tomorrow, monday] = [tomorrowAtNine(), mondayAtNine()];
-  const chosen = new Date(custom).getTime();
-  const valid = Number.isFinite(chosen) && chosen > Date.now();
   return (
     <Overlay label="Envoyer plus tard" top={56}>
       <div className="dialog">
@@ -3033,23 +3093,16 @@ function SendLaterDialog() {
               </button>
             )}
           </div>
-          <label className="label" htmlFor={`${id}-at`}>
-            Une autre heure
-          </label>
-          <div className="remind-custom">
-            <input
-              id={`${id}-at`}
-              className="field"
-              type="datetime-local"
-              autoComplete="off"
-              value={custom}
-              min={localInput(Date.now())}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void scheduleMessage(chosen)}>
-              Programmer
-            </button>
-          </div>
+          <MomentForm
+            type="datetime-local"
+            label="Une autre heure"
+            action="Programmer"
+            start={() => localInput(Date.now() + 60 * 60_000)}
+            bounds={{ min: localInput(Date.now()) }}
+            accepts={(at) => at > Date.now()}
+            refusal={TO_COME}
+            onChoose={(at) => void scheduleMessage(at)}
+          />
         </div>
       </div>
     </Overlay>
@@ -3093,6 +3146,61 @@ function SendAgainDialog() {
   );
 }
 
+/** Se déconnecter efface les messages programmés (#1912), et avec eux les brouillons et les rappels. */
+function LogoutDialog() {
+  const count = useStore((s) => s.scheduled.length);
+  // Envoi en cours ou sans réponse claire : il est peut-être parti, comme le dit sa liste.
+  const maybe = useStore((s) => s.scheduled.filter(({ fate }) => fate === "sending" || fate === "retrying" || fate === "doubtful").length);
+  const drafts = useStore((s) => draftList(s).length);
+  const reminders = useStore((s) => s.reminders.length);
+  const demo = useStore((s) => s.mode === "demo");
+  const id = useId();
+  const others = [drafts && plural(drafts, "brouillon", "brouillons"), reminders && plural(reminders, "rappel", "rappels")];
+  const lost = frenchList(others.filter((other) => typeof other === "string"));
+  const kept = count - maybe;
+  const fates = [
+    kept && `${plural(kept, "message programmé ne partira pas", "messages programmés ne partiront pas")}.`,
+    maybe &&
+      `${kept ? plural(maybe, "autre est peut-être déjà parti", "autres sont peut-être déjà partis") : plural(maybe, "message programmé est peut-être déjà parti", "messages programmés sont peut-être déjà partis")} : vérifiez dans la conversation avant de ${maybe > 1 ? "les" : "le"} renvoyer.`,
+  ];
+  const text = count
+    ? `${fates.filter(Boolean).join(" ")} La déconnexion ${count > 1 ? "les efface" : "l’efface"} de cet appareil${lost && `, avec ${lost}`}.`
+    : `Vos messages programmés sont partis.${lost && ` La déconnexion efface ${lost} de cet appareil.`}`;
+  const leave = () => {
+    closeModal();
+    void logout();
+  };
+  return (
+    <Overlay label="Se déconnecter" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>{demo ? "Quitter la démo ?" : "Se déconnecter ?"}</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            {text}
+          </p>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          {count > 0 && (
+            <button type="button" className="btn btn-secondary" onClick={showScheduled}>
+              {count > 1 ? "Voir les messages" : "Voir le message"}
+            </button>
+          )}
+          <button type="button" className="btn btn-danger" onClick={leave}>
+            {demo ? "Quitter la démo" : "Se déconnecter"}
+          </button>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
 // ---------------------------------------------------------------- aller à une date (#968)
 
 /** Le même jour, `days` jours ou `months` mois plus tôt, à minuit. */
@@ -3119,15 +3227,11 @@ function localDay(ts: number): string {
 function GoToDateDialog() {
   const roomId = useStore((s) => s.modalRoom);
   const channel = useStore((s) => channelById(s, s.modalRoom));
-  const [custom, setCustom] = useState(() => localDay(Date.now()));
-  const id = useId();
   if (!roomId) return null;
   const go = (day: number) => {
     closeModal();
     void goToDate(roomId, day).then((failure) => failure && notify(failure));
   };
-  const chosen = new Date(`${custom}T00:00`).getTime();
-  const valid = Number.isFinite(chosen) && chosen <= Date.now();
   return (
     <Overlay label="Aller à une date" top={56}>
       <div className="dialog">
@@ -3149,29 +3253,16 @@ function GoToDateDialog() {
               </button>
             ))}
           </div>
-          <label className="label" htmlFor={`${id}-day`}>
-            Une autre date
-          </label>
-          <form
-            className="remind-custom"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (valid) go(chosen);
-            }}
-          >
-            <input
-              id={`${id}-day`}
-              className="field"
-              type="date"
-              autoComplete="off"
-              value={custom}
-              max={localDay(Date.now())}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary" disabled={!valid}>
-              Y aller
-            </button>
-          </form>
+          <MomentForm
+            type="date"
+            label="Une autre date"
+            action="Y aller"
+            start={() => localDay(Date.now())}
+            bounds={{ max: localDay(Date.now()) }}
+            accepts={(day) => day <= Date.now()}
+            refusal="Choisissez la date d’aujourd’hui ou une date passée."
+            onChoose={go}
+          />
         </div>
       </div>
     </Overlay>
@@ -4569,6 +4660,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ .", "Ctrl .")], "Fermer ou rouvrir le panneau de droite"],
       [[key("⌘ ⇧ L", "Ctrl Maj L")], "Revenir à la zone de saisie"],
       [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["F6", "Maj F6"], "Zone suivante, précédente : équipes, canaux, messages, saisie, panneau de droite"],
       [["↑", "↓"], "Dans la liste des canaux : passer d’une ligne à l’autre"],
       [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
     ],
@@ -4596,6 +4688,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [["Maj Tab"], "Depuis la zone de saisie : aller au dernier message"],
       [["↑", "↓"], "Passer d’un message à l’autre"],
       [["Tab"], "Entrer dans les actions du message"],
+      [["Maj F10"], "Ouvrir le menu du message choisi, comme un clic droit"],
       [["Échap"], "Revenir à la zone de saisie"],
       [[key("⌥ clic", "Alt clic")], "Sur un message : marquer comme non lu à partir de lui"],
     ],

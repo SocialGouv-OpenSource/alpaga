@@ -56,14 +56,21 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
     // Un refus arrivé après coup aussi, sans prendre la place de l'aide (#1949).
     let tardif = appli.tardifs.phrase().map(|phrase| Line::from(phrase.to_owned().red()));
     let place_du_tardif = tardif.as_ref().map_or(0, |t| repliees(t, frame.area().width).min(3));
-    let [titre, corps, refus, coupure, aide] = Layout::vertical([
+    // Une version plus récente se dit dans la liste (#1978).
+    let version = appli.phrase_de_version();
+    let place_de_la_version = version.as_ref().map_or(0, |v| repliees(v, frame.area().width).min(2));
+    let [titre, corps, publiee, refus, coupure, aide] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(place_de_la_version),
         Constraint::Length(place_du_tardif),
         Constraint::Length(place),
         Constraint::Length(bas),
     ])
     .areas(frame.area());
+    if let Some(version) = version {
+        frame.render_widget(Paragraph::new(version).wrap(Wrap { trim: false }), publiee);
+    }
     if let Some(tardif) = tardif {
         frame.render_widget(Paragraph::new(tardif).wrap(Wrap { trim: false }), refus);
     }
@@ -243,7 +250,12 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         fenetre_parcours(frame, parcours, appli.on_rejoint());
     } else if let Some(suppression) = &appli.suppression {
         let corps = extrait(&suppression.corps, 200).italic();
-        let lignes = vec![Line::from("Il disparaît pour tout le monde."), Line::from(""), Line::from(corps)];
+        let suite = if suppression.jamais_parti {
+            "Il n’est jamais parti : il disparaît de cet appareil."
+        } else {
+            "Il disparaît pour tout le monde."
+        };
+        let lignes = vec![Line::from(suite), Line::from(""), Line::from(corps)];
         let consigne = groupes(&["o : supprimer", "Une autre touche : annuler"]).bold();
         fenetre(frame, "Supprimer ce message ?", lignes, Line::from(consigne));
     } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
@@ -920,6 +932,11 @@ pub(crate) fn extrait(texte: &str, longueur: usize) -> String {
 /// (#932), les réactions rapides (#929), son fil.
 fn aide_du_message(appli: &Appli) -> String {
     let Some(message) = appli.en_main() else { return String::new() };
+    // Le clavier d'un Mac portable n'a pas de touche Suppr.
+    let supprimer = if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" };
+    if message.en_echec() {
+        return ["r : renvoyer", supprimer].join("   ");
+    }
     let mut touches = Vec::new();
     if appli.zone == Zone::Canal {
         touches.push("Entrée : son fil");
@@ -955,8 +972,7 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push("e : modifier");
     }
     if message.supprimable() {
-        // Le clavier d'un Mac portable n'a pas de touche Suppr.
-        touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
+        touches.push(supprimer);
     }
     if message.gardable() {
         touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
@@ -1029,6 +1045,59 @@ mod tests {
         terminal.draw(|frame| dessiner(frame, appli)).unwrap();
         let cases: Vec<&str> = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
         cases.chunks(120).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
+    }
+
+    /// Un message refusé (#1997) se renvoie ou se retire, dans un canal et dans un fil.
+    #[test]
+    fn message_en_echec() {
+        use crate::etat::Action;
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        for fil in [None, Some("$racine".to_owned())] {
+            let mut appli = Appli::new();
+            appli.session = Session::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                verified: true,
+                keys_missing: false,
+            };
+            appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+            appli.touche(KeyEvent::from(KeyCode::Enter));
+            let messages = |appli: &mut Appli, fil: &Option<String>, etat: Option<&str>| {
+                let timeline = serde_json::json!({"roomId": "!s", "threadRoot": fil, "items": [
+                    {"id": "r", "eventId": "$racine", "kind": "text", "body": "racine"},
+                    {"id": "m", "own": true, "kind": "text", "body": "Trop tard", "sendState": etat}]});
+                appli.recevoir("timeline", &timeline.to_string());
+            };
+            if fil.is_some() {
+                messages(&mut appli, &None, None);
+                appli.touche(KeyEvent::from(KeyCode::Up));
+                appli.touche(KeyEvent::from(KeyCode::Up));
+                appli.touche(KeyEvent::from(KeyCode::Enter));
+                assert_eq!(appli.zone, Zone::Fil);
+            }
+            messages(&mut appli, &fil, Some("failed"));
+            appli.touche(KeyEvent::from(KeyCode::Up));
+            let vu = ecran(&appli);
+            assert!(vu.contains("r : renvoyer") && vu.contains(": supprimer") && !vu.contains("son fil"), "{vu}");
+            let renvoi = Action::Renvoyer { room_id: "!s".into(), thread_root: fil.clone(), id: "m".into() };
+            assert_eq!(appli.touche(KeyEvent::from(KeyCode::Char('r'))), Some(renvoi));
+
+            appli.touche(KeyEvent::from(KeyCode::Delete));
+            let vu = ecran(&appli);
+            assert!(vu.contains("Il n’est jamais parti") && !vu.contains("tout le monde"), "{vu}");
+            let action = appli.touche(KeyEvent::from(KeyCode::Char('o')));
+            let Some(Action::Supprimer(retrait)) = action else { panic!("{action:?}") };
+            assert!(retrait.jamais_parti);
+            assert_eq!((retrait.event_id.as_str(), &retrait.thread_root), ("m", &fil));
+
+            // En train de partir, il n'y a rien à en faire : « r » s'écrit.
+            messages(&mut appli, &fil, Some("sending"));
+            assert_eq!(appli.touche(KeyEvent::from(KeyCode::Delete)), None);
+            assert!(appli.suppression.is_none());
+            appli.touche(KeyEvent::from(KeyCode::Char('r')));
+            assert_eq!(appli.brouillon, "r");
+        }
     }
 
     /// « f » n'est proposé que pour un fichier qui peut s'ouvrir (#1890).

@@ -58,6 +58,7 @@ use crate::{
     tardifs::{TARDIF, Tardifs},
     transferer::{Depuis, Destination, Transfert},
     trouve::Vise,
+    version::VERSION,
 };
 
 /// Les fils où l'on participe : l'événement du moteur, et la réponse à
@@ -256,6 +257,12 @@ pub enum Action {
     },
     /// Supprime un de ses messages, pour tout le monde (#932).
     Supprimer(Suppression),
+    /// Renvoie un message refusé par le serveur (#1997).
+    Renvoyer {
+        room_id: String,
+        thread_root: Option<String>,
+        id: String,
+    },
     /// Garde le brouillon d'un canal ou d'un fil ; vide, l'efface (#940).
     GarderBrouillon(Brouillon),
     /// Marque un canal comme non lu, ou comme lu (#942).
@@ -513,8 +520,11 @@ pub(crate) type Lieu = (String, Option<String>);
 pub struct Suppression {
     pub room_id: String,
     pub thread_root: Option<String>,
+    /// Celui du message ; jamais parti, celui de sa ligne.
     pub event_id: String,
     pub corps: String,
+    /// Refusé par le serveur, il se retire de cet appareil (#1997).
+    pub jamais_parti: bool,
 }
 
 /// Un refus du moteur ([`AVIS`]). Une modification refusée revient avec son
@@ -870,6 +880,8 @@ pub struct Appli {
     pub alertes: Option<Alertes>,
     /// Les rapports d'erreur, et leur fenêtre, ouverte par « r » (#1697).
     pub rapports: Rapports,
+    /// Le numéro d'une version plus récente que celle-ci (#1978).
+    pub version_publiee: Option<String>,
     /// « Ne pas déranger » (#949) : une mention ne sonne pas.
     pub silence: bool,
     /// Le terminal a le focus ; faux tant qu'il ne l'a pas dit, tous ne le disent pas.
@@ -962,6 +974,7 @@ impl Appli {
             attendu: None,
             alertes: None,
             rapports: Rapports::default(),
+            version_publiee: None,
             vote: None,
             adresses: None,
             copie: None,
@@ -1167,6 +1180,10 @@ impl Appli {
         }
         if nom == membres::ECRIVENT {
             self.ecrivent_recus(json);
+            return None;
+        }
+        if nom == VERSION {
+            self.version_recue(json);
             return None;
         }
         if nom == RAPPORTS {
@@ -2431,7 +2448,17 @@ impl Appli {
             KeyCode::Delete if self.en_main().is_some_and(Message::supprimable) => {
                 let message = self.en_main()?;
                 let (event_id, corps) = (message.event_id.clone()?, message.body.clone());
-                self.suppression = Some(Suppression { room_id, thread_root, event_id, corps });
+                self.suppression = Some(Suppression { room_id, thread_root, event_id, corps, jamais_parti: false });
+                None
+            }
+            // Refusé par le serveur, un message se renvoie ou se retire (#1997).
+            KeyCode::Char('r') if !ctrl && self.en_main().is_some_and(Message::en_echec) => {
+                Some(Action::Renvoyer { room_id, thread_root, id: self.en_main()?.id.clone() })
+            }
+            KeyCode::Delete if self.en_main().is_some_and(Message::en_echec) => {
+                let message = self.en_main()?;
+                let (event_id, corps) = (message.id.clone(), message.body.clone());
+                self.suppression = Some(Suppression { room_id, thread_root, event_id, corps, jamais_parti: true });
                 None
             }
             KeyCode::Char(c) if !ctrl => {
@@ -2816,10 +2843,24 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                 }
             });
         }
-        Action::Supprimer(Suppression { room_id, thread_root, event_id, .. }) => {
+        Action::Renvoyer { room_id, thread_root, id } => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                if let Err(e) = service.redact_message(room_id, thread_root, event_id).await {
+                if let Err(e) = service.resend_message(&room_id, thread_root.as_deref(), &id).await {
+                    tracing::warn!("renvoi : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Message non renvoyé : {e}"), ..Default::default() });
+                }
+            });
+        }
+        Action::Supprimer(Suppression { room_id, thread_root, event_id, jamais_parti, .. }) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let fait = if jamais_parti {
+                    service.discard_message(&room_id, thread_root.as_deref(), &event_id).await
+                } else {
+                    service.redact_message(room_id, thread_root, event_id).await
+                };
+                if let Err(e) = fait {
                     tracing::warn!("suppression : {e:#}");
                     prevenir(&retour, &Refus { avis: format!("Message non supprimé : {e}"), ..Default::default() });
                 }

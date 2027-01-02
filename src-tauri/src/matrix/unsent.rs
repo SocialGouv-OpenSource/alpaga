@@ -239,9 +239,10 @@ impl MatrixService {
 
         let store = client.state_store();
         let requests = store.load_send_queue_requests(room.room_id()).await?;
-        let ahead = requests.iter().take_while(|request| request.error.is_some()).count();
-        // Aucun n'est en tête, ou rien n'attend derrière eux.
-        if ahead == 0 || ahead == requests.len() {
+        // Ce qui précède le dernier envoi en attente. Un refusé n'y est pas toujours en tête : devant
+        // lui, un envoi peut être en cours, et rien ne le dégagerait une fois celui-ci parti (#2038).
+        let ahead = requests.iter().rposition(|request| request.error.is_none()).unwrap_or(0);
+        if requests.iter().take(ahead).all(|request| request.error.is_none()) {
             return Ok(());
         }
         // Avant la pause : l'ouverture de la clé est lente.

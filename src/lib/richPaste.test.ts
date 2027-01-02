@@ -258,7 +258,7 @@ describe("une adresse collée sur un texte choisi (#2005)", () => {
   });
 
   it("ne fait pas de lien qui tromperait, ni qui ne s'afficherait pas", () => {
-    for (const saisie of ["‹banque.exemple.org›", "‹voir https://banque.exemple.org›", "‹un\ndeux›", "‹un\n\ndeux›", "‹- un\n- deux›", "‹a] b›", "‹   ›", "‹›"])
+    for (const saisie of ["‹banque.exemple.org›", "‹**banque**.exemple.org›", "‹voir https://banque.exemple.org›", "‹un\ndeux›", "‹un\n\ndeux›", "‹- un\n- deux›", "‹a] b›", "‹   ›", "‹›"])
       expect(coller(saisie), saisie).toBeNull();
     for (const adresse of ["", "exemple.fr", "voir https://exemple.fr", "https://exemple.fr https://exemple.org", "https://exemple.fr/a)b", "javascript:alert(1)", "mailto:a@exemple.fr"])
       expect(coller("‹ici›", adresse), adresse).toBeNull();

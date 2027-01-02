@@ -168,7 +168,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Personne citée et absente du canal (#1824) : la phrase se lit en entier, le bouton reste à droite. */
+/* Personne citée et absente du canal (#1824), message peut-être déjà parti (#1962) : la phrase se lit en entier, le bouton reste à droite. */
 .composer-absent {
   padding-right: 8px;
   color: var(--text-2);

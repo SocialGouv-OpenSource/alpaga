@@ -164,6 +164,18 @@ html:not(.mobile) .rhs-sub-line {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+/* Sous un rappel (#2004) : « Reporter… », aligné sur le texte. Le trait de la ligne passe dessous. */
+.result:has(~ .remind-actions) {
+  border-bottom: none;
+  padding-bottom: 8px;
+}
+.remind-actions {
+  padding: 0 16px 12px 54px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.remind-due {
+  color: var(--danger-text);
+}
 /* Un message programmé (#1776) : son texte, où il en est, et ses trois gestes. */
 .scheduled {
   display: flex;
@@ -171,6 +183,10 @@ html:not(.mobile) .rhs-sub-line {
   gap: 6px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--line-soft);
+}
+/* Il prend le focus quand son voisin s'en va (#1982) : l'anneau reste dans la liste. */
+.scheduled:focus-visible {
+  outline-offset: -2px;
 }
 .scheduled-fate {
   font-size: 13px;

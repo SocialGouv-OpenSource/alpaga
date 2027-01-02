@@ -49,11 +49,24 @@ export function focusBeforeRemoval(el: HTMLElement) {
   (nearestRow(el) ?? el.closest(".rhs")?.querySelector<HTMLElement>(".rhs-title"))?.focus();
 }
 
+/**
+ * La même chose quand les boutons de la liste envoient ou suppriment (#1982) : le focus va à
+ * l'entrée voisine elle-même (`tabIndex={-1}`), jamais à l'un de ses boutons. Un second Entrée,
+ * par élan, ne fait alors rien, et le lecteur d'écran lit l'entrée où l'on arrive.
+ */
+export function focusEntryBeforeRemoval(el: HTMLElement) {
+  (nearestEntry(el) ?? el.closest(".rhs")?.querySelector<HTMLElement>(".rhs-title"))?.focus();
+}
+
+/** L'entrée de liste qui suit celle de `el` ; à défaut, celle qui la précède. */
+function nearestEntry(el: HTMLElement): HTMLElement | null {
+  const item = el.closest<HTMLElement>('[role="listitem"], li');
+  return (item?.nextElementSibling ?? item?.previousElementSibling ?? null) as HTMLElement | null;
+}
+
 /** Le bouton de l'entrée de liste qui suit celle de `el` ; à défaut, de celle qui la précède. */
 export function nearestRow(el: HTMLElement): HTMLElement | null {
-  const item = el.closest('[role="listitem"], li');
-  const near = item?.nextElementSibling ?? item?.previousElementSibling;
-  return near?.querySelector<HTMLElement>("button") ?? null;
+  return nearestEntry(el)?.querySelector<HTMLElement>("button") ?? null;
 }
 
 /** Le focus n'est plus nulle part : l'élément qui l'avait vient de disparaître. */
