@@ -444,6 +444,11 @@ export interface State {
   drafts: Record<string, string>;
   /** Heure de la dernière frappe de chaque brouillon de la session (#662). */
   draftTimes: Record<string, number>;
+  /**
+   * Zones de saisie dont le texte reprend un message programmé peut-être déjà parti (#1962). Comme
+   * la réponse citée, ce rappel ne survit pas à un redémarrage.
+   */
+  maybeSent: Record<string, true>;
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
@@ -883,6 +888,7 @@ let state: State = {
   collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   draftTimes: {},
+  maybeSent: {},
   editing: {},
   replying: {},
   deleting: null,
@@ -1798,6 +1804,7 @@ function emptyAccount(): Partial<State> {
     collapsed: {},
     drafts: {},
     draftTimes: {},
+    maybeSent: {},
     editing: {},
     replying: {},
     deleting: null,
@@ -2575,6 +2582,8 @@ export async function editScheduled(message: Scheduled): Promise<boolean> {
   // Le brouillon gardé d’abord : lu après, il serait écarté par le texte repris.
   await draftPlaces.get(key)?.loaded;
   if (account() !== author) return false;
+  // Relu ici : le moteur a pu l’essayer pendant l’ouverture du canal.
+  const { fate } = state.scheduled.find((m) => m.key === message.key) ?? message;
   try {
     // Retiré avant d’être montré : il ne peut plus partir pendant qu’on le modifie.
     setState({ scheduled: await backend.scheduledRemove(message.key) });
@@ -2583,7 +2592,7 @@ export async function editScheduled(message: Scheduled): Promise<boolean> {
     return false;
   }
   const { text, refs } = editableMentions(message.text, message.html);
-  giveBack(author, key, text, refs);
+  giveBack(author, key, text, refs, fate === "doubtful");
   const quoted = message.reply;
   if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
   return true;
@@ -4045,9 +4054,15 @@ export function toggleSection(id: string) {
 export function setDraft(key: string, value: string) {
   setState((s) => {
     const draftTimes = { ...s.draftTimes };
-    if (value.trim()) draftTimes[key] = Date.now();
-    else delete draftTimes[key];
-    return { drafts: { ...s.drafts, [key]: value }, draftTimes };
+    const drafts = { ...s.drafts, [key]: value };
+    if (value.trim()) {
+      draftTimes[key] = Date.now();
+      return { drafts, draftTimes };
+    }
+    delete draftTimes[key];
+    // Envoyé ou effacé : plus rien à rappeler (#1962).
+    const { [key]: _gone, ...maybeSent } = s.maybeSent;
+    return { drafts, draftTimes, maybeSent };
   });
   keepDraft(key);
   schedulePreview(key, value);
@@ -4236,15 +4251,17 @@ function putBack(kept: string, draft: string, text: string) {
 /**
  * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
  * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
- * Plusieurs refus de suite reviennent dans l’ordre des messages.
+ * Plusieurs refus de suite reviennent dans l’ordre des messages. Avec `maybeSent`, la zone de
+ * saisie rappelle que ce texte est peut-être déjà parti (#1962).
  */
-function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
+function giveBack(author: string | null, key: string, text: string, refs: MentionRef[], maybeSent = false) {
   if (account() !== author) return;
   const draft = state.drafts[key] ?? "";
   const { from, head, next } = putBack(givenBack.get(key) ?? "", draft, text);
   keepCaret(key, draft, next, from);
   setDraft(key, next);
   setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+  if (maybeSent) setState((s) => ({ maybeSent: { ...s.maybeSent, [key]: true } }));
   givenBack.set(key, head);
 }
 
@@ -4384,6 +4401,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   // aussi, le seul autre texte qu’une commande envoie dans ce canal.
   const shown = written === null && parsed.kind === "command" ? (parsed.command.name === "me" ? parsed.arg : "") : text;
   if (!confirmed && asksRoomNotice(roomId, threadRoot, shown, body)) return;
+  // Refusé, le texte revient avec son rappel (#1962).
+  const maybeSent = !!state.maybeSent[key];
   if (written === null && parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
     // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
@@ -4394,7 +4413,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs).catch(errorText);
     release(failure === null);
     if (failure !== null) {
-      giveBack(author, key, body, refs);
+      giveBack(author, key, body, refs, maybeSent);
       if (failure) notify(failure);
     }
     return;
@@ -4436,7 +4455,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     release?.(false);
-    if (typed) giveBack(author, key, typed, refs);
+    if (typed) giveBack(author, key, typed, refs, maybeSent);
     const quoted = reply;
     if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
