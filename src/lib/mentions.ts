@@ -314,7 +314,9 @@ export function draftHtml(text: string, refs: MentionRef[]): string | null {
     .map(({ start, shown, href }) => {
       const at = text.indexOf(shown, start);
       return { start: at, end: at + shown.length, href };
-    });
+    })
+    // Une personne choisie dans ce texte garde son lien : deux liens ne se recouvrent pas (#1981).
+    .filter((link) => !chosen.some(({ start, end }) => start < link.end && link.start < end));
   let html = "";
   let done = 0;
   for (const { start, end, href } of [...chosen, ...typed].sort((a, b) => a.start - b.start)) {

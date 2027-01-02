@@ -336,6 +336,13 @@ describe("canal cité avec « # » (#1812)", () => {
     expect(back.refs).toEqual([marie, general, general]);
   });
 
+  it("une personne choisie dans un lien tapé « [#…](…) » n’est pas écrite deux fois (#1981)", () => {
+    const text = "[#projet de @Marie](https://exemple.fr)";
+    const html = draftHtml(text, [marie]);
+    expect(html).toBe(`[#projet de <a href="https://matrix.to/#/${marie.userId}">@Marie</a>](https://exemple.fr)`);
+    expect(editableMentions(text, html)).toEqual({ text, refs: [marie] });
+  });
+
   it("deux personnes du même nom gardent chacune leur lien dans un message modifié (#1981)", () => {
     const [un, deux] = ["@un:exemple.fr", "@deux:exemple.fr"];
     const pill = (id: string, shown: string) => `<a href="https://matrix.to/#/${id}">${shown}</a>`;
