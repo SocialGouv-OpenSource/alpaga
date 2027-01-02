@@ -2555,7 +2555,7 @@ export function createDemoBackend(): Backend {
       );
       messages[id] = [];
       later(emitRooms);
-      return { id, filed: true };
+      return { id, filed: true, already: false };
     },
     directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
     groupRoom: async (userIds) => Object.keys(groups).find((id) => groups[id] === groupKey(userIds)) ?? null,
@@ -2621,6 +2621,13 @@ export function createDemoBackend(): Backend {
     setChannelSection: async (roomId, target) => {
       await pause(300);
       placeIn(roomId, target);
+      later(emitRooms);
+    },
+    setConversationHidden: async (roomId, hidden) => {
+      await pause(300);
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("canal introuvable");
+      c.hidden = hidden;
       later(emitRooms);
     },
     setNotifyMode: async (roomId, mode) => {

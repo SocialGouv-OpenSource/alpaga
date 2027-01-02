@@ -158,6 +158,9 @@ mod followed_tests;
 mod formatting_tests;
 #[cfg(test)]
 mod group_tests;
+mod hidden;
+#[cfg(test)]
+mod hidden_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -533,6 +536,8 @@ pub struct MatrixService {
     ignored_cache: StdMutex<Option<(Vec<String>, Instant)>>,
     /// Un changement de cette liste à la fois : lire, modifier, envoyer.
     ignored_changes: AsyncMutex<()>,
+    /// Le canal dont la création est restée sans réponse (#1830). Une création à la fois.
+    unanswered_creation: AsyncMutex<Option<creation::Unanswered>>,
     stop_asking_recovery: AtomicBool,
     /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
     /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
@@ -648,6 +653,7 @@ impl MatrixService {
             access_asked: StdMutex::new(None),
             ignored_cache: StdMutex::new(None),
             ignored_changes: AsyncMutex::new(()),
+            unanswered_creation: AsyncMutex::new(None),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
@@ -1146,11 +1152,14 @@ impl MatrixService {
             }
         });
         let refresh = self.rooms_refresh.clone();
-        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>| {
+        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>, room: Room| {
             let refresh = refresh.clone();
             async move {
-                if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.tag") {
-                    refresh.notify_one();
+                match event.get_field::<String>("type").ok().flatten().as_deref() {
+                    Some("m.tag") => refresh.notify_one(),
+                    // Masquée ou remise depuis un autre appareil (#1825).
+                    Some(hidden::HIDDEN_EVENT) => refresh.room(room.room_id().as_str()),
+                    _ => {}
                 }
             }
         });
@@ -2734,14 +2743,16 @@ impl MatrixService {
                 && counts.notification_count > 0
                 && counts.notification_count > receipts::unread_state_notifications(client, room).await;
             let local_rule = local_access_rule(room).await;
-            let channel = Channel {
+            let mut channel = Channel {
                 section,
+                hidden: false,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
                 external: local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external),
                 name,
                 kind,
+                own_server_only: kind == "forum" && room.create_content().is_some_and(|create| !create.federate),
                 encrypted: room.encryption_state().is_encrypted(),
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
@@ -2777,6 +2788,11 @@ impl MatrixService {
                 id: id.clone(),
                 replaced_by: None,
             };
+            // Masquée de la liste (#1825), sauf si quelque chose y attend l'agent.
+            if matches!(channel.kind, "dm" | "group") && !channel.invited {
+                let waiting = channel.unread || channel.mentions > 0;
+                channel.hidden = hidden::is_hidden(room, waiting).await;
+            }
             rows.keep(id, fingerprint, local_rule, channel.clone());
             channels.push(channel);
         }
@@ -3050,8 +3066,8 @@ impl MatrixService {
         if creation::team_only(&input) {
             request.room_version = restricted_room_version(&client).await?;
         }
-        let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
-        let room_id = room.room_id().to_owned();
+        let mut unanswered = self.unanswered_creation.lock().await;
+        let (room_id, already) = creation::create_once(&client, &mut unanswered, &me, &input, request).await?;
 
         let mut filed = true;
         if let Some(space) = space {
@@ -3061,7 +3077,7 @@ impl MatrixService {
                 filed = false;
             }
         }
-        Ok(CreatedChannel { id: room_id.to_string(), filed })
+        Ok(CreatedChannel { id: room_id.to_string(), filed, already })
     }
 
     // ------------------------------------------------- conversations directes

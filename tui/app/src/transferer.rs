@@ -65,7 +65,7 @@ impl Appli {
         let chiffre = self.salons.channels.iter().find(|c| c.id == room_id).is_none_or(|c| c.encrypted);
         self.transfert = Some(Transfert {
             nom: message.sender_name.clone(),
-            extrait: extrait(&message.body, 60),
+            extrait: extrait(&message.texte_lisible(false), 60),
             fichier_chiffre: chiffre && message.attachment.is_some(),
             depuis: Depuis { room_id, thread_root, event_id },
             ..Default::default()
