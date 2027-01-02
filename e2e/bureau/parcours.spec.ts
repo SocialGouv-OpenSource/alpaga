@@ -473,6 +473,36 @@ test("filtres de recherche tapés : de:, avec suggestions et pastille (#670)", a
   await expect(pastille).toHaveCount(0);
 });
 
+test("« Fichiers » : trouver un fichier par un mot de son nom, dans tous les canaux (#1829)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  // Un autre canal que celui du fichier.
+  await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: "café", exact: true }).click();
+  await expect(titre(page, "#café")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  // Dans le nom seul : la légende dit « plan de bascule ».
+  await page.keyboard.type("plan-de");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const panneau = page.getByRole("complementary", { name: "Recherche" });
+  const choix = panneau.getByRole("group", { name: "Chercher" });
+  await expect(choix.getByRole("button", { name: "Messages" })).toHaveAttribute("aria-pressed", "true");
+  await choix.getByRole("button", { name: "Fichiers" }).click();
+  await expect(choix.getByRole("button", { name: "Fichiers" })).toHaveAttribute("aria-pressed", "true");
+  await expect(panneau.getByRole("searchbox", { name: "Rechercher un fichier" })).toHaveValue("plan-de");
+
+  const trouves = panneau.getByRole("list", { name: "Fichiers trouvés" }).getByRole("listitem");
+  await expect(trouves).toHaveCount(1);
+  await expect(trouves).toContainText("plan-de-bascule.png");
+  await expect(panneau.getByText("1 fichier", { exact: true }).first()).toBeVisible();
+  // Le clic mène au message, dans son canal ; rien ne se télécharge ni ne s'ouvre en grand.
+  await trouves.getByRole("button").click();
+  await expect(titre(page, "#café")).toBeHidden();
+  await expect(page.locator(".msg.found")).toContainText("plan-de-bascule.png");
+
+  // « Mentions de moi » ne porte que sur des messages : le choix s'efface.
+  await panneau.getByRole("button", { name: "Mentions de moi" }).click();
+  await expect(page.getByRole("group", { name: "Chercher" })).toHaveCount(0);
+});
+
 test("vue « Brouillons » : retrouver un message commencé, puis le supprimer (#662)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   const saisie = page.getByRole("textbox", { name: /^Message dans / });

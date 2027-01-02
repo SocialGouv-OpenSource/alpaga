@@ -40,10 +40,7 @@ use matrix_sdk::{
     event_cache::EventCacheError,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     notification_settings::{NotificationSettings, RoomNotificationMode},
-    room::{
-        ListThreadsOptions,
-        reply::{EnforceThread, Reply},
-    },
+    room::{ListThreadsOptions, reply::EnforceThread},
     ruma::{
         DeviceId, EventEncryptionAlgorithm, EventId, Int, OwnedDeviceId, OwnedEventId, OwnedMxcUri, OwnedRoomId,
         OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId, RoomOrAliasId, RoomVersionId, ServerName, UInt,
@@ -80,8 +77,8 @@ use matrix_sdk::{
                 join_rules::JoinRule,
                 member::MembershipState,
                 message::{
-                    AddMentions, EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
-                    ReplyWithinThread, RoomMessageEventContent,
+                    EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType, ReplyWithinThread,
+                    RoomMessageEventContent,
                 },
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
@@ -158,6 +155,9 @@ mod followed_tests;
 mod formatting_tests;
 #[cfg(test)]
 mod group_tests;
+mod hidden;
+#[cfg(test)]
+mod hidden_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -216,6 +216,9 @@ pub(crate) mod room_mentions;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
+pub(crate) mod scheduled;
+#[cfg(test)]
+mod scheduled_tests;
 pub(crate) mod search;
 #[cfg(all(test, desktop, not(sans_tauri)))]
 mod search_tests;
@@ -223,11 +226,17 @@ mod sending;
 mod session_tasks;
 #[cfg(test)]
 pub(crate) mod session_tests;
+mod shared_rooms;
+#[cfg(test)]
+mod shared_rooms_tests;
 mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
 mod state_messages_tests;
 mod sync_loops;
+mod team_order;
+#[cfg(test)]
+mod team_order_tests;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
@@ -240,6 +249,9 @@ pub(crate) mod unmarked;
 mod unread_tests;
 #[cfg(test)]
 mod unreadable_events_tests;
+pub(crate) mod unsent;
+#[cfg(test)]
+mod unsent_tests;
 pub(crate) mod uploads;
 #[cfg(test)]
 mod verification_tests;
@@ -340,10 +352,6 @@ impl TimelineHandle {
         }
     }
 }
-
-/// Au-delà, la réponse à un message que l'appareil n'a pas gardé est refusée (#1631) : le SDK
-/// insiste un quart d'heure, et les messages suivants attendent leur tour.
-const REPLY_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 15 });
 
 /// Canal ouvert sur un message (#614), avec la timeline centrée qui le montre :
 /// une timeline remplacée entre-temps n'en hérite pas.
@@ -500,6 +508,8 @@ pub struct MatrixService {
     section_writes: AsyncMutex<()>,
     /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
     follow_writes: AsyncMutex<()>,
+    /// Un changement à la fois parmi les envois refusés (#1940).
+    unsent_moves: AsyncMutex<()>,
     /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
     /// s'il ne les suivait plus (#1773).
     written_threads: StdMutex<HashMap<String, String>>,
@@ -533,6 +543,8 @@ pub struct MatrixService {
     ignored_cache: StdMutex<Option<(Vec<String>, Instant)>>,
     /// Un changement de cette liste à la fois : lire, modifier, envoyer.
     ignored_changes: AsyncMutex<()>,
+    /// Le canal dont la création est restée sans réponse (#1830). Une création à la fois.
+    unanswered_creation: AsyncMutex<Option<creation::Unanswered>>,
     stop_asking_recovery: AtomicBool,
     /// Le compte a une sauvegarde des clés sur le serveur, que cet appareil ne
     /// sait pas ouvrir (#551) : vérifié ou non, il ne déchiffre pas l'ancien
@@ -634,6 +646,7 @@ impl MatrixService {
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             follow_writes: AsyncMutex::new(()),
+            unsent_moves: AsyncMutex::new(()),
             written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -648,6 +661,7 @@ impl MatrixService {
             access_asked: StdMutex::new(None),
             ignored_cache: StdMutex::new(None),
             ignored_changes: AsyncMutex::new(()),
+            unanswered_creation: AsyncMutex::new(None),
             stop_asking_recovery: AtomicBool::new(false),
             keys_missing: AtomicBool::new(false),
             session_kept: AtomicBool::new(false),
@@ -912,7 +926,17 @@ impl MatrixService {
         let passphrase = storage::random_hex(32)?;
         let dir = self.stores_root()?.join(&store_id);
         let client = Self::build_client(&homeserver, &dir, &passphrase).await?;
-        let outcome = self.sso_login(&client, &homeserver, &cancel).await;
+        let outcome = async {
+            let callback = self.sso_page(&client, &homeserver, &cancel).await?;
+            client
+                .matrix_auth()
+                .login_with_sso_callback(UrlOrQuery::Url(callback))
+                .context("lien de retour de connexion invalide")?
+                .initial_device_display_name(&device_name())
+                .await
+                .context("connexion refusée par le serveur")
+        }
+        .await;
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
@@ -993,7 +1017,9 @@ impl MatrixService {
         !self.on_other_server() && is_external_server(user_id.server_name().as_str())
     }
 
-    async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
+    /// Ouvre la page de connexion du serveur dans le navigateur, et attend le
+    /// lien qui rouvre l'app. Rend ce lien.
+    async fn sso_page(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<Url> {
         let state = storage::random_hex(16)?;
         let redirect = self.app.sso_redirect(&state)?;
         let url =
@@ -1006,18 +1032,10 @@ impl MatrixService {
         if let Err(e) = self.app.open_browser(&url) {
             tracing::warn!("navigateur non ouvert, le lien de connexion reste à copier : {e:#}");
         }
-        let callback = tokio::select! {
-            res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
-            _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
-        };
-        client
-            .matrix_auth()
-            .login_with_sso_callback(UrlOrQuery::Url(callback))
-            .context("lien de retour de connexion invalide")?
-            .initial_device_display_name(&device_name())
-            .await
-            .context("connexion refusée par le serveur")?;
-        Ok(())
+        tokio::select! {
+            res = received => res.map_err(|_| anyhow!("Connexion interrompue.")),
+            _ = cancel.notified() => Err(anyhow!("Connexion annulée.")),
+        }
     }
 
     /// Lien `fr.gouv.social.alpaga://…` ouvert par le système : c'est le
@@ -1072,6 +1090,7 @@ impl MatrixService {
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
         let sync = Arc::new(Synchro::new(client.clone()).await?);
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
+        session_tasks.spawn(self.clone().teams_changed(spaces.clone()));
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
         if let Some(alerts) = self.alerts.clone() {
@@ -1142,11 +1161,14 @@ impl MatrixService {
             }
         });
         let refresh = self.rooms_refresh.clone();
-        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>| {
+        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>, room: Room| {
             let refresh = refresh.clone();
             async move {
-                if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.tag") {
-                    refresh.notify_one();
+                match event.get_field::<String>("type").ok().flatten().as_deref() {
+                    Some("m.tag") => refresh.notify_one(),
+                    // Masquée ou remise depuis un autre appareil (#1825).
+                    Some(hidden::HIDDEN_EVENT) => refresh.room(room.room_id().as_str()),
+                    _ => {}
                 }
             }
         });
@@ -1183,6 +1205,10 @@ impl MatrixService {
                 }
             });
         }
+        // Avant qu'un canal s'ouvre : ses messages y ont alors leur état du moment (#1940).
+        let base =
+            saved::LocalBase { client: client.clone(), store_dir: store_dir.clone(), passphrase: passphrase.clone() };
+        let held = self.unblock_at_start(&base).await;
         // Relevées avant la synchronisation : celles que la base gardait (#1169).
         let invitations = client.invited_rooms();
         sync.start().await;
@@ -1214,7 +1240,7 @@ impl MatrixService {
             }),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
-            tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
+            tauri::async_runtime::spawn(self.clone().recovery_task(base, sync.clone(), held)),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
             tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
         ];
@@ -1255,6 +1281,8 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
+        // Messages à envoyer plus tard (#1776).
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().scheduled_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
         active.tasks.push(tauri::async_runtime::spawn(search::backfill(
@@ -2730,14 +2758,16 @@ impl MatrixService {
                 && counts.notification_count > 0
                 && counts.notification_count > receipts::unread_state_notifications(client, room).await;
             let local_rule = local_access_rule(room).await;
-            let channel = Channel {
+            let mut channel = Channel {
                 section,
+                hidden: false,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
                 external: local_rule.or_else(|| access.get(&id).copied()).and_then(AccessRule::external),
                 name,
                 kind,
+                own_server_only: kind == "forum" && room.create_content().is_some_and(|create| !create.federate),
                 encrypted: room.encryption_state().is_encrypted(),
                 topic: room.topic().unwrap_or_default(),
                 member_count: room.joined_members_count(),
@@ -2773,6 +2803,11 @@ impl MatrixService {
                 id: id.clone(),
                 replaced_by: None,
             };
+            // Masquée de la liste (#1825), sauf si quelque chose y attend l'agent.
+            if matches!(channel.kind, "dm" | "group") && !channel.invited {
+                let waiting = channel.unread || channel.mentions > 0;
+                channel.hidden = hidden::is_hidden(room, waiting).await;
+            }
             rows.keep(id, fingerprint, local_rule, channel.clone());
             channels.push(channel);
         }
@@ -3046,8 +3081,8 @@ impl MatrixService {
         if creation::team_only(&input) {
             request.room_version = restricted_room_version(&client).await?;
         }
-        let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
-        let room_id = room.room_id().to_owned();
+        let mut unanswered = self.unanswered_creation.lock().await;
+        let (room_id, already) = creation::create_once(&client, &mut unanswered, &me, &input, request).await?;
 
         let mut filed = true;
         if let Some(space) = space {
@@ -3057,7 +3092,7 @@ impl MatrixService {
                 filed = false;
             }
         }
-        Ok(CreatedChannel { id: room_id.to_string(), filed })
+        Ok(CreatedChannel { id: room_id.to_string(), filed, already })
     }
 
     // ------------------------------------------------- conversations directes
@@ -4511,17 +4546,7 @@ impl MatrixService {
                         Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
                         None => EnforceThread::MaybeThreaded,
                     };
-                    let reply =
-                        Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
-                    {
-                        let made = timeline.room().make_reply_event(content, reply);
-                        tokio::time::timeout(REPLY_PATIENCE, made)
-                            .await
-                            .map_err(|_| {
-                                anyhow!("le serveur n'a pas donné à temps le message cité. Réessayez dans un moment.")
-                            })?
-                            .context("réponse au message cité")?
-                    }
+                    compose::replying(timeline.room(), content, EventId::parse(&event_id)?, enforce_thread).await?
                 }
                 None => content.with_relation(None),
             };

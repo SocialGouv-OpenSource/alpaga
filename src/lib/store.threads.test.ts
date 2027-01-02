@@ -287,6 +287,27 @@ describe("fils connus par les canaux ouverts (#517)", () => {
     liste(suite + 1);
     expect(unreadThreadCount(getState())).toBe(1);
   });
+
+  it("une réponse lue dans le fil ouvert reste lue quand la liste des fils la donne après coup (#1932)", async () => {
+    const suite = Date.now() + 9 * 3_600_000;
+    const liste = (latestTs: number) =>
+      events?.participatedThreads({
+        items: [{ roomId: ROOM, root: { ...own, thread: thread(2, latestTs) }, unread: true }],
+        loading: false,
+        missing: [],
+      });
+    setState({ rhs: { kind: "thread", roomId: ROOM, rootId: "$racine-moi" } });
+    events?.timeline({ roomId: ROOM, threadRoot: "$racine-moi", items: [own, message("$reponse", suite)], atStart: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    liste(suite);
+    expect(unreadThreadCount(getState())).toBe(0);
+
+    // Une réponse plus récente que tout ce qui est affiché : il est à lire de nouveau.
+    setState({ rhs: null });
+    liste(suite + 1);
+    expect(unreadThreadCount(getState())).toBe(1);
+  });
 });
 
 describe("canal marqué pour les réponses d'un fil où l'on n'a pas participé (#1740)", () => {

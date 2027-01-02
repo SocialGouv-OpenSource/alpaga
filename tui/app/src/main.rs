@@ -8,7 +8,7 @@ use alpaga_tui::{
     copier, endroit,
     etat::{Appli, executer},
     hote::{self, Evenement, Hote, Reglage},
-    liens, panne,
+    liens, notification, panne,
     rapports::{self, SANS_RAPPORTS},
     vue,
 };
@@ -142,12 +142,17 @@ async fn boucle(
     let mut garde = endroit::lire(&donnees);
     appli.endroit = garde.clone();
     let mut titre = String::new();
+    let notifie = notification::prise_en_charge(|nom| std::env::var(nom).ok());
     let mut touches = EventStream::new();
     while !appli.quitter {
         terminal.draw(|frame| vue::dessiner(frame, &appli))?;
         // L'alerte à une mention (#949) : la cloche, et le titre de la fenêtre.
         if appli.sonner() {
             let _ = execute!(io::stdout(), Print('\x07'));
+        }
+        // Et une notification du système, si le terminal sait en montrer (#1888).
+        if let Some(texte) = appli.a_notifier.take().filter(|_| notifie) {
+            let _ = execute!(io::stdout(), Print(notification::sequence(&texte)));
         }
         if titre != appli.titre() {
             titre = appli.titre();

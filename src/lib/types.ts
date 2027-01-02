@@ -74,6 +74,8 @@ export interface Channel {
   /** Avatar du salon ; pour un message direct, celui de l’autre personne. */
   avatar: string | null;
   kind: ChannelKind;
+  /** Forum fermé aux autres serveurs de Tchap, comme ceux d’Intradef (#1830). Absent : non. */
+  ownServerOnly?: boolean;
   /** Pour un message direct : l'identifiant Matrix de l'autre personne. */
   peer: string | null;
   external: boolean | null;
@@ -119,6 +121,11 @@ export interface Channel {
   order: number;
   /** Section personnelle où le canal est rangé. */
   section: string | null;
+  /**
+   * Conversation privée masquée de la liste, sans l’avoir quittée (#1825) : elle y revient au
+   * message suivant, ou quand on l’ouvre. Jamais en favori ni non lue. Absent : non.
+   */
+  hidden?: boolean;
   /** Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi. */
   aliases: string[];
   /** Remplacé par une nouvelle version (`m.room.tombstone`, #1139) : le canal où aller. */
@@ -428,6 +435,17 @@ export interface SavedMessage {
   ts: number;
 }
 
+/** Un résultat de l’index (#672), avec sa pièce jointe (#1829) : `body` est alors la légende, sinon le nom du fichier. */
+export interface FoundMessage extends SavedMessage {
+  attachment: Attachment | null;
+}
+
+/** Ce que rend l’index ; `partial` : il s’est arrêté à une limite avant la fin, d’autres messages répondent peut-être. */
+export interface FoundMessages {
+  hits: FoundMessage[];
+  partial: boolean;
+}
+
 export interface BrowseItem {
   id: string;
   name: string;
@@ -448,10 +466,14 @@ export interface NewChannel {
   external: boolean;
 }
 
-/** Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750). */
+/**
+ * Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750).
+ * `already` : un essai précédent, resté sans réponse, l’avait déjà créé (#1830).
+ */
 export interface CreatedChannel {
   id: string;
   filed: boolean;
+  already: boolean;
 }
 
 /** Rôle Tchap dans un canal : administrateur (100), modérateur (50) ou membre. */
@@ -469,6 +491,14 @@ export interface Member {
   canChangeRole: boolean;
   /** L’utilisateur peut retirer ce membre (ou annuler son invitation). */
   canRemove: boolean;
+}
+
+/** Canaux en commun avec une personne (#1815), parmi ceux demandés. */
+export interface SharedRooms {
+  /** La personne y est. */
+  roomIds: string[];
+  /** L’appareil ne connaît pas tous leurs membres : elle y est peut-être. */
+  unsure: string[];
 }
 
 /** Membres d’un canal ou d’une équipe et ce que l’utilisateur peut y faire. */
@@ -628,6 +658,8 @@ export interface BackendEvents {
   searchIndex(index: SearchIndex): void;
   /** Rappels (#661) : la liste a changé (un rappel ajouté, annulé ou échu). */
   reminders(list: Reminder[]): void;
+  /** Messages programmés (#1776) : l’un d’eux est parti, ou n’a pas pu partir. */
+  scheduledMessages(list: Scheduled[]): void;
   /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
   reminderDue(reminder: Reminder): void;
   /** Linux (#993) : une bannière vient d’être montrée, sans son ; la page joue son son. */
@@ -767,6 +799,33 @@ export interface Reminder {
   body: string;
   ts: number;
   at: number;
+}
+
+/** Où en est un message programmé. `retrying` : sans réponse claire, un autre essai suit. `missed`, `refused` et `doubtful` attendent une décision de l’agent. */
+export type ScheduledFate = "waiting" | "sending" | "retrying" | "missed" | "refused" | "doubtful";
+
+/** Un message à envoyer plus tard (#1776). */
+export interface Scheduled {
+  key: string;
+  roomId: string;
+  roomName: string;
+  threadRoot: string | null;
+  /** Le texte tapé et ses mentions, comme un brouillon, pour le modifier. */
+  text: string;
+  html: string | null;
+  /** Ce qui part. */
+  markdown: string;
+  mentions: OutgoingMentions | null;
+  /** Message cité. */
+  reply: { eventId: string; senderName: string; excerpt: string } | null;
+  at: number;
+  fate: ScheduledFate;
+  /** Pourquoi il a été refusé. */
+  reason: string | null;
+  /** L’agent a confirmé que « @room » préviendrait tout un grand canal ; sinon, l’envoi le revérifie. */
+  roomConfirmed: boolean;
+  /** « @room » préviendrait un grand canal sans que l’agent l’ait confirmé : à demander avant l’envoi. Dit par le moteur. */
+  asksRoom: boolean;
 }
 
 /** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
@@ -989,6 +1048,8 @@ export interface Backend {
   otherServer(): Promise<{ adresse: string } | null>;
   /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
   loginPassword(address: string, user: string, password: string): Promise<void>;
+  /** La même, par la page du serveur dans le navigateur (#1856) : aucun mot de passe ne passe par Alpaga. */
+  loginBrowser(address: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
@@ -1038,6 +1099,10 @@ export interface Backend {
   ): Promise<void>;
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  /** Renvoie un message refusé par le serveur (#1940) ; `id` : celui de sa ligne, il n’a pas d’`eventId`. */
+  resendMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
+  /** Supprime un message refusé, resté sur l’appareil. */
+  discardMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
   /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
   /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
@@ -1076,7 +1141,7 @@ export interface Backend {
    * Recherche dans l’index de l’appareil (#672), dans un canal ou partout : des messages de
    * tout l’historique indexé, des plus récents aux plus anciens. Vide hors du bureau.
    */
-  searchMessages(text: string, roomId: string | null): Promise<SavedMessage[]>;
+  searchMessages(text: string, roomId: string | null, files: boolean): Promise<FoundMessages>;
   /** Où en est l’index de l’appareil. */
   searchIndexState(): Promise<SearchIndex>;
   /** Rappels à venir (#661), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
@@ -1084,6 +1149,17 @@ export interface Backend {
   /** Ajoute un rappel (un par message, le dernier choisi) ; rend la liste. */
   reminderAdd(reminder: Reminder): Promise<Reminder[]>;
   reminderRemove(key: string): Promise<Reminder[]>;
+  /** Messages à envoyer plus tard (#1776), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
+  scheduledList(): Promise<Scheduled[]>;
+  /** Programme un message ; rend la liste. */
+  scheduledAdd(message: Omit<Scheduled, "key" | "fate" | "reason" | "asksRoom">): Promise<Scheduled[]>;
+  /** L’annule, ou le reprend pour le modifier. Refusé s’il part ou s’il est parti. */
+  scheduledRemove(key: string): Promise<Scheduled[]>;
+  /**
+   * L’envoie sans attendre ; une erreur dit pourquoi il n’est pas parti. `resend` : l’agent sait qu’il est
+   * peut-être déjà parti. `notifyRoom` : il confirme « @room ».
+   */
+  scheduledSendNow(key: string, resend: boolean, notifyRoom: boolean): Promise<Scheduled[]>;
   /** Synthèse (#1018) : réglages, synthèses gardées et dernière exécution. */
   digestState(): Promise<DigestState>;
   /** L’agent a vu les synthèses jusqu’à `ts` (ms) ; rend l’état. */
@@ -1155,6 +1231,11 @@ export interface Backend {
    * souvent que ceux qui y ont écrit récemment.
    */
   knownPeople(roomIds: string[]): Promise<Person[]>;
+  /**
+   * Canaux en commun avec une personne (#1815), parmi ceux-ci, d’après l’appareil. `ask` demande
+   * au serveur les membres de ceux qu’il ne connaît pas tous : une requête par canal.
+   */
+  sharedRooms(userId: string, roomIds: string[], ask: boolean): Promise<SharedRooms>;
   /** Personnes ignorées, telles que l’appareil les connaît : sans requête au serveur (#1582). */
   knownIgnored(): Promise<string[]>;
   /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */
@@ -1236,8 +1317,12 @@ export interface Backend {
   /** Supprime une section : ses canaux retournent dans Canaux. */
   deleteSection(id: string): Promise<void>;
   setSectionOrder(order: string[]): Promise<void>;
+  /** Ordre des équipes (#1816), gardé dans le compte comme le fait Element. */
+  setTeamOrder(teamIds: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
+  /** Masque une conversation privée de la liste, ou l’y remet, sur tous les appareils (#1825). */
+  setConversationHidden(roomId: string, hidden: boolean): Promise<void>;
   /**
    * Règle les notifications d’un canal (`null` : réglage par défaut du compte). Faux : le
    * niveau est enregistré, mais @room, qui était ignoré, ne l’est peut-être plus (#1194).

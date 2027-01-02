@@ -3,7 +3,7 @@
 // en se fermant, elle le rend à ce qui l'avait avant, comme le panneau de droite.
 
 import { IS_MOBILE } from "../mobile/platform";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { closeDrawer, drawerOpen, isNarrow, openDrawer } from "./drawer";
 
 const FOCUSABLE = [
@@ -62,6 +62,37 @@ export function focusIsLost() {
   return !active || active === document.body;
 }
 
+/**
+ * Quand l'élément de `ref` quitte la page avec le focus (#1959), celui-ci passe à la première
+ * des `places` encore là. Qu'on l'ait retiré soi-même ou qu'un autre l'ait fait, d'ailleurs ;
+ * rien ne bouge si le focus était ailleurs. `places` lit la page juste avant le retrait.
+ */
+export function useFocusHandoff(
+  ref: RefObject<HTMLElement | null>,
+  places: (el: HTMLElement) => (Element | null | undefined)[],
+) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (!el?.contains(document.activeElement)) return;
+      const next = places(el);
+      // La page finit de changer d'abord.
+      queueMicrotask(() => {
+        if (!focusIsLost()) return;
+        const place = next.find((x) => x?.isConnected);
+        if (place instanceof HTMLElement) place.focus({ preventScroll: true });
+      });
+    };
+  }, [ref, places]);
+}
+
+/** Les voisins de `el` parmi les `selector` de la même rangée : le suivant, puis le précédent. */
+export function neighbours(el: HTMLElement, selector: string): (Element | undefined)[] {
+  const all = [...(el.parentElement?.querySelectorAll(selector) ?? [])];
+  const at = all.indexOf(el);
+  return at < 0 ? [] : [all[at + 1], all[at - 1]];
+}
+
 // Derniers éléments qui ont eu le focus : hors des fenêtres ; hors des menus
 // aussi (un menu se ferme quand on y choisit une action) ; hors du panneau de
 // droite enfin. C'est là que le focus revient quand une fenêtre ou le panneau se
@@ -111,6 +142,14 @@ export function focusChannelList() {
   const side = document.querySelector<HTMLElement>(".side");
   if (!side) return;
   (side.querySelector<HTMLElement>('[aria-current="page"]') ?? side.querySelector<HTMLElement>(".srow"))?.focus();
+}
+
+/**
+ * Le bouton qui a ouvert la fenêtre en cours vient de disparaître : en se fermant, elle rendra
+ * le focus à `el`, pas à la zone de saisie (#1917).
+ */
+export function returnFocusTo(el: HTMLElement) {
+  if (!outsideMenus?.isConnected) outsideMenus = el;
 }
 
 /** Le prochain retour du focus se fera sans l’anneau du clavier : voir `returnFocusQuietly`. */

@@ -19,6 +19,8 @@ mod capture;
 mod coque;
 mod digest_confirm;
 mod essai_demarrage;
+#[cfg(desktop)]
+mod essai_relance;
 mod heure_locale;
 mod heures;
 #[cfg(desktop)]
@@ -61,7 +63,7 @@ use launches::Launches;
 use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{
     Account, BrowseItem, CreatedChannel, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate,
-    SessionState,
+    SessionState, SharedRooms,
 };
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
@@ -107,6 +109,13 @@ async fn login_password(
 ) -> Result<(), String> {
     autre_serveur::require(autre_serveur::current(&app))?;
     service.inner().clone().login_password(address, user, password).await.map_err(fail)
+}
+
+/// Connexion par le navigateur à un serveur hors Tchap (#1856).
+#[tauri::command]
+async fn login_browser(app: AppHandle, service: Service<'_>, address: String) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_browser(address).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -603,6 +612,12 @@ async fn delete_section(service: Service<'_>, id: String) -> Result<(), String> 
     service.delete_section(id).await.map_err(fail)
 }
 
+/// Ordre des équipes dans la colonne de gauche (#1816), gardé dans le compte.
+#[tauri::command]
+async fn set_team_order(service: Service<'_>, team_ids: Vec<String>) -> Result<(), String> {
+    service.set_team_order(team_ids).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn set_section_order(service: Service<'_>, order: Vec<String>) -> Result<(), String> {
     service.set_section_order(order).await.map_err(fail)
@@ -611,6 +626,12 @@ async fn set_section_order(service: Service<'_>, order: Vec<String>) -> Result<(
 #[tauri::command]
 async fn set_channel_section(service: Service<'_>, room_id: String, target: String) -> Result<(), String> {
     service.set_channel_section(room_id, target).await.map_err(fail)
+}
+
+/// Masque une conversation privée de la liste, ou l'y remet (#1825).
+#[tauri::command]
+async fn set_conversation_hidden(service: Service<'_>, room_id: String, hidden: bool) -> Result<(), String> {
+    service.set_conversation_hidden(room_id, hidden).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -653,6 +674,17 @@ async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>
 #[tauri::command]
 async fn known_people(service: Service<'_>, room_ids: Vec<String>) -> Result<Vec<Person>, String> {
     service.known_people(room_ids).await.map_err(fail)
+}
+
+/// Canaux en commun avec une personne (#1815) ; sans `ask`, aucune requête.
+#[tauri::command]
+async fn shared_rooms(
+    service: Service<'_>,
+    user_id: String,
+    room_ids: Vec<String>,
+    ask: bool,
+) -> Result<SharedRooms, String> {
+    service.shared_rooms(user_id, room_ids, ask).await.map_err(fail)
 }
 
 /// Personnes ignorées d'après la base locale (#1582) : aucune requête.
@@ -1239,6 +1271,9 @@ pub fn run() {
             } else {
                 open_session(app.handle(), service);
             }
+            // Essai de la relance (#1901) : rien, hors de la CI.
+            #[cfg(desktop)]
+            essai_relance::watch(app.handle());
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
@@ -1296,6 +1331,7 @@ pub fn run() {
             login,
             other_server,
             login_password,
+            login_browser,
             cancel_login,
             recover,
             skip_recovery,
@@ -1354,7 +1390,9 @@ pub fn run() {
             rename_section,
             delete_section,
             set_section_order,
+            set_team_order,
             set_channel_section,
+            set_conversation_hidden,
             set_notify_mode,
             set_room_mention_ignored,
             notify_keywords,
@@ -1363,6 +1401,7 @@ pub fn run() {
             members,
             search_people,
             known_people,
+            shared_rooms,
             known_ignored,
             person_email,
             invite,
@@ -1420,6 +1459,8 @@ pub fn run() {
             matrix::digest::digest_room_dismiss,
             matrix::edits::message_edit,
             matrix::edits::message_redact,
+            matrix::unsent::message_resend,
+            matrix::unsent::message_discard,
             matrix::edits::room_rights,
             matrix::history::message_versions,
             matrix::linked::linked_message,
@@ -1430,6 +1471,10 @@ pub fn run() {
             matrix::reminders::reminders_list,
             matrix::reminders::reminder_add,
             matrix::reminders::reminder_remove,
+            matrix::scheduled::scheduled_list,
+            matrix::scheduled::scheduled_add,
+            matrix::scheduled::scheduled_remove,
+            matrix::scheduled::scheduled_send_now,
             matrix::saved::saved_list,
             matrix::saved::saved_add,
             matrix::saved::saved_remove,
@@ -1453,6 +1498,9 @@ pub fn run() {
                     #[cfg(desktop)]
                     service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
+                    // Essai de la relance (#1901) : rien, hors de la CI.
+                    #[cfg(desktop)]
+                    essai_relance::silent_server().await;
                 });
                 // Après une mise à jour, une seule relance (#1899).
                 #[cfg(desktop)]

@@ -465,6 +465,23 @@ describe("commandes « / » (#742)", () => {
     expect(getState().drafts[ROOM]).toBe("/join nulle-part");
   });
 
+  it("/join d'un canal choisi dans la liste de « # » ouvre celui-là, pas son homonyme (#1812)", async () => {
+    const homonym = "!homonyme:exemple.org";
+    channels = [...channels, channel(OTHER, { name: "annonces" }), channel(homonym, { name: "annonces" })];
+    events?.rooms({ teams: [], channels, sections: [], sectionOrder: [] });
+    for (const id of [homonym, OTHER]) {
+      const label = `#annonces (équipe de ${id})`;
+      await openChannel(ROOM);
+      setDraft(ROOM, `/join ${label} `);
+      store.addMention(ROOM, { label, href: store.channelLink(channel(id)) }, false);
+      await send(ROOM, null, `/join ${label} `);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(getState().channelId).toBe(id);
+    }
+    // Déjà membre : il s’ouvre, sans rien chercher ni rejoindre, et rien ne part comme un message.
+    expect(calls).toEqual([]);
+  });
+
   it("/invite d'une personne nommée par son identifiant", async () => {
     await type(`/invite ${PERSON}`);
     expect(names()).toEqual(["invite"]);
@@ -594,7 +611,14 @@ describe("commandes « / » (#742)", () => {
       store.setState((s) => {
         const mentionable: typeof s.mentionable = {};
         if (canMentionRoom !== undefined)
-          mentionable[ROOM] = { people: [], canMentionRoom, loadedAt: Date.now(), version: s.membersVersion };
+          mentionable[ROOM] = {
+            people: [],
+            canMentionRoom,
+            canInvite: false,
+            externalAllowed: false,
+            loadedAt: Date.now(),
+            version: s.membersVersion,
+          };
         return { channels: s.channels.map((c) => (c.id === ROOM ? { ...c, memberCount } : c)), mentionable };
       });
     const demande = () => getState().modal === "notify-room";

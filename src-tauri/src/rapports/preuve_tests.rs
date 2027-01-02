@@ -136,6 +136,19 @@ async fn processus_temoin() {
     fs::write(data.with_file_name(DONE), "").unwrap();
 }
 
+/// Un lancement sans erreur nouvelle, qui envoie ce qui attend déjà. Seul, il ne fait rien.
+#[test]
+fn processus_qui_envoie_ce_qui_attend() {
+    let Some(data) = std::env::var_os("ALPAGA_PREUVE_DOSSIER").map(PathBuf::from) else { return };
+    install(std::env::var("ALPAGA_PREUVE_ADRESSE").ok().as_deref(), &data);
+    let limit = std::time::Instant::now() + Duration::from_secs(60);
+    while !REPORTS.get().unwrap().waiting().is_empty() {
+        assert!(std::time::Instant::now() < limit, "des rapports attendent encore");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    fs::write(data.with_file_name(DONE), "").unwrap();
+}
+
 /// Le dossier d'un essai, effacé à la fin. Il porte un nom de personne, comme un vrai.
 struct Home(PathBuf);
 
@@ -154,8 +167,17 @@ impl Home {
 
     /// Le témoin, avec cette adresse de serveur, jusqu'au bout.
     fn witness(&self, address: Option<&str>) -> Output {
+        let output = self.launch("processus_temoin", address);
+        // La panique a bien eu lieu avec ce message : les marques étaient là pour être prises.
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains(SECRET), "{said}");
+        output
+    }
+
+    /// Un de nos processus à part, jusqu'au bout.
+    fn launch(&self, process: &str, address: Option<&str>) -> Output {
         let mut child = Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", "rapports::preuve_tests::processus_temoin", "--nocapture"]);
+        child.args(["--exact", &format!("rapports::preuve_tests::{process}"), "--nocapture"]);
         child.env("ALPAGA_PREUVE_DOSSIER", self.data());
         for name in ["USER", "LOGNAME", "USERNAME", "HOSTNAME", "COMPUTERNAME"] {
             child.env(name, "camille-temoin");
@@ -167,8 +189,6 @@ impl Home {
         let output = child.output().unwrap();
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success() && self.data().with_file_name(DONE).exists(), "{said}");
-        // La panique a bien eu lieu avec ce message : les marques étaient là pour être prises.
-        assert!(said.contains(SECRET), "{said}");
         output
     }
 
@@ -291,7 +311,7 @@ fn allowed(path: &str, value: &Value) -> bool {
         ".platform" => text == "other",
         ".level" => ["fatal", "error"].contains(&text),
         ".release" => text == format!("alpaga@{}", env!("CARGO_PKG_VERSION")),
-        ".contexts.os.name" => ["macos", "windows", "linux"].contains(&text),
+        ".contexts.os.name" => ["macos", "windows", "linux", "ios", "android"].contains(&text),
         ".contexts.os.version" => three_numbers(text),
         ".contexts.device.arch" => ["arm64", "x64"].contains(&text),
         ".exception.values[0].type" => kinds().iter().any(|kind| code(*kind) == text),
@@ -338,8 +358,8 @@ fn leaves(value: &Value, path: String, found: &mut Vec<(String, Value)>) {
     }
 }
 
-/// Juge une requête entière, et rend le type de l'erreur et son identifiant.
-fn judge(request: &[u8], host: &str) -> (String, String) {
+/// Juge une requête entière, et rend le type de l'erreur, son identifiant et le système.
+fn judge(request: &[u8], host: &str) -> (String, String, Value) {
     let request = std::str::from_utf8(request).expect("une requête en texte clair");
     let (head, body) = request.split_once("\r\n\r\n").unwrap();
     let mut lines = head.lines();
@@ -384,7 +404,7 @@ fn judge(request: &[u8], host: &str) -> (String, String) {
     } else {
         assert_eq!(parsed["fingerprint"], json!([kind]));
     }
-    (kind.to_owned(), parsed["event_id"].as_str().unwrap().to_owned())
+    (kind.to_owned(), parsed["event_id"].as_str().unwrap().to_owned(), parsed["contexts"]["os"].clone())
 }
 
 #[test]
@@ -399,7 +419,8 @@ fn aucune_donnee_personnelle_ne_part_quelle_que_soit_l_erreur() {
     for request in &received {
         let text = String::from_utf8_lossy(request);
         assert_eq!(marked(request), None, "{text}");
-        let (kind, id) = judge(request, &server.host);
+        let (kind, id, os) = judge(request, &server.host);
+        assert_eq!(os["name"], std::env::consts::OS);
         seen.push(kind);
         assert!(ids.insert(id), "deux rapports portent le même identifiant : {text}");
     }
@@ -415,6 +436,46 @@ fn aucune_donnee_personnelle_ne_part_quelle_que_soit_l_erreur() {
     for (path, content) in home.files() {
         assert_eq!(marked(&content), None, "{}", path.display());
     }
+}
+
+/// Un téléphone envoie par le même code ; seuls changent le système et sa version. Sur
+/// Android, celle-ci est un texte que le fabricant écrit : il n'en part que des nombres.
+/// Ces rapports sont écrits ici comme un téléphone les écrirait : ce n'est pas un essai sur
+/// un téléphone.
+#[test]
+fn le_rapport_d_un_telephone_ne_dit_que_son_systeme_et_des_nombres() {
+    let phones = [
+        (System::Ios, Some([27, 2, 0]), json!({ "name": "ios", "version": "27.2.0" })),
+        (System::Android, numbers("16"), json!({ "name": "android", "version": "16.0.0" })),
+        (System::Android, numbers("15 de Camille Temoin"), json!({ "name": "android", "version": "15.0.0" })),
+        (System::Android, numbers("15.camille.3"), json!({ "name": "android", "version": "15.0.0" })),
+        (System::Android, numbers("Camille Temoin 15"), json!({ "name": "android" })),
+    ];
+    let home = Home::new("telephone");
+    write_choice(&home.data(), true).unwrap();
+    let reports = Reports::open(&home.data());
+    for (i, (system, version, _)) in phones.iter().enumerate() {
+        let place = Place { line: i as u32 + 1, ..Place::of(Location::caller()).unwrap() };
+        assert!(reports.record(Kind::WebviewCrash, Some(place)));
+        let mut waiting = reports.waiting();
+        waiting.sort();
+        let path = waiting.pop().unwrap();
+        let mut report: Report = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        (report.system, report.system_version) = (*system, *version);
+        fs::write(path, serde_json::to_vec(&report).unwrap()).unwrap();
+    }
+
+    let server = Listener::new();
+    home.launch("processus_qui_envoie_ce_qui_attend", Some(&server.address()));
+    let received = server.received.lock().unwrap().clone();
+    let mut systems = Vec::new();
+    for request in &received {
+        assert_eq!(marked(request), None, "{}", String::from_utf8_lossy(request));
+        let (kind, _, os) = judge(request, &server.host);
+        assert_eq!(kind, "webviewCrash");
+        systems.push(os);
+    }
+    assert_eq!(systems, phones.map(|(_, _, os)| os));
 }
 
 #[test]
@@ -465,6 +526,8 @@ fn un_champ_de_plus_se_voit() {
         (".fingerprint[4]", json!("1")),
         (".release", json!("alpaga@camille")),
         (".contexts.os.version", json!("1.2.3 temoin")),
+        (".contexts.os.name", json!("android de camille")),
+        (".contexts.device.model", json!("x")),
         (".exception.values[0].type", json!("ErreurDeCamille")),
         (".exception.values[0].value", json!("x")),
         (".timestamp", json!(1)),

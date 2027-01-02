@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use super::{
     AccessRule,
     session_tests::{Bench, PATIENCE, open_for, user_id},
+    unread_tests,
 };
 
 /// L'équipe : un espace, et le canal qu'il contient.
@@ -181,7 +182,7 @@ pub(super) async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) 
 /// La liste telle que l'interface la reçoit, dès que `ready` la juge à jour :
 /// le moteur la recalcule un quart de seconde après les changements.
 pub(super) async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
         if ready(&rooms) {
@@ -312,7 +313,7 @@ async fn la_liste_n_attend_pas_la_pastille() {
     // Le fil principal se libère : la pastille reçoit les derniers non-lus,
     // dont le message direct à compter.
     bench.hold_badge(false);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while bench.badges().last().map(|unread| (unread.mentions, unread.messages > 0)) != Some((1, true)) {
         assert!(Instant::now() < deadline, "pastille : {:?}", bench.badges());
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1009,4 +1010,50 @@ async fn une_invitation_a_une_equipe_est_transmise_puis_repondue() {
     })
     .await;
     assert_eq!(rooms["teams"][0]["id"], TEAM);
+}
+
+/// Un forum fermé aux autres serveurs, comme ceux d'Intradef, se dit tel (#1830) :
+/// c'est le salon qui le dit, pas le serveur de l'agent. Un canal sur invitation n'est
+/// pas un forum, même fermé.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_forum_dit_s_il_est_ferme_aux_autres_serveurs() {
+    let server = mock_server().await;
+    server.mock_versions().ok().mount().await;
+    let bench = Bench::new();
+    bench.store_session(&server.uri(), "base-actuelle");
+    bench.service.clone().restore().await;
+    let me = user_id();
+    let salon = |rule: &str, create: Value| {
+        joined(
+            vec![
+                state("m.room.create", "", OTHER, "$creation", 1, create),
+                state("m.room.join_rules", "", OTHER, "$regle", 2, json!({ "join_rule": rule })),
+                state("m.room.member", &me, &me, "$arrivee", 3, json!({ "membership": "join" })),
+            ],
+            vec![],
+        )
+    };
+    let create = |federate: Option<bool>| {
+        let mut create = json!({ "creator": OTHER, "room_version": "10" });
+        if let Some(federate) = federate {
+            create["m.federate"] = json!(federate);
+        }
+        create
+    };
+    let attendus = [
+        ("!ferme:localhost", "public", Some(false), true),
+        ("!ouvert:localhost", "public", Some(true), false),
+        ("!sans-reglage:localhost", "public", None, false),
+        ("!invite:localhost", "invite", Some(false), false),
+    ];
+    let join: serde_json::Map<String, Value> =
+        attendus.iter().map(|(id, rule, federate, _)| ((*id).to_owned(), salon(rule, create(*federate)))).collect();
+    unread_tests::sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": join } })).await;
+    let rooms = unread_tests::rooms_when(&bench, "les quatre salons", |rooms| {
+        attendus.iter().all(|(id, ..)| unread_tests::channel(rooms, id).is_some())
+    })
+    .await;
+    for (id, _, _, ferme) in attendus {
+        assert_eq!(unread_tests::channel(&rooms, id).unwrap()["ownServerOnly"], ferme, "{id}");
+    }
 }

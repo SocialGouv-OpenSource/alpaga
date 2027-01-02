@@ -64,6 +64,14 @@ export function tomorrowAtNine(now = Date.now()): number {
   return d.getTime();
 }
 
+/** Le prochain lundi à 9 h : dans une semaine si l’on est lundi. */
+export function mondayAtNine(now = Date.now()): number {
+  const d = new Date(now);
+  d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+  d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
+
 const fullDateFormat = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 /**
