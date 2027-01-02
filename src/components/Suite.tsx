@@ -185,10 +185,13 @@ export function Bookmarks({ c }: { c: Channel }) {
   );
 }
 
-/** Un signet retiré laisse le focus à son voisin ; le dernier, qui emporte la barre, au nom du canal. */
+/**
+ * Un signet retiré laisse le focus à son voisin ; le dernier, qui emporte la barre, au nom du
+ * canal : son bouton, ou le titre seul d’une conversation privée.
+ */
 const afterBookmark = (bookmark: HTMLElement) => [
   ...neighbours(bookmark, ".bookmark").map((x) => x?.querySelector(".bookmark-open")),
-  bookmark.closest("main")?.querySelector(".head-name"),
+  bookmark.closest("main")?.querySelector(".head-name, .head h1[tabindex]"),
 ];
 
 function Bookmark({ roomId, link, canPin }: { roomId: string; link: PinnedLink; canPin: boolean }) {

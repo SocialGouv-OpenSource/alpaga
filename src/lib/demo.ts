@@ -250,6 +250,12 @@ const slowSending = () =>
 const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
 
 /**
+ * `?epingler` dans l'adresse (essais) : vous pouvez épingler partout, conversations privées
+ * comprises, comme dans Tchap pour qui a ouvert la conversation (#1959).
+ */
+const PINS_ALLOWED = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingler");
+
+/**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
  * #général une minute après l'ouverture, avec une personne ; une deuxième entre à la deuxième
  * minute ; il finit à la troisième (#1160).
@@ -1672,7 +1678,7 @@ export function createDemoBackend(): Backend {
   function emitPins(roomId: string) {
     let canPin = false;
     try {
-      canPin = myRoleIn(place(roomId).seats) === "admin";
+      canPin = PINS_ALLOWED || myRoleIn(place(roomId).seats) === "admin";
     } catch {
       // Salon inconnu de la démo.
     }

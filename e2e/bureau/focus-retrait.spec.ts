@@ -57,3 +57,20 @@ test("signet retiré au clavier : le focus va au signet voisin, puis au nom du c
   await expect(signets).toHaveCount(0);
   await expect(page.getByTitle("Gérer le canal")).toBeFocused();
 });
+
+test("conversation privée, dernier signet retiré au clavier : le focus va à son titre (#1959)", async ({ page, depart }) => {
+  // Son en-tête n'a pas de menu : le nom est un simple titre. La démo laisse y épingler.
+  await ouvrirDemo(page, `${depart}${depart.includes("?") ? "&" : "?"}epingler`);
+  await ouvrirCanal(page, "Karim Benali");
+  const saisie = principal(page).getByRole("textbox", { name: /^Message/ });
+  await saisie.fill("Les notes : https://exemple.test/notes");
+  await saisie.press("Enter");
+  const message = principal(page).locator(".msg[data-id]").filter({ hasText: "Les notes" });
+  await message.hover();
+  await message.getByRole("button", { name: "Épingler au canal" }).click();
+  const signets = page.getByRole("group", { name: "Signets du canal" });
+  await signets.getByRole("button", { name: /^Retirer / }).focus();
+  await page.keyboard.press("Enter");
+  await expect(signets).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Karim Benali" })).toBeFocused();
+});
