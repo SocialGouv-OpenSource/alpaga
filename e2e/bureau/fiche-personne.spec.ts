@@ -131,3 +131,20 @@ test("les canaux en commun : leur nombre, et chacun s'ouvre au clavier (#1815)",
   await expect(titre(page)).toHaveText(`#${nom}`);
   await expect(page.getByRole("textbox", { name: /^Message dans / })).toBeFocused();
 });
+
+// Texte agrandi : la fenêtre ne fait plus que 420 px de haut pour la page.
+test("dans une fenêtre basse, la fiche y tient et son dernier bouton se voit au clavier (#1815)", async ({ page, depart }) => {
+  await page.setViewportSize({ width: 800, height: 420 });
+  await ouvrirDemo(page, depart);
+  await nomDansLeCanal(page, "Karim Benali").click();
+  const karim = fiche(page, "Karim Benali");
+  await expect(karim.locator(".person-card-value")).toBeVisible();
+  const boutons = karim.getByRole("button");
+  await expect(boutons.nth(3)).toBeVisible();
+  const cadre = (await karim.boundingBox())!;
+  expect(cadre.y).toBeGreaterThanOrEqual(0);
+  expect(cadre.y + cadre.height).toBeLessThanOrEqual(420);
+  await boutons.last().focus();
+  // Pas 1 : la liste défile au pixel près, et le bouton peut en perdre un tiers.
+  await expect(boutons.last()).toBeInViewport({ ratio: 0.9 });
+});
