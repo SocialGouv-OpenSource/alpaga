@@ -1049,6 +1049,10 @@ export interface Backend {
   ): Promise<void>;
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  /** Renvoie un message refusé par le serveur (#1940) ; `id` : celui de sa ligne, il n’a pas d’`eventId`. */
+  resendMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
+  /** Supprime un message refusé, resté sur l’appareil. */
+  discardMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
   /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
   /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */

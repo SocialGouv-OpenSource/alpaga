@@ -433,23 +433,12 @@ async fn transfert_d_un_message() {
 }
 
 /// Refusé après coup (#1919) : le canal a pu être quitté, son fil ne dit plus rien. Le bandeau
-/// nomme le canal, une fois, et ne parle que d'un nouveau message.
+/// nomme le canal, une fois. Une réaction refusée a le sien (`unsent_tests`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn message_refuse_apres_coup() {
     let server = mock_server().await;
     server.mock_room_send().respond_with_code_and_json(403, forbidden()).mount().await;
     let bench = session_with_room(&server).await;
-    let room = bench.service.client().await.unwrap().get_room(ROOM.try_into().unwrap()).unwrap();
-
-    // Une réaction refusée n'est pas un message. Retirée, elle laisse passer la suite.
-    let reaction = room
-        .send_queue()
-        .send_raw(Raw::from_json_string(r#"{"m.relates_to":{}}"#.into()).unwrap(), "m.reaction".into())
-        .await
-        .unwrap();
-    received(&server, "/send/m.reaction/", 1).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    reaction.abort().await.unwrap();
 
     let send = |body: &str| bench.service.clone().send_message(ROOM.into(), None, body.into(), None, Vec::new(), None);
     send("Bonjour").await.unwrap();
