@@ -431,6 +431,7 @@ Certains fichiers décident de la connexion, de la session, du chiffrement, des 
 - Sur une PR de version, le workflow « Chemins sensibles » l'écrit en commentaire. C'est un signalement : il n'empêche pas la fusion.
 - Pour `matrix.rs` et `lib.rs`, que presque chaque version touche, seules comptent les fonctions sensibles changées (connexion, reprise de session, vérification, bases locales), pas le fichier entier.
 - Mesuré sur les versions 0.4.0 à 0.4.12 : 9 versions sur 13 sont signalées.
+- Le contenu compte aussi, dans n'importe quel fichier (#1961) : une ligne ajoutée qui ouvre directement la base de la session, écrit un fichier ou garde quelque chose dans la page est signalée, avec son texte. Les essais et les commentaires ne comptent pas. Un signalement demande une relecture : il ne dit pas que la ligne est fautive.
 - Un fichier sensible nouveau s'ajoute à la liste dans la PR qui le crée. Un fichier renommé fait échouer la vérification de la liste, jusqu'à sa mise à jour.
 
 ## Revues
