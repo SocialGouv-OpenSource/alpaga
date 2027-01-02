@@ -1355,8 +1355,9 @@ async fn in_line<F: Future>(bench: &Bench, command: F) -> Pin<Box<F>> {
 async fn preview_reading_key(
     bench: &Bench,
 ) -> (JoinHandle<anyhow::Result<Option<DigestEntry>>>, tokio::sync::oneshot::Sender<()>) {
-    let (reading, release) = crate::matrix::saved::pause::on_read(&bench.service, b"alpaga.digest.key");
-    let preview = tokio::spawn(bench.service.clone().digest_preview(config()));
+    let (preview, reading, release) =
+        crate::matrix::saved::pause::on_read(b"alpaga.digest.key", bench.service.clone().digest_preview(config()));
+    let preview = tokio::spawn(preview);
     tokio::time::timeout(WAIT, reading).await.expect("l'aperçu n'a jamais lu la clé").expect("arrêt retiré");
     (preview, release)
 }
