@@ -912,7 +912,17 @@ impl MatrixService {
         let passphrase = storage::random_hex(32)?;
         let dir = self.stores_root()?.join(&store_id);
         let client = Self::build_client(&homeserver, &dir, &passphrase).await?;
-        let outcome = self.sso_login(&client, &homeserver, &cancel).await;
+        let outcome = async {
+            let callback = self.sso_page(&client, &homeserver, &cancel).await?;
+            client
+                .matrix_auth()
+                .login_with_sso_callback(UrlOrQuery::Url(callback))
+                .context("lien de retour de connexion invalide")?
+                .initial_device_display_name(&device_name())
+                .await
+                .context("connexion refusée par le serveur")
+        }
+        .await;
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
@@ -993,7 +1003,9 @@ impl MatrixService {
         !self.on_other_server() && is_external_server(user_id.server_name().as_str())
     }
 
-    async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
+    /// Ouvre la page de connexion du serveur dans le navigateur, et attend le
+    /// lien qui rouvre l'app. Rend ce lien.
+    async fn sso_page(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<Url> {
         let state = storage::random_hex(16)?;
         let redirect = self.app.sso_redirect(&state)?;
         let url =
@@ -1006,18 +1018,10 @@ impl MatrixService {
         if let Err(e) = self.app.open_browser(&url) {
             tracing::warn!("navigateur non ouvert, le lien de connexion reste à copier : {e:#}");
         }
-        let callback = tokio::select! {
-            res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
-            _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
-        };
-        client
-            .matrix_auth()
-            .login_with_sso_callback(UrlOrQuery::Url(callback))
-            .context("lien de retour de connexion invalide")?
-            .initial_device_display_name(&device_name())
-            .await
-            .context("connexion refusée par le serveur")?;
-        Ok(())
+        tokio::select! {
+            res = received => res.map_err(|_| anyhow!("Connexion interrompue.")),
+            _ = cancel.notified() => Err(anyhow!("Connexion annulée.")),
+        }
     }
 
     /// Lien `fr.gouv.social.alpaga://…` ouvert par le système : c'est le

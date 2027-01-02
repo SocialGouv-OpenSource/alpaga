@@ -1,5 +1,6 @@
 //! La connexion à un serveur Matrix hors Tchap, par identifiant et mot de passe
-//! (#1179). Seulement au bureau, et si le poste le demande (`autre_serveur.rs`).
+//! (#1179) ou par la page du serveur, dans le navigateur (#1856). Seulement au
+//! bureau, et si le poste le demande (`autre_serveur.rs`).
 //!
 //! Le mot de passe passe de la commande à la requête de connexion, et nulle
 //! part ailleurs : ni état de session, ni journal, ni erreur, ni disque. Les
@@ -31,7 +32,9 @@ use matrix_sdk::{
 use tracing::instrument::WithSubscriber;
 use url::{Host, Url};
 
-use super::{Arc, Client, MatrixService, Ordering, Result, anyhow, device_name, http, storage};
+use super::{
+    Arc, Client, MatrixService, Notify, Ordering, PathBuf, Result, UrlOrQuery, anyhow, device_name, http, storage,
+};
 
 /// De l'adresse saisie à la réponse du serveur au mot de passe.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -50,7 +53,11 @@ enum Refusal {
     NotMatrix,
     TooOld,
     NoPassword,
+    /// Pas de page de connexion à ouvrir dans le navigateur.
+    NoPage,
     Credentials,
+    /// Le serveur n'a pas voulu du retour de sa propre page.
+    Return,
     Deactivated,
     TooMany,
     /// Le code HTTP d'un autre refus.
@@ -62,7 +69,7 @@ impl fmt::Display for Refusal {
         f.write_str(match self {
             Self::Address => "Cette adresse n'est pas celle d'un serveur. Exemple\u{a0}: https://matrix.exemple.fr",
             Self::Insecure => {
-                "Ce serveur n'est pas en HTTPS\u{a0}: votre mot de passe passerait en clair. Alpaga ne s'y connecte pas."
+                "Ce serveur n'est pas en HTTPS\u{a0}: votre connexion passerait en clair. Alpaga ne s'y connecte pas."
             }
             Self::Unreachable => "Serveur injoignable. Vérifiez son adresse et votre connexion.",
             Self::TooSlow => "Le serveur met trop de temps à répondre. Réessayez plus tard.",
@@ -74,6 +81,8 @@ impl fmt::Display for Refusal {
                 "Ce serveur Matrix est trop ancien pour Alpaga\u{a0}: il n'a pas la synchronisation simplifiée."
             }
             Self::NoPassword => "Ce serveur ne propose pas la connexion par mot de passe.",
+            Self::NoPage => "Ce serveur ne propose pas la connexion par le navigateur.",
+            Self::Return => "Le serveur n'a pas accepté cette connexion. Recommencez.",
             Self::Credentials => "Identifiant ou mot de passe refusé par le serveur.",
             Self::Deactivated => "Ce compte est désactivé sur le serveur.",
             Self::TooMany => "Trop d'essais. Attendez quelques minutes avant de réessayer.",
@@ -164,19 +173,26 @@ fn silence() -> tracing::Dispatch {
     tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new())
 }
 
-async fn password_login(client: &Client, user: &str, password: &str) -> Result<(), Refusal> {
+/// Ce qu'un serveur doit avoir avant qu'on s'y connecte : la façon de se
+/// connecter choisie (sinon, `missing`), et la synchronisation d'Alpaga.
+async fn suits(client: &Client, wanted: fn(&LoginType) -> bool, missing: Refusal) -> Result<(), Refusal> {
     let types = client.send(LoginTypes::new()).with_request_config(RequestConfig::short_retry()).await;
-    // Un refus d'ici n'a encore vu aucun mot de passe.
+    // Un refus d'ici n'a encore vu ni mot de passe, ni retour du navigateur.
     let types = types.map_err(|e| match refusal(&e) {
         Refusal::Credentials => Refusal::Other(403),
         other => other,
     })?;
-    if !types.flows.iter().any(|flow| matches!(flow, LoginType::Password(_))) {
-        return Err(Refusal::NoPassword);
+    if !types.flows.iter().any(wanted) {
+        return Err(missing);
     }
     if client.available_sliding_sync_versions().await.is_empty() {
         return Err(Refusal::TooOld);
     }
+    Ok(())
+}
+
+async fn password_login(client: &Client, user: &str, password: &str) -> Result<(), Refusal> {
+    suits(client, |flow| matches!(flow, LoginType::Password(_)), Refusal::NoPassword).await?;
     let login = client.matrix_auth().login_username(user, password).initial_device_display_name(&device_name());
     // Sans journal : le SDK y met chaque réponse d'erreur, telle que le serveur
     // l'a écrite. Le refus y sera, dans nos mots (`login_password`).
@@ -187,11 +203,24 @@ async fn password_login(client: &Client, user: &str, password: &str) -> Result<(
     }
 }
 
+/// Échange le retour de la page de connexion contre une session. Sans journal,
+/// comme pour le mot de passe : le serveur pourrait répéter le jeton reçu.
+async fn browser_login(client: &Client, callback: Url) -> Result<(), Refusal> {
+    let login = client.matrix_auth().login_with_sso_callback(UrlOrQuery::Url(callback));
+    let login = login.map_err(|_| Refusal::Return)?.initial_device_display_name(&device_name());
+    match login.send().with_subscriber(silence()).await {
+        Ok(_) => Ok(()),
+        Err(matrix_sdk::Error::Http(error)) => Err(match refusal(&error) {
+            Refusal::Credentials => Refusal::Return,
+            other => other,
+        }),
+        Err(_) => Err(Refusal::NotMatrix),
+    }
+}
+
 impl MatrixService {
-    /// Connexion par identifiant et mot de passe à un serveur hors Tchap.
-    /// L'écran de connexion reste affiché pendant ce temps, et montre l'erreur
-    /// rendue : l'état de la session ne change qu'une fois la session ouverte.
-    pub async fn login_password(self: Arc<Self>, typed: String, user: String, password: String) -> Result<()> {
+    /// Refuse de se connecter ailleurs quand une session serait perdue.
+    async fn free_for_another(&self) -> Result<()> {
         if self.active.lock().await.is_some() {
             return Err(anyhow!("Une session est déjà ouverte."));
         }
@@ -202,6 +231,72 @@ impl MatrixService {
                 "Une session est encore rangée sur cet ordinateur, mais le trousseau ne l'a pas rendue. Se connecter ailleurs l'effacerait. Relancez Alpaga pour la retrouver."
             ));
         }
+        Ok(())
+    }
+
+    /// Une connexion qui n'aboutit pas : la raison au journal, sa base effacée.
+    /// La raison est une phrase d'ici, ou l'échec de la base locale : jamais le
+    /// texte du serveur.
+    async fn abandon(dir: PathBuf, reason: &anyhow::Error) {
+        tracing::warn!("connexion à un autre serveur impossible : {reason:#}");
+        if let Err(error) = Self::erase_store(dir).await {
+            tracing::warn!("base de la connexion abandonnée pas effacée : {error}");
+        }
+    }
+
+    /// Connexion à un serveur hors Tchap par sa page, dans le navigateur
+    /// (#1856). Tant que la page n'est pas prête, l'écran de connexion reste
+    /// affiché et montre l'erreur rendue. Ensuite, c'est l'écran d'attente, et
+    /// l'erreur passe par l'état de la session, comme pour Tchap.
+    pub async fn login_browser(self: Arc<Self>, typed: String) -> Result<()> {
+        self.free_for_another().await?;
+        let http = http::other_client()?;
+        let store_id = storage::random_hex(8)?;
+        let passphrase = storage::random_hex(32)?;
+        let dir = self.stores_root()?.join(&store_id);
+        let ready = async {
+            let homeserver = discover(&http, address(&typed)?).await?;
+            let client = Self::build_client_with(http, homeserver.as_str(), &dir, &passphrase).await?;
+            suits(&client, |flow| matches!(flow, LoginType::Sso(_)), Refusal::NoPage).await?;
+            anyhow::Ok((client, String::from(homeserver)))
+        };
+        let ready = tokio::time::timeout(PATIENCE, ready).await.unwrap_or_else(|_| Err(Refusal::TooSlow.into()));
+        let (client, homeserver) = match ready {
+            Ok(ready) => ready,
+            Err(e) => {
+                Self::abandon(dir, &e).await;
+                return Err(e);
+            }
+        };
+        let cancel = Arc::new(Notify::new());
+        *self.login_cancel.lock().unwrap() = Some(cancel.clone());
+        let opened = async {
+            let callback = self.sso_page(&client, &homeserver, &cancel).await?;
+            let login = tokio::time::timeout(PATIENCE, browser_login(&client, callback)).await;
+            anyhow::Ok(login.unwrap_or(Err(Refusal::TooSlow))?)
+        };
+        let opened = opened.await;
+        *self.login_cancel.lock().unwrap() = None;
+        *self.sso_wait.lock().unwrap() = None;
+        let result = match opened {
+            Ok(()) => self.clone().keep_and_start(client, homeserver, store_id, passphrase, true).await,
+            Err(e) => {
+                drop(client);
+                Self::abandon(dir, &e).await;
+                Err(e)
+            }
+        };
+        if let Err(e) = &result {
+            self.logged_out(Some(format!("{e:#}")));
+        }
+        result
+    }
+
+    /// Connexion par identifiant et mot de passe à un serveur hors Tchap.
+    /// L'écran de connexion reste affiché pendant ce temps, et montre l'erreur
+    /// rendue : l'état de la session ne change qu'une fois la session ouverte.
+    pub async fn login_password(self: Arc<Self>, typed: String, user: String, password: String) -> Result<()> {
+        self.free_for_another().await?;
         let user = user.trim();
         if user.is_empty() || password.is_empty() {
             return Err(anyhow!("Saisissez votre identifiant et votre mot de passe."));
@@ -221,11 +316,7 @@ impl MatrixService {
         let (client, homeserver) = match opened {
             Ok(opened) => opened,
             Err(e) => {
-                // Une phrase d'ici, ou l'échec de la base locale : jamais le texte du serveur.
-                tracing::warn!("connexion à un autre serveur impossible : {e:#}");
-                if let Err(error) = Self::erase_store(dir).await {
-                    tracing::warn!("base de la connexion abandonnée pas effacée : {error}");
-                }
+                Self::abandon(dir, &e).await;
                 return Err(e);
             }
         };

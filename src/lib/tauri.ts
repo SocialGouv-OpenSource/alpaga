@@ -106,6 +106,7 @@ export function createTauriBackend(): Backend {
     login: (homeserver) => invoke("login", { homeserver }),
     otherServer: () => invoke<{ adresse: string } | null>("other_server"),
     loginPassword: (address, user, password) => invoke("login_password", { address, user, password }),
+    loginBrowser: (address) => invoke("login_browser", { address }),
     cancelLogin: () => invoke("cancel_login"),
     recover: (key) => invoke("recover", { key }),
     skipRecovery: () => invoke("skip_recovery"),

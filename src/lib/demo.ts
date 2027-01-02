@@ -1742,6 +1742,7 @@ export function createDemoBackend(): Backend {
     login: async () => {},
     otherServer: async () => null,
     loginPassword: async () => {},
+    loginBrowser: async () => {},
     cancelLogin: async () => {},
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {

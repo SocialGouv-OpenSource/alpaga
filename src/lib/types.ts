@@ -1000,6 +1000,8 @@ export interface Backend {
   otherServer(): Promise<{ adresse: string } | null>;
   /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
   loginPassword(address: string, user: string, password: string): Promise<void>;
+  /** La même, par la page du serveur dans le navigateur (#1856) : aucun mot de passe ne passe par Alpaga. */
+  loginBrowser(address: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
