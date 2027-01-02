@@ -4494,7 +4494,10 @@ function personArg(arg: string, refs: MentionRef[]): { person: Person; rest: str
     email: null,
     external: !onOtherServer(state) && isExternalUser(userId),
   });
-  const ref = refs.find((r) => r.userId !== undefined && arg.startsWith(r.label));
+  // Le texte le plus long d’abord : « @Marie Dupont (Atlas) » n’est pas « @Marie Dupont » (#1981).
+  const ref = [...refs]
+    .sort((a, b) => b.label.length - a.label.length)
+    .find((r) => r.userId !== undefined && arg.startsWith(r.label));
   if (ref?.userId !== undefined)
     return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
   const match = /^(@[^\s:]+:\S+)\s*([\s\S]*)$/.exec(arg);
