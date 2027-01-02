@@ -358,7 +358,7 @@ Le menu de votre compte, en bas de la barre des équipes, ouvre :
   - retrouver les personnes que vous ignorez, et cesser de les ignorer ;
 - **Notifications** et **Apparence**, décrits plus haut ;
 - **À propos d’Alpaga**, qui donne la version installée, et mène au site d’Alpaga et à la page de toutes ses versions ;
-- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Il efface aussi vos brouillons, vos rappels et vos messages programmés. S’il reste un message programmé, Alpaga vous demande d’abord confirmation : vous pouvez le voir, annuler ou vous déconnecter. Vos messages enregistrés restent dans votre compte : vous les retrouvez à la connexion suivante. Si le serveur Tchap ne répond pas, la déconnexion se fait quand même sur cet appareil, en quelques secondes. L’écran de connexion vous prévient alors que l’appareil peut rester dans la liste de vos appareils connectés, d’où vous pourrez le retirer.
+- **Se déconnecter.** Alpaga efface alors de cet appareil votre session et la copie de vos conversations. Vos messages enregistrés restent dans votre compte : vous les retrouvez à la connexion suivante. Si le serveur Tchap ne répond pas, la déconnexion se fait quand même sur cet appareil, en quelques secondes. L’écran de connexion vous prévient alors que l’appareil peut rester dans la liste de vos appareils connectés, d’où vous pourrez le retirer.
 
 ## La Suite numérique
 
