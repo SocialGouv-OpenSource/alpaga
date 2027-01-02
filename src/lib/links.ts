@@ -17,10 +17,39 @@ export function openExternal(url: string) {
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 
-/** Le premier lien web d’un texte, sans la ponctuation qui le suit : celui de l’aperçu (#16). */
+/**
+ * Où finissent les parenthèses de « [texte](adresse "titre") », ouvertes juste avant `from` : mêmes
+ * règles que `linkAt` (markdown.tsx), blancs, chevrons et titre compris. Plus large sur deux points,
+ * car le doute ne doit pas lire une page : un retour à la ligne n’y met pas fin, et sans parenthèse
+ * fermante (lien en cours de frappe) elles vont jusqu’à la fin du paragraphe.
+ */
+function targetEnd(text: string, from: number): number {
+  let depth = 1;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return i + 1;
+    else if (c === "\n" && text[i + 1] === "\n") return i;
+  }
+  return text.length;
+}
+
+/**
+ * Le premier lien web d’un texte, sans la ponctuation qui le suit : celui de l’aperçu (#16).
+ * Une adresse derrière un autre texte, « [cliquez ici](https://…) », n’en est pas un : elle peut
+ * venir d’un collage (#1775), et lire sa page userait un lien à usage unique.
+ */
 export function firstLink(text: string): string | null {
-  const found = /https?:\/\/[^\s<>"]+/i.exec(text)?.[0];
-  return found ? trimEndOf(found, /[.,;:!?)\]}»”’'"]/) : null;
+  // Un seul passage : d’une adresse cachée à la suivante, sans relire le début.
+  for (let from = 0; ; ) {
+    const hidden = text.indexOf("](", from);
+    const shown = text.slice(from, hidden < 0 ? undefined : hidden);
+    const found = /https?:\/\/[^\s<>"]+/i.exec(shown);
+    if (found) return trimEndOf(found[0], /[.,;:!?)\]}»”’'"]/);
+    if (hidden < 0) return null;
+    from = targetEnd(text, hidden + 2);
+  }
 }
 
 function parse(href: string): URL | null {

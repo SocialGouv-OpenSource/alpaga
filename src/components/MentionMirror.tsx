@@ -61,6 +61,10 @@ export function MentionMirror({
     const scroll = () => (mirror.scrollTop = el.scrollTop);
     const resize = new ResizeObserver(place);
     resize.observe(el);
+    // Ce qui s’ajoute au-dessus (fichiers joints, avis d’une personne absente) pousse la zone sans en
+    // changer la taille : le cadre, lui, grandit.
+    const frame = el.closest(".composer");
+    if (frame) resize.observe(frame);
     el.addEventListener("scroll", scroll);
     return () => {
       resize.disconnect();

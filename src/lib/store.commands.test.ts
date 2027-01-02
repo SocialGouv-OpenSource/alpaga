@@ -611,7 +611,14 @@ describe("commandes « / » (#742)", () => {
       store.setState((s) => {
         const mentionable: typeof s.mentionable = {};
         if (canMentionRoom !== undefined)
-          mentionable[ROOM] = { people: [], canMentionRoom, loadedAt: Date.now(), version: s.membersVersion };
+          mentionable[ROOM] = {
+            people: [],
+            canMentionRoom,
+            canInvite: false,
+            externalAllowed: false,
+            loadedAt: Date.now(),
+            version: s.membersVersion,
+          };
         return { channels: s.channels.map((c) => (c.id === ROOM ? { ...c, memberCount } : c)), mentionable };
       });
     const demande = () => getState().modal === "notify-room";
