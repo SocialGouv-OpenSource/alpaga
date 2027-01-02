@@ -274,3 +274,103 @@ test("appui long sur une conversation privée, « Masquer de la liste » : elle 
   await expect(rangee(page, "Karim Benali")).toHaveCount(0);
   await expect(rangee(page, "Nadia Haddad")).toBeVisible();
 });
+
+const signets = (page: Page) => page.getByRole("dialog", { name: "Signets du canal" });
+
+/** La démo, où l'on peut épingler partout ; ou non. */
+const demo = (page: Page, depart: string, epingler: boolean) =>
+  ouvrirDemo(page, epingler ? `${depart}${depart.includes("?") ? "&" : "?"}epingler` : depart);
+
+test("« Signets du canal » : ses liens épinglés, le site où ils mènent ; un toucher ouvre le navigateur (#2044)", async ({
+  page,
+  depart,
+}) => {
+  await noterLesOuvertures(page);
+  await demo(page, depart, false);
+  const canal = await ouvrirCanal(page, "migration-tchap");
+  await canal.getByRole("button", { name: /^#migration-tchap/ }).tap();
+  // Le nombre se lit avant d'ouvrir la liste. La réunion Visio a sa ligne à elle.
+  await options(page).getByRole("button", { name: /^Signets du canal\s*1$/ }).tap();
+  await expect(signets(page)).toBeVisible();
+  await expect(signets(page).getByText("Signets de #migration-tchap")).toBeFocused();
+  await expect(signets(page).getByRole("listitem")).toHaveCount(1);
+  await expect(signets(page).getByRole("listitem")).toContainText("docs.numerique.gouv.fr");
+  await signets(page).getByRole("button", { name: /^Plan de migration/ }).tap();
+  await expect(signets(page)).toBeHidden();
+  expect(await ouvertures(page)).toEqual([expect.stringMatching(/^https:\/\/docs\.numerique\.gouv\.fr\//)]);
+});
+
+test("sans le droit d'épingler, les signets se lisent, sans rien à ajouter (#2044)", async ({ page, depart }) => {
+  await demo(page, depart, false);
+  const canal = await ouvrirCanal(page, "annonces");
+  await canal.getByRole("button", { name: /^#annonces/ }).tap();
+  await options(page).getByRole("button", { name: /^Signets du canal\s*Aucun$/ }).tap();
+  await expect(signets(page)).toContainText("Aucun signet.");
+  await expect(signets(page).getByRole("button", { name: "Ajouter un signet…" })).toHaveCount(0);
+});
+
+test("depuis la liste, « Signets du canal » ouvre le canal, puis ses signets (#2044)", async ({ page, depart }) => {
+  await demo(page, depart, false);
+  await (await optionsDepuisLaListe(page, "migration-tchap")).getByRole("button", { name: /^Signets du canal/ }).tap();
+  await expect(signets(page).getByRole("button", { name: /^Plan de migration/ })).toBeVisible();
+  await signets(page).getByRole("button", { name: "Fermer" }).tap();
+  await expect(signets(page)).toBeHidden();
+  await expect(page.getByRole("region", { name: "#migration-tchap", exact: true })).toBeVisible();
+});
+
+test("un signet s'ajoute et se retire ; le dernier retiré, le focus va au titre (#2044)", async ({ page, depart }) => {
+  await demo(page, depart, true);
+  const canal = await ouvrirCanal(page, "général");
+  const ouvrir = async () => {
+    await canal.getByRole("button", { name: /^#général/ }).tap();
+    await options(page).getByRole("button", { name: /^Signets du canal/ }).tap();
+  };
+  await ouvrir();
+  await expect(signets(page)).toContainText("Aucun signet.");
+  for (const nom of ["Agenda", "Notes"]) {
+    await signets(page).getByRole("button", { name: "Ajouter un signet…" }).tap();
+    const fenetre = page.getByRole("dialog", { name: "Ajouter un signet" });
+    await expect(fenetre).toContainText("dans les signets de");
+    await fenetre.getByRole("textbox", { name: "Lien" }).fill(`https://exemple.fr/${nom}`);
+    await fenetre.getByRole("textbox", { name: /^Titre/ }).fill(nom);
+    await fenetre.getByRole("button", { name: "Ajouter le signet" }).tap();
+    await expect(fenetre).toBeHidden();
+    await ouvrir();
+    await expect(signets(page).getByRole("button", { name: new RegExp(`^${nom}`) })).toBeVisible();
+  }
+  const retirer = (nom: string) => signets(page).getByRole("button", { name: `Retirer « ${nom} » des signets` });
+  await retirer("Agenda").focus();
+  await page.keyboard.press("Enter");
+  await expect(signets(page).getByRole("listitem")).toHaveCount(1);
+  await expect(retirer("Notes")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(signets(page)).toContainText("Aucun signet.");
+  await expect(signets(page).getByText("Signets de #général")).toBeFocused();
+});
+
+test("les adresses de la description s'ouvrent ; « Copier le lien du canal » le copie (#2044)", async ({ page, depart }) => {
+  await noterLesOuvertures(page);
+  await page.addInitScript(() => {
+    const w = window as unknown as { __copies: string[] };
+    w.__copies = [];
+    if (navigator.clipboard) navigator.clipboard.writeText = async (texte: string) => void w.__copies.push(texte);
+  });
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const feuille = () => canal.getByRole("button", { name: /^#général/ }).tap();
+  await feuille();
+  await options(page).getByRole("button", { name: "Paramètres du canal" }).tap();
+  const fenetre = page.getByRole("dialog", { name: "Paramètres du canal" });
+  await expect(fenetre.getByRole("textbox", { name: "Nom", exact: true })).not.toHaveValue("");
+  await fenetre.getByRole("textbox", { name: /^Description/ }).fill("Informations\nAgenda : https://agenda.exemple.fr/direction.");
+  await fenetre.getByRole("button", { name: "Enregistrer" }).tap();
+  await expect(fenetre).toBeHidden();
+
+  await feuille();
+  await options(page).getByRole("link", { name: "https://agenda.exemple.fr/direction", exact: true }).tap();
+  expect(await ouvertures(page)).toEqual(["https://agenda.exemple.fr/direction"]);
+  await options(page).getByRole("button", { name: "Copier le lien du canal" }).tap();
+  await expect(options(page)).toBeHidden();
+  const copies = () => page.evaluate(() => (window as unknown as { __copies: string[] }).__copies);
+  await expect.poll(copies).toEqual([expect.stringMatching(/^https:\/\/matrix\.to\/#\/[^$]+$/)]);
+});

@@ -5078,7 +5078,7 @@ export function BookmarkDialog() {
         >
           {mayPin ? (
             <p style={{ margin: 0 }}>
-              Le lien apparaîtra sous l’en-tête de {where}, pour tous ses membres. Il est aussi envoyé dans la
+              Le lien apparaîtra {IS_MOBILE ? "dans les signets" : "sous l’en-tête"} de {where}, pour tous ses membres. Il est aussi envoyé dans la
               conversation et épinglé : Tchap l’affiche dans ses messages épinglés.
             </p>
           ) : (

@@ -1436,6 +1436,53 @@ html.keyboard .m-sheet {
   color: var(--muted);
   font-size: 14px;
 }
+.m-sheet-topic:empty {
+  display: none;
+}
+.m-sheet-topic a {
+  overflow-wrap: anywhere;
+}
+.m-sheet-title:focus {
+  outline: none;
+}
+/* Signets du canal (#2044) : le nom, puis le site où il mène ; « Retirer » à part, au bout. */
+.m-sheet-bookmarks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.m-sheet-bookmark {
+  display: flex;
+  align-items: center;
+}
+.m-sheet-bookmark .m-sheet-item {
+  flex: 1;
+  min-width: 0;
+}
+.m-sheet-bookmark-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.m-sheet-bookmark-text > * {
+  unicode-bidi: isolate;
+}
+.m-sheet-bookmark-text small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.m-sheet-bookmark-remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 22px;
+  background: none;
+  color: var(--muted);
+}
 .m-sheet-preview {
   display: flex;
   flex-direction: column;

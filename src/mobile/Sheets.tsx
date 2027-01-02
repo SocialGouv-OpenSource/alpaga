@@ -37,14 +37,16 @@ import {
 } from "../components/icons";
 import { PersonDetails, usePersonEmail, type PersonRef } from "../components/PersonCard";
 import { useSharedChannels } from "../components/SharedChannels";
+import { ServiceMark, useChannelLinks } from "../components/Suite";
 import { Avatar, channelName } from "../components/ui";
 import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
-import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
+import { neighbours, returnFocusQuietly, useDialogFocus, useFocusHandoff } from "../lib/focus";
 import { errorText, plural, quotePreview, stripReplyFallback } from "../lib/format";
-import { openExternal } from "../lib/links";
-import { PINS_WAIT_MS, pinnedLinks } from "../lib/pinned";
-import { messagePermalink } from "../lib/permalinks";
+import { linkDestination, openExternal } from "../lib/links";
+import { LinkedText } from "../lib/markdown";
+import { PINS_WAIT_MS, pinnedLinks, type PinnedLink } from "../lib/pinned";
+import { messagePermalink, roomPermalink } from "../lib/permalinks";
 import {
   channelById,
   askDelete,
@@ -116,7 +118,7 @@ import { canSaveToDownloads, canShare, IconShare, saveToDownloads, shareAttachme
 import { LinkSheet } from "./LinkSheet";
 import { SYSTEM_COPY_FEEDBACK } from "./platform";
 
-function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: string; onClick: () => void; danger?: boolean }) {
+function Action({ icon, label, onClick, danger }: { icon: ReactNode; label: ReactNode; onClick: () => void; danger?: boolean }) {
   return (
     <button
       type="button"
@@ -565,7 +567,8 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   // pas encore tous lus (#1382), et aucune salle connue : une salle est peut-être associée, on
   // attend pour le savoir, cinq secondes au plus.
   const pins = useStore((s) => s.pins[roomId]);
-  const salle = useMemo(() => pinnedLinks(pins?.items ?? []).visio?.href ?? null, [pins]);
+  const { visio, bookmarks } = useMemo(() => pinnedLinks(pins?.items ?? []), [pins]);
+  const salle = visio?.href ?? null;
   const [waitedEnough, setWaitedEnough] = useState(false);
   useEffect(() => {
     if (salle || pins?.complete) return;
@@ -614,6 +617,13 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   const files = () => (fromList ? void openChannel(c.id, true).then(() => openFiles(c.id)) : openFiles(c.id));
   // Les messages épinglés du canal (#957) : le même panneau qu'au bureau, en couche.
   const epingles = () => (fromList ? void openChannel(c.id, true).then(() => openPins(c.id)) : openPins(c.id));
+  // Ses signets (#2044) : depuis la liste aussi, le canal s’ouvre d’abord, et ses épinglés se lisent.
+  const signets = () => {
+    const ouvrir = () => openSheet({ kind: "bookmarks", roomId: c.id });
+    if (!fromList) return ouvrir();
+    closeSheet();
+    void openChannel(c.id, true).then(ouvrir);
+  };
   // « Lancer » : la salle est tirée, son lien posé dans le canal, puis le navigateur l’ouvre (#961).
   const lancer = async () => {
     const issue = await launchVisio(c.id);
@@ -629,7 +639,26 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   return (
     <>
       <div className="m-sheet-title">{channelTitle(c)}</div>
-      {c.topic && <p className="m-sheet-topic">{c.topic}</p>}
+      {/* Ses adresses sont des liens (#2044), comme au bureau ; pas avant d’avoir accepté l’invitation. */}
+      {c.topic && (
+        <p
+          className="m-sheet-topic"
+          // Une personne ou un canal cité s’ouvre : la feuille ne reste pas par-dessus.
+          onClick={(e) => {
+            if ((e.target as Element).closest("a.pill")) closeSheet();
+          }}
+        >
+          {c.invited ? c.topic : <LinkedText text={c.topic} />}
+        </p>
+      )}
+      {/* Les signets (#2044) : une ligne présente dès l’ouverture, où seul le nombre arrive après coup. */}
+      {!c.invited && (
+        <button type="button" className="m-sheet-item" onClick={signets}>
+          <IconBookmark size={20} />
+          <span className="m-sheet-grow">{isDirect(c) ? "Signets" : "Signets du canal"}</span>
+          <span className="m-sheet-value">{bookmarks.length || (pins?.complete ? "Aucun" : "")}</span>
+        </button>
+      )}
       {!c.invited && (
         <button type="button" className="m-sheet-item" onClick={() => setPlacing(true)}>
           <IconFolder size={20} />
@@ -659,6 +688,19 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
       )}
       {!c.invited && (
         <Action icon={<IconPin size={20} />} label="Messages épinglés" onClick={epingles} />
+      )}
+      {/* Comme au bureau ; une conversation privée n’en propose pas. */}
+      {!isDirect(c) && !c.invited && (
+        <Action
+          icon={<IconLink size={20} />}
+          label="Copier le lien du canal"
+          onClick={() =>
+            copyText(roomPermalink(c.id, linkServers(c.id))).then(
+              () => SYSTEM_COPY_FEEDBACK || notify("Lien du canal copié : collé dans un document, il ouvre le canal dans Tchap."),
+              (e) => notify(errorText(e)),
+            )
+          }
+        />
       )}
       {/* La réunion Visio du canal (#961), une ligne à sa place dès l'ouverture : une ligne qui
           paraît après coup décale les autres sous le doigt. Sans salle connue, elle attend, inactive,
@@ -712,6 +754,76 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
   );
 }
 
+/** Un signet retiré laisse le focus à son voisin ; le dernier, au titre de la feuille. */
+const afterBookmark = (row: HTMLElement) => [
+  ...neighbours(row, ".m-sheet-bookmark").map((x) => x?.querySelector(".m-sheet-bookmark-remove")),
+  row.closest(".m-sheet")?.querySelector(".m-sheet-title"),
+];
+
+function BookmarkRow({ roomId, link, canPin }: { roomId: string; link: PinnedLink; canPin: boolean }) {
+  const row = useRef<HTMLLIElement>(null);
+  useFocusHandoff(row, afterBookmark);
+  const service = link.suite?.service ?? null;
+  // Le nom vient de qui a épinglé : le site où mène le signet se lit dessous, avant de l’ouvrir (#245).
+  const site = linkDestination(link.href) ?? link.href;
+  const label = link.label ?? service?.item ?? site;
+  return (
+    <li ref={row} className="m-sheet-bookmark">
+      <Action
+        icon={<ServiceMark service={service} size={28} />}
+        label={
+          <span className="m-sheet-bookmark-text">
+            <span>{label}</span>
+            {label !== site && <small>{site}</small>}
+          </span>
+        }
+        onClick={() => openExternal(link.href)}
+      />
+      {canPin && (
+        <button
+          type="button"
+          className="m-sheet-bookmark-remove"
+          aria-label={`Retirer « ${label} » des signets`}
+          onClick={() => void setPinned(roomId, link.eventId, false)}
+        >
+          <IconClose size={18} />
+        </button>
+      )}
+    </li>
+  );
+}
+
+/** Signets du canal (#2044) : ses liens épinglés, sous l’en-tête au bureau. Un toucher ouvre le navigateur. */
+function BookmarksSheet({ roomId }: { roomId: string }) {
+  const c = useStore((s) => channelById(s, roomId));
+  const { bookmarks, canPin, complete } = useChannelLinks(roomId);
+  const title = useRef<HTMLDivElement>(null);
+  // La ligne touchée, dans la feuille du canal, a disparu : le focus va au titre.
+  useEffect(() => {
+    title.current?.focus({ preventScroll: true });
+    title.current?.closest(".m-sheet")?.scrollTo({ top: 0 });
+  }, []);
+  if (!c) return null;
+  return (
+    <>
+      <div ref={title} className="m-sheet-title" tabIndex={-1}>
+        Signets de {channelTitle(c)}
+      </div>
+      {bookmarks.length > 0 && (
+        <ul className="m-sheet-bookmarks" role="list">
+          {bookmarks.map((link) => (
+            <BookmarkRow key={link.href} roomId={roomId} link={link} canPin={canPin} />
+          ))}
+        </ul>
+      )}
+      <p className="m-sheet-topic" role="status">
+        {!complete ? "Recherche des signets…" : !bookmarks.length && "Aucun signet. Les liens des messages épinglés s’affichent ici."}
+      </p>
+      {canPin && <Action icon={<IconPlus size={20} />} label="Ajouter un signet…" onClick={() => openModal("bookmark", roomId)} />}
+    </>
+  );
+}
+
 /** Fiche d’une personne (#531) : le contenu de celle du bureau, dans la feuille. */
 function PersonSheet({ person }: { person: PersonRef }) {
   const email = usePersonEmail(person.userId);
@@ -760,6 +872,7 @@ const SHEET_LABEL: Record<Sheet["kind"], string> = {
   message: "Actions du message",
   reactions: "Qui a réagi",
   channel: "Options du canal",
+  bookmarks: "Signets du canal",
   team: "Options de l’équipe",
   link: "Adresse du lien",
   person: "Fiche de la personne",
@@ -800,12 +913,13 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
           ) : (
             <ChannelSheet roomId={sheet.roomId} fromList={sheet.fromList} onNotify={() => setNotifying(true)} />
           ))}
+        {sheet.kind === "bookmarks" && <BookmarksSheet roomId={sheet.roomId} />}
         {sheet.kind === "team" && <TeamSheet teamId={sheet.teamId} />}
         {sheet.kind === "link" && <LinkSheet href={sheet.href} text={sheet.text} />}
         {sheet.kind === "person" && <PersonSheet person={sheet} />}
         {sheet.kind === "attach" && <AttachSheet pick={sheet.pick} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
-          {sheet.kind === "reactions" || sheet.kind === "person" || notifications ? "Fermer" : "Annuler"}
+          {sheet.kind === "reactions" || sheet.kind === "bookmarks" || sheet.kind === "person" || notifications ? "Fermer" : "Annuler"}
         </button>
       </div>
     </div>
