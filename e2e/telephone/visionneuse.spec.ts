@@ -1,11 +1,13 @@
 // Image en grand au doigt (#336), en mode démo, dans WebKit (iPhone) et Chromium
 // (Android) : toucher deux fois ou pincer pour zoomer, faire glisser l'image zoomée,
-// la glisser vers le bas pour la fermer, ou la fermer par le retour du système.
+// la glisser vers le bas pour la fermer, ou la fermer par le retour du système ; la glisser
+// de côté pour passer à une image voisine du canal (#2045).
 //
 // Playwright n'a pas de toucher à plusieurs doigts dans WebKit : les gestes passent par
 // des événements de pointeur envoyés à la scène, comme ceux du doigt. Un dernier essai,
 // dans Chromium seul, pose de vrais doigts : le navigateur ne doit pas prendre le geste.
 import type { Locator, Page } from "@playwright/test";
+import { joindreImages } from "../images";
 import { expect, ouvrirDemo, test } from "../outils";
 
 type Point = { x: number; y: number };
@@ -294,4 +296,116 @@ test("une image plus haute que l'écran se voit en entier (#1738)", async ({ pag
   expect(c.y).toBeGreaterThanOrEqual(s.y);
   expect(c.y + c.height).toBeLessThanOrEqual(s.y + s.height);
   expect(c.width / c.height).toBeCloseTo(600 / 2400, 1);
+});
+
+/** Trois images envoyées dans #général ; ouvre celle du milieu en grand. */
+async function ouvrirVoisines(page: Page, depart: string) {
+  await ouvrirDemo(page, depart);
+  await page
+    .getByRole("region", { name: "Canaux" })
+    .getByRole("button", { name: /^général(,|$)/ })
+    .tap();
+  const canal = page.getByRole("region", { name: "#général", exact: true });
+  await joindreImages(canal, ["un.png", "deux.png", "trois.png"]);
+  await canal.getByRole("button", { name: "Envoyer", exact: true }).tap();
+  await canal.getByRole("button", { name: "Ouvrir trois.png" }).waitFor();
+  await canal.getByRole("button", { name: "Ouvrir deux.png" }).tap();
+  const vue = (nom: string) => page.getByRole("dialog", { name: nom });
+  await pose(vue("deux.png"));
+  return vue;
+}
+
+/** L'image entière est chargée, seule dans la scène, et au milieu. */
+async function pose(dialog: Locator): Promise<Cadre> {
+  await expect(dialog.locator(".viewer-stage img")).toHaveCount(1);
+  const s = await scene(dialog);
+  await expect
+    .poll(async () => {
+      const c = await cadre(dialog);
+      return Math.abs(c.x + c.width / 2 - (s.x + s.width / 2));
+    })
+    .toBeLessThan(1);
+  return cadre(dialog);
+}
+
+test("glisser de côté passe à l'image voisine du canal (#2045)", async ({ page, depart }) => {
+  const vue = await ouvrirVoisines(page, depart);
+  const rang = (dialog: Locator) => dialog.locator(".viewer-foot");
+  await expect(rang(vue("deux.png"))).toHaveText("Image 2 sur 3");
+  const entiere = await cadre(vue("deux.png"));
+  const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
+  const vers = (dx: number): Point => ({ x: centre.x + dx, y: centre.y });
+
+  // Vers la gauche : la suivante, annoncée, qui arrive à sa place.
+  await doigts(vue("deux.png")).glisser(centre, vers(-200));
+  await expect(vue("trois.png")).toBeVisible();
+  await expect(rang(vue("trois.png"))).toHaveText("Image 3 sur 3");
+  await expect(page.getByRole("status").filter({ hasText: "trois.png, image 3 sur 3" })).toBeAttached();
+  await pose(vue("trois.png"));
+
+  // La dernière : l'image résiste, puis revient.
+  await doigts(vue("trois.png")).glisser(centre, vers(-200));
+  await pose(vue("trois.png"));
+  await expect(vue("trois.png")).toBeVisible();
+
+  // Vers la droite : la précédente.
+  await doigts(vue("trois.png")).glisser(centre, vers(200));
+  await pose(vue("deux.png"));
+
+  // Ramené avant d'être levé, le doigt annule.
+  const geste = doigts(vue("deux.png"));
+  await geste.envoyer("pointerdown", 1, centre);
+  await geste.envoyer("pointermove", 1, vers(-200));
+  expect((await cadre(vue("deux.png"))).x).toBeCloseTo(entiere.x - 200, 0);
+  await geste.envoyer("pointermove", 1, vers(-10));
+  await geste.envoyer("pointerup", 1, vers(-10));
+  await pose(vue("deux.png"));
+
+  // Vers le bas, l'image se ferme toujours.
+  await geste.glisser(centre, { x: centre.x, y: centre.y + 200 });
+  await expect(page.locator(".viewer")).toHaveCount(0);
+});
+
+test("zoomée, l'image se déplace sans laisser sa place ; la voisine s'ouvre entière (#2045)", async ({ page, depart }) => {
+  const vue = await ouvrirVoisines(page, depart);
+  const dialog = vue("deux.png");
+  const entiere = await cadre(dialog);
+  const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
+  await doigts(dialog).pincer(centre, 80, 160);
+  await doigts(dialog).glisser(centre, { x: centre.x - 250, y: centre.y });
+  await expect(dialog).toBeVisible();
+  expect((await cadre(dialog)).width / entiere.width).toBeCloseTo(2, 1);
+
+  // Le bouton, lui, passe à la suivante, à sa taille.
+  await dialog.getByRole("button", { name: "Image suivante" }).tap();
+  expect((await pose(vue("trois.png"))).width).toBeCloseTo(entiere.width, 0);
+});
+
+test("les deux boutons sous l'image font comme le glissement (#2045)", async ({ page, depart }) => {
+  const vue = await ouvrirVoisines(page, depart);
+  const s = await scene(vue("deux.png"));
+  for (const nom of ["Image précédente", "Image suivante"]) {
+    const box = await vue("deux.png").getByRole("button", { name: nom }).boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    // Ils ne couvrent pas l'image.
+    expect(box?.y).toBeGreaterThanOrEqual(s.y + s.height);
+  }
+  await vue("deux.png").getByRole("button", { name: "Image suivante" }).tap();
+  await expect(vue("trois.png")).toBeVisible();
+  // Au bout, le bouton disparaît, et le focus va à l'autre (RGAA 12.8).
+  await expect(vue("trois.png").getByRole("button", { name: "Image suivante" })).toBeHidden();
+  await expect(vue("trois.png").getByRole("button", { name: "Image précédente" })).toBeFocused();
+  await vue("trois.png").getByRole("button", { name: "Image précédente" }).tap();
+  await expect(vue("deux.png")).toBeVisible();
+});
+
+test("sans animation si le téléphone demande moins de mouvement (#2045)", async ({ page, depart }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const vue = await ouvrirVoisines(page, depart);
+  const entiere = await cadre(vue("deux.png"));
+  const centre = { x: entiere.x + entiere.width / 2, y: entiere.y + entiere.height / 2 };
+  await doigts(vue("deux.png")).glisser(centre, { x: centre.x - 200, y: centre.y });
+  await pose(vue("trois.png"));
+  await expect(vue("trois.png")).not.toHaveClass(/viewer-settle/);
 });

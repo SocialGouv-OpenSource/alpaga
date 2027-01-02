@@ -341,7 +341,8 @@ function MessageImage({
  * Image en grand (#144) : par-dessus le reste de l’app. Le focus va sur
  * « Fermer » ; Échap, « Fermer » ou un clic sur le fond referment, et le focus
  * revient sur la vignette. Au téléphone, les gestes du doigt (#336) : pincer ou
- * toucher deux fois pour zoomer, glisser vers le bas pour fermer. Au bureau (#781), ← et →
+ * toucher deux fois pour zoomer, glisser vers le bas pour fermer, de côté pour passer à une image
+ * voisine du canal (#2045), comme les deux boutons sous l’image. Au bureau (#781), ← et →
  * passent aux images voisines du canal, + − et 0 zooment, comme le double clic et le
  * pincement du pavé tactile ; l’image zoomée se déplace en la faisant glisser, ou avec les
  * quatre flèches (#882, WCAG 2.1.1).
@@ -367,7 +368,6 @@ function ViewerImage({ eventId, name }: { eventId: string; name: string }) {
 function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Viewing; eventId: string }) {
   const shell = useRef<HTMLDivElement>(null);
   useDialogFocus(shell, closeModal);
-  useViewerGestures(shell, closeModal, IS_MOBILE);
   // Téléphone : l’heure et les icônes des barres du système en clair sur le noir (#336).
   useEffect(() => {
     setDarkScreen(true);
@@ -375,16 +375,17 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
   }, []);
   const download = useDownload(eventId);
   const name = attachmentName(attachment.name);
-  // Les images voisines du canal (#781), au bureau.
+  // Les images voisines du canal (#781) ; au téléphone aussi (#2045).
   // Sa place, « rang/nombre » : une chaîne, que le store compare sans rendu de trop.
   const place = useStore((s) => {
-    if (IS_MOBILE) return "-1/0";
     const images = viewerImages(s, eventId);
     return `${images.findIndex((x) => x.eventId === eventId)}/${images.length}`;
   });
   const [at, count] = place.split("/").map(Number) as [number, number];
   const position = count > 1 && at >= 0 ? `Image ${at + 1} sur ${count}` : null;
   const zoom = useViewerZoom(shell, !IS_MOBILE, eventId);
+  const canTurn = (step: -1 | 1) => at >= 0 && at + step >= 0 && at + step < count;
+  useViewerGestures(shell, { dismiss: closeModal, canTurn, turn: viewNeighbor }, IS_MOBILE, eventId);
   // Au bout de la liste, la flèche qui avait le focus disparaît : il passe à l’autre, sinon à
   // « Fermer », plutôt que de rester sur un bouton caché (RGAA 12.8).
   useEffect(() => {
@@ -425,10 +426,35 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
     m.senderName,
     `${formatDay(m.ts)} à ${formatTime(m.ts)}`,
     attachment.size === null ? null : formatSize(attachment.size),
-    position,
+    // Au téléphone, le rang est sous l’image : la ligne, étroite, le couperait.
+    IS_MOBILE ? null : position,
   ]
     .filter(Boolean)
     .join(" · ");
+  const previous = (
+    <button
+      type="button"
+      className="icon-btn viewer-nav viewer-prev"
+      aria-label="Image précédente"
+      title="Image précédente (←)"
+      disabled={!canTurn(-1)}
+      onClick={() => viewNeighbor(-1)}
+    >
+      <IconArrowLeft size={22} />
+    </button>
+  );
+  const next = (
+    <button
+      type="button"
+      className="icon-btn viewer-nav viewer-next"
+      aria-label="Image suivante"
+      title="Image suivante (→)"
+      disabled={!canTurn(1)}
+      onClick={() => viewNeighbor(1)}
+    >
+      <IconArrowRight size={22} />
+    </button>
+  );
   return (
     <div ref={shell} className="viewer" role="dialog" aria-modal="true" aria-label={name}>
       {/* L’image change sans que la fenêtre se ferme : son nom et sa place sont annoncés. */}
@@ -511,31 +537,21 @@ function Viewer({ viewing: { message: m, attachment }, eventId }: { viewing: Vie
         }}
       >
         <ViewerImage key={eventId} eventId={eventId} name={name} />
-        {count > 1 && (
+        {count > 1 && !IS_MOBILE && (
           <>
-            <button
-              type="button"
-              className="icon-btn viewer-nav viewer-prev"
-              aria-label="Image précédente"
-              title="Image précédente (←)"
-              disabled={at <= 0}
-              onClick={() => viewNeighbor(-1)}
-            >
-              <IconArrowLeft size={22} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn viewer-nav viewer-next"
-              aria-label="Image suivante"
-              title="Image suivante (→)"
-              disabled={at < 0 || at >= count - 1}
-              onClick={() => viewNeighbor(1)}
-            >
-              <IconArrowRight size={22} />
-            </button>
+            {previous}
+            {next}
           </>
         )}
       </div>
+      {/* Téléphone (#2045) : sous l’image, qui prend toute la largeur, les boutons ne la couvrent pas. */}
+      {position && IS_MOBILE && (
+        <div className="viewer-foot">
+          {previous}
+          <span>{position}</span>
+          {next}
+        </div>
+      )}
     </div>
   );
 }

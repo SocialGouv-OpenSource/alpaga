@@ -277,6 +277,25 @@ html.mobile .viewer-bar {
   padding: max(10px, var(--sat)) max(12px, var(--sar)) 10px max(12px, var(--sal));
   opacity: calc(1 - var(--dismiss, 0));
 }
+/* Téléphone (#2045) : image précédente, rang, image suivante, sous la scène. La scène n’a alors
+   plus à laisser la place de la barre du système : le pied la prend. */
+html.mobile .viewer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px max(12px, var(--sar)) max(8px, var(--sab)) max(12px, var(--sal));
+  color: #a9adb6;
+  font-size: 13px;
+  text-align: center;
+  opacity: calc(1 - var(--dismiss, 0));
+}
+html.mobile .viewer-nav {
+  position: static;
+  flex: none;
+  margin: 0;
+  background: none;
+}
 html.mobile .viewer-copy {
   display: none;
 }
@@ -289,6 +308,9 @@ html.mobile .viewer-stage {
   touch-action: none;
   -webkit-user-select: none;
   user-select: none;
+}
+html.mobile .viewer-stage:not(:last-child) {
+  padding-bottom: 0;
 }
 html.mobile .viewer-stage img {
   border-radius: 0;
@@ -304,7 +326,8 @@ html.mobile .viewer-settle .viewer-stage img {
   transition: transform 0.2s ease-out;
 }
 html.mobile .viewer-settle,
-html.mobile .viewer-settle .viewer-bar {
+html.mobile .viewer-settle .viewer-bar,
+html.mobile .viewer-settle .viewer-foot {
   transition:
     background-color 0.2s ease-out,
     opacity 0.2s ease-out;

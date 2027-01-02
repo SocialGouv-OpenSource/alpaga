@@ -1,7 +1,7 @@
 // Image en grand au doigt (#336) : les calculs du zoom, sans navigateur.
 
 import { describe, expect, it } from "vitest";
-import { DISMISS_DISTANCE, FIT, MAX_ZOOM, TAP_ZOOM, clampView, dismisses, doubleTap, zoomTo, type Frame } from "./zoom";
+import { DISMISS_DISTANCE, FIT, MAX_ZOOM, TAP_ZOOM, clampView, dismisses, doubleTap, turns, zoomTo, type Frame } from "./zoom";
 
 /** Téléphone en hauteur : une image large, de toute la largeur, centrée dans la scène. */
 const LARGE: Frame = { cx: 195, cy: 350, width: 390, height: 175, stageWidth: 390, stageHeight: 700 };
@@ -103,6 +103,25 @@ describe("doubleTap", () => {
     const half = (LARGE.height * zoomed.zoom) / 2;
     expect(LARGE.cy + zoomed.y - half).toBeGreaterThanOrEqual(0);
     expect(LARGE.cy + zoomed.y + half).toBeCloseTo(LARGE.stageHeight);
+  });
+});
+
+describe("turns", () => {
+  it("assez loin : vers la gauche la suivante, vers la droite la précédente", () => {
+    expect(turns(-120, 0, 390)).toBe(1);
+    expect(turns(120, 0, 390)).toBe(-1);
+    expect(turns(-80, 0, 390)).toBe(0);
+  });
+
+  it("plus court, mais vif", () => {
+    expect(turns(-40, -0.8, 390)).toBe(1);
+    expect(turns(40, 0.8, 390)).toBe(-1);
+    expect(turns(-20, -2, 390)).toBe(0);
+  });
+
+  it("le doigt revenu vif en sens inverse annule", () => {
+    expect(turns(-200, 0.8, 390)).toBe(0);
+    expect(turns(200, -0.8, 390)).toBe(0);
   });
 });
 

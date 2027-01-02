@@ -1,8 +1,10 @@
 // Image en grand au doigt (#336) : pincer ou toucher deux fois pour zoomer, faire
-// glisser l’image zoomée, la glisser vers le bas pour la fermer. Sans dépendance :
+// glisser l’image zoomée, la glisser vers le bas pour la fermer, ou de côté pour passer à
+// l’image voisine du canal (#2045). Sans dépendance :
 // les calculs sont purs, le crochet les applique à la visionneuse de #144.
 
 import { useEffect, useRef, type RefObject } from "react";
+import { reducedMotion } from "../lib/motion";
 
 /** Zoom le plus fort, par rapport à l’image ajustée à l’écran. */
 export const MAX_ZOOM = 4;
@@ -10,10 +12,12 @@ export const MAX_ZOOM = 4;
 export const TAP_ZOOM = 2.5;
 /** Glissement vers le bas, en pixels, au-delà duquel l’image se ferme. */
 export const DISMISS_DISTANCE = 120;
+/** Part de la largeur de la scène au-delà de laquelle un glissement de côté change d’image. */
+export const TURN_SHARE = 1 / 4;
 /** Ou glissement plus court, mais rapide : en pixels par milliseconde. */
 export const DISMISS_SPEED = 0.6;
-/** Durée du départ de l’image vers le bas, avant que la visionneuse ne se ferme, en millisecondes. */
-const DISMISS_DELAY = 200;
+/** Durée du départ de l’image, avant que la visionneuse ne se ferme ou ne montre la voisine, en millisecondes. */
+const LEAVE_DELAY = 200;
 /** Au-delà, en pixels, le doigt glisse : ce n’est plus un toucher. */
 const TAP_SLOP = 10;
 /** Deux touchers forment un double toucher dans ce délai, en millisecondes… */
@@ -93,27 +97,69 @@ export function dismisses(dy: number, speed: number): boolean {
   return dy > DISMISS_DISTANCE || (dy > 24 && speed > DISMISS_SPEED);
 }
 
+/**
+ * L’image que montre un glissement de côté (#2045) : vers la gauche la suivante (1), vers la
+ * droite la précédente (-1), ou aucune (0). Un doigt revenu vif en sens inverse annule.
+ */
+export function turns(dx: number, speed: number, width: number): -1 | 0 | 1 {
+  const step = dx < 0 ? 1 : -1;
+  const along = dx < 0 ? -speed : speed;
+  const far = Math.abs(dx);
+  if (along < -DISMISS_SPEED) return 0;
+  return far > width * TURN_SHARE || (far > 24 && along > DISMISS_SPEED) ? step : 0;
+}
+
+/** Position du doigt sur l’axe du geste, et sa vitesse lissée, en pixels par milliseconde. */
+interface Track {
+  at: number;
+  position: number;
+  speed: number;
+}
+
+/** Vitesse lissée : un seul mouvement du doigt donne une mesure bruitée. */
+function follow(track: Track, position: number, at: number): Track {
+  const elapsed = at - track.at;
+  if (elapsed <= 0) return track;
+  return { at, position, speed: 0.6 * ((position - track.position) / elapsed) + 0.4 * track.speed };
+}
+
+/** La vitesse du doigt qui se lève : arrêté depuis un moment, il n’en a plus. */
+const speedAt = (track: Track, at: number) => (at - track.at > 100 ? 0 : track.speed);
+
 type Gesture =
   /** Un doigt posé, qui n’a pas encore bougé. */
   | { kind: "press"; start: Point; at: number }
   | { kind: "pinch"; from: View; a: Point; b: Point }
   | { kind: "pan"; from: View; start: Point }
   /** À zoom 1, vers le bas : l’image suit le doigt, et se ferme si elle va assez loin. */
-  | { kind: "dismiss"; start: Point; last: { y: number; at: number }; speed: number }
-  /** Geste sans effet (de côté à zoom 1, ou doigt resté après un pincement) : jusqu’au dernier doigt levé. */
+  | { kind: "dismiss"; start: Point; track: Track }
+  /** À zoom 1, de côté, dans un canal à plusieurs images : l’image suit le doigt, puis laisse place à sa voisine. */
+  | { kind: "turn"; start: Point; track: Track }
+  /** Geste sans effet (de côté sur une image seule, ou doigt resté après un pincement) : jusqu’au dernier doigt levé. */
   | { kind: "none" };
 
 const middle = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
+/** Ce que les gestes demandent à la visionneuse. */
+export interface ViewerActions {
+  dismiss: () => void;
+  /** Y a-t-il une image voisine, avant (-1) ou après (1) ? */
+  canTurn: (step: -1 | 1) => boolean;
+  turn: (step: -1 | 1) => void;
+}
+
 /**
  * Gestes de la visionneuse au téléphone, sur sa scène (`.viewer-stage`). La vue
  * passe par des variables CSS de la visionneuse, sans rendu de React à chaque
- * mouvement du doigt. Une rotation de l’écran remet l’image entière.
+ * mouvement du doigt. Une rotation de l’écran remet l’image entière, comme un changement
+ * d’image (`image`, son identifiant).
  */
-export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismiss: () => void, enabled: boolean) {
-  const dismiss = useRef(onDismiss);
-  dismiss.current = onDismiss;
+export function useViewerGestures(viewer: RefObject<HTMLElement | null>, actions: ViewerActions, enabled: boolean, image: string) {
+  const latest = useRef(actions);
+  latest.current = actions;
+  /** L’image arrive d’un glissement : le côté d’où elle entre (1 : la droite). */
+  const entering = useRef<-1 | 0 | 1>(0);
   useEffect(() => {
     const root = viewer.current;
     const stage = root?.querySelector<HTMLElement>(".viewer-stage");
@@ -122,8 +168,8 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
     let gesture: Gesture = { kind: "none" };
     let frame: Frame | null = null;
     let lastTap: { at: number; point: Point } | null = null;
-    /** Glissée assez loin, l’image part : la visionneuse se ferme à la fin de ce départ. */
-    let closing: number | undefined;
+    /** Glissée assez loin, l’image part : la visionneuse se ferme, ou montre la voisine, à la fin de ce départ. */
+    let leaving: number | undefined;
     const pointers = new Map<number, Point>();
 
     /** Position dans la scène, qui ne bouge pas avec l’image. */
@@ -160,7 +206,7 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
     };
 
     const down = (e: PointerEvent) => {
-      if (closing !== undefined || (e.pointerType === "mouse" && e.button !== 0)) return;
+      if (leaving !== undefined || (e.pointerType === "mouse" && e.button !== 0)) return;
       // Premier doigt posé : aucun autre n’est à l’écran. Un doigt dont la fin n’est jamais
       // arrivée (geste repris par le système) ne compte plus, et le suivant ne pince pas.
       if (e.isPrimary) pointers.clear();
@@ -204,8 +250,10 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
           if (Math.hypot(dx, dy) < TAP_SLOP) return;
           lastTap = null;
           if (view.zoom > 1) gesture = { kind: "pan", from: view, start: gesture.start };
-          // À zoom 1, seul un glissement vers le bas compte : il ferme l’image.
-          else if (dy > Math.abs(dx)) gesture = { kind: "dismiss", start: gesture.start, last: { y: point.y, at: e.timeStamp }, speed: 0 };
+          // À zoom 1, vers le bas ferme l’image ; de côté, passe à sa voisine, s’il y en a une.
+          else if (dy > Math.abs(dx)) gesture = { kind: "dismiss", start: gesture.start, track: { at: e.timeStamp, position: point.y, speed: 0 } };
+          else if (Math.abs(dx) > Math.abs(dy) && (latest.current.canTurn(-1) || latest.current.canTurn(1)))
+            gesture = { kind: "turn", start: gesture.start, track: { at: e.timeStamp, position: point.x, speed: 0 } };
           else gesture = { kind: "none" };
           move(e);
           break;
@@ -217,14 +265,16 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
         }
         case "dismiss": {
           const dy = point.y - gesture.start.y;
-          const elapsed = e.timeStamp - gesture.last.at;
-          if (elapsed > 0) {
-            // Vitesse lissée : un seul mouvement du doigt donne une mesure bruitée.
-            gesture.speed = 0.6 * ((point.y - gesture.last.y) / elapsed) + 0.4 * gesture.speed;
-            gesture.last = { y: point.y, at: e.timeStamp };
-          }
+          gesture.track = follow(gesture.track, point.y, e.timeStamp);
           // Vers le haut, l’image résiste : ce sens ne ferme rien.
           show({ zoom: 1, x: 0, y: dy > 0 ? dy : dy / 4 }, { fade: Math.min(1, Math.max(0, dy) / (frame.stageHeight / 2)) });
+          break;
+        }
+        case "turn": {
+          const dx = point.x - gesture.start.x;
+          gesture.track = follow(gesture.track, point.x, e.timeStamp);
+          // Au bout de la liste, l’image résiste : il n’y a rien de ce côté.
+          show({ zoom: 1, x: latest.current.canTurn(dx < 0 ? 1 : -1) ? dx : dx / 4, y: 0 });
           break;
         }
         case "none":
@@ -240,6 +290,8 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
           // Un doigt reste : il déplace l’image zoomée, depuis sa position, sans saut.
           const rest = [...pointers.values()][0];
           gesture = rest && view.zoom > 1 ? { kind: "pan", from: view, start: rest } : { kind: "none" };
+          // Second doigt posé puis levé sans pincer, pendant un glissement : l’image revient.
+          if (view.zoom <= 1) show(FIT, { settle: true });
           break;
         }
         case "press": {
@@ -259,8 +311,7 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
         }
         case "dismiss": {
           const dy = local(e).y - gesture.start.y;
-          // Un doigt levé net, sans mouvement depuis un moment, n’a plus de vitesse.
-          const speed = e.timeStamp - gesture.last.at > 100 ? 0 : gesture.speed;
+          const speed = speedAt(gesture.track, e.timeStamp);
           gesture = { kind: "none" };
           if (cancelled || !dismisses(dy, speed)) {
             show(FIT, { settle: true });
@@ -268,7 +319,29 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
           }
           // L’image part vers le bas, puis la visionneuse se ferme, une fois le toucher fini.
           show({ zoom: 1, x: 0, y: frame ? frame.stageHeight : dy }, { settle: true, fade: 1 });
-          closing = window.setTimeout(() => dismiss.current(), DISMISS_DELAY);
+          leaving = window.setTimeout(() => latest.current.dismiss(), LEAVE_DELAY);
+          break;
+        }
+        case "turn": {
+          const step = cancelled || !frame ? 0 : turns(local(e).x - gesture.start.x, speedAt(gesture.track, e.timeStamp), frame.stageWidth);
+          gesture = { kind: "none" };
+          if (!step || !frame || !latest.current.canTurn(step)) {
+            show(FIT, { settle: true });
+            break;
+          }
+          // Sans animation si le téléphone le demande : la voisine prend la place aussitôt.
+          if (reducedMotion()) {
+            latest.current.turn(step);
+            break;
+          }
+          show({ zoom: 1, x: -step * frame.stageWidth, y: 0 }, { settle: true });
+          leaving = window.setTimeout(() => {
+            leaving = undefined;
+            // La voisine a pu disparaître pendant le départ (message supprimé).
+            if (!latest.current.canTurn(step)) return show(FIT, { settle: true });
+            entering.current = step;
+            latest.current.turn(step);
+          }, LEAVE_DELAY);
           break;
         }
         case "pan":
@@ -288,7 +361,13 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
     const noScroll = (e: TouchEvent) => {
       if (e.cancelable) e.preventDefault();
     };
-    show(FIT);
+    if (entering.current) {
+      // Posée hors de la scène, du côté d’où elle vient, puis amenée à sa place.
+      show({ zoom: 1, x: entering.current * stage.clientWidth, y: 0 });
+      stage.querySelector("img:not([hidden])")?.getBoundingClientRect();
+      entering.current = 0;
+      show(FIT, { settle: true });
+    } else show(FIT);
     stage.addEventListener("pointerdown", down);
     stage.addEventListener("pointermove", move);
     stage.addEventListener("pointerup", up);
@@ -297,7 +376,7 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
     stage.addEventListener("touchmove", noScroll, { passive: false });
     window.addEventListener("resize", reset);
     return () => {
-      window.clearTimeout(closing);
+      window.clearTimeout(leaving);
       stage.removeEventListener("touchmove", noScroll);
       stage.removeEventListener("pointerdown", down);
       stage.removeEventListener("pointermove", move);
@@ -306,5 +385,5 @@ export function useViewerGestures(viewer: RefObject<HTMLElement | null>, onDismi
       stage.removeEventListener("dragstart", noDrag);
       window.removeEventListener("resize", reset);
     };
-  }, [viewer, enabled]);
+  }, [viewer, enabled, image]);
 }
