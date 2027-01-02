@@ -3100,14 +3100,22 @@ function SendAgainDialog() {
 /** Se déconnecter efface les messages programmés (#1912), et avec eux les brouillons et les rappels. */
 function LogoutDialog() {
   const count = useStore((s) => s.scheduled.length);
+  // Envoi en cours ou sans réponse claire : il est peut-être parti, comme le dit sa liste.
+  const maybe = useStore((s) => s.scheduled.filter(({ fate }) => fate === "sending" || fate === "retrying" || fate === "doubtful").length);
   const drafts = useStore((s) => draftList(s).length);
   const reminders = useStore((s) => s.reminders.length);
   const demo = useStore((s) => s.mode === "demo");
   const id = useId();
   const others = [drafts && plural(drafts, "brouillon", "brouillons"), reminders && plural(reminders, "rappel", "rappels")];
   const lost = frenchList(others.filter((other) => typeof other === "string"));
+  const kept = count - maybe;
+  const fates = [
+    kept && `${plural(kept, "message programmé ne partira pas", "messages programmés ne partiront pas")}.`,
+    maybe &&
+      `${kept ? plural(maybe, "autre est peut-être déjà parti", "autres sont peut-être déjà partis") : plural(maybe, "message programmé est peut-être déjà parti", "messages programmés sont peut-être déjà partis")} : vérifiez dans la conversation avant de ${maybe > 1 ? "les" : "le"} renvoyer.`,
+  ];
   const text = count
-    ? `${plural(count, "message programmé ne partira pas", "messages programmés ne partiront pas")}. La déconnexion ${count > 1 ? "les efface" : "l’efface"} de cet appareil${lost && `, avec ${lost}`}.`
+    ? `${fates.filter(Boolean).join(" ")} La déconnexion ${count > 1 ? "les efface" : "l’efface"} de cet appareil${lost && `, avec ${lost}`}.`
     : `Vos messages programmés sont partis.${lost && ` La déconnexion efface ${lost} de cet appareil.`}`;
   const leave = () => {
     closeModal();
