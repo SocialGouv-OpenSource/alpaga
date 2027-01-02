@@ -223,7 +223,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
 }
 
 #[cfg(desktop)]
-pub use desktop::{Pending, quitting};
+pub use desktop::{Pending, quitting, relaunch};
 
 #[cfg(desktop)]
 mod desktop {
@@ -420,7 +420,7 @@ mod desktop {
     /// peut être celui qui sert l'horloge et le réseau de tokio, qu'aucun autre
     /// ne reprend alors. Les délais de la sortie ne finissaient plus, et l'app
     /// restait figée. `clippy.toml` le refuse partout.
-    fn relaunch(app: &AppHandle) {
+    pub fn relaunch(app: &AppHandle) {
         let handle = app.clone();
         let rescue = move || {
             tracing::warn!("l'app n'a pas quitté en {} s : relance de secours", RELAUNCH_PATIENCE.as_secs());

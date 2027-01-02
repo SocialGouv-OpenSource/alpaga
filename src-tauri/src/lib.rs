@@ -19,6 +19,8 @@ mod capture;
 mod coque;
 mod digest_confirm;
 mod essai_demarrage;
+#[cfg(desktop)]
+mod essai_relance;
 mod heure_locale;
 mod heures;
 #[cfg(desktop)]
@@ -1239,6 +1241,9 @@ pub fn run() {
             } else {
                 open_session(app.handle(), service);
             }
+            // Essai de la relance (#1901) : rien, hors de la CI.
+            #[cfg(desktop)]
+            essai_relance::watch(app.handle());
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
@@ -1453,6 +1458,9 @@ pub fn run() {
                     #[cfg(desktop)]
                     service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
+                    // Essai de la relance (#1901) : rien, hors de la CI.
+                    #[cfg(desktop)]
+                    essai_relance::silent_server().await;
                 });
                 // Après une mise à jour, une seule relance (#1899).
                 #[cfg(desktop)]
