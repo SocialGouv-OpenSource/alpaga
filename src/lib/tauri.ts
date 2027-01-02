@@ -32,6 +32,7 @@ import type {
   RoomRights,
   RoomSettings,
   RoomsUpdate,
+  SharedRooms,
   SavedMessage,
   SearchIndex,
   SendOutcome,
@@ -196,6 +197,7 @@ export function createTauriBackend(): Backend {
     members: (roomId) => invoke<Members>("members", { roomId }),
     searchPeople: (term) => invoke<Person[]>("search_people", { term }),
     knownPeople: (roomIds) => invoke<Person[]>("known_people", { roomIds }),
+    sharedRooms: (userId, roomIds, ask) => invoke<SharedRooms>("shared_rooms", { userId, roomIds, ask }),
     knownIgnored: () => invoke<string[]>("known_ignored"),
     personEmail: (userId) => invoke<string | null>("person_email", { userId }),
     invite: (roomId, person) =>

@@ -105,4 +105,29 @@ test("sa propre fiche : son adresse, mais ni message ni « Ignorer » (#945)", a
   await expect(moi.locator(".person-card-value")).toHaveText("vous@example.org");
   await expect(moi.getByRole("button", { name: "Envoyer un message" })).toHaveCount(0);
   await expect(moi.getByRole("button", { name: "Ignorer cette personne…" })).toHaveCount(0);
+  await expect(moi.getByRole("heading", { name: /^Canaux en commun/ })).toHaveCount(0);
+});
+
+test("les canaux en commun : leur nombre, et chacun s'ouvre au clavier (#1815)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const depuis = (await titre(page).innerText()).replace(/^#/, "");
+  await nomDansLeCanal(page, "Nadia Haddad").click();
+  const nadia = fiche(page, "Nadia Haddad");
+  const liste = nadia.getByRole("list").getByRole("button");
+  await expect(liste.first()).toBeVisible();
+  const nombre = await liste.count();
+  await expect(nadia.getByRole("heading", { level: 3 })).toHaveText(`Canaux en commun (${nombre})`);
+  // La fiche reste entière dans la fenêtre, et sa conversation privée n'est pas dans la liste.
+  const cadre = (await nadia.boundingBox())!;
+  expect(cadre.y).toBeGreaterThanOrEqual(0);
+  expect(cadre.y + cadre.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+  await expect(liste.filter({ hasText: "Nadia Haddad" })).toHaveCount(0);
+
+  const autre = liste.filter({ hasNotText: depuis }).first();
+  const nom = await autre.locator(".person-card-channel-name").innerText();
+  await autre.focus();
+  await page.keyboard.press("Enter");
+  await expect(nadia).toBeHidden();
+  await expect(titre(page)).toHaveText(`#${nom}`);
+  await expect(page.getByRole("textbox", { name: /^Message dans / })).toBeFocused();
 });

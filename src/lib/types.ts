@@ -471,6 +471,14 @@ export interface Member {
   canRemove: boolean;
 }
 
+/** Canaux en commun avec une personne (#1815), parmi ceux demandés. */
+export interface SharedRooms {
+  /** La personne y est. */
+  roomIds: string[];
+  /** L’appareil ne connaît pas tous leurs membres : elle y est peut-être. */
+  unsure: string[];
+}
+
 /** Membres d’un canal ou d’une équipe et ce que l’utilisateur peut y faire. */
 export interface Members {
   members: Member[];
@@ -1155,6 +1163,11 @@ export interface Backend {
    * souvent que ceux qui y ont écrit récemment.
    */
   knownPeople(roomIds: string[]): Promise<Person[]>;
+  /**
+   * Canaux en commun avec une personne (#1815), parmi ceux-ci, d’après l’appareil. `ask` demande
+   * au serveur les membres de ceux qu’il ne connaît pas tous : une requête par canal.
+   */
+  sharedRooms(userId: string, roomIds: string[], ask: boolean): Promise<SharedRooms>;
   /** Personnes ignorées, telles que l’appareil les connaît : sans requête au serveur (#1582). */
   knownIgnored(): Promise<string[]>;
   /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */

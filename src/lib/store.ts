@@ -115,6 +115,7 @@ import type {
   SavedMessage,
   SearchIndex,
   Section,
+  SharedRooms,
   SendOutcome,
   SessionState,
   SoundCue,
@@ -6234,6 +6235,15 @@ export function personEmail(userId: string): Promise<string | null> {
     emails.set(userId, found);
   }
   return found;
+}
+
+/**
+ * Canaux en commun avec une personne (#1815), sans les conversations privées : d’après
+ * l’appareil, parmi tous les siens. Avec `unsure`, le serveur est interrogé, pour ceux-là seulement.
+ */
+export function sharedRooms(userId: string, unsure?: string[]): Promise<SharedRooms> {
+  const all = () => state.channels.filter((c) => !isDirect(c) && !c.invited).map((c) => c.id);
+  return backend.sharedRooms(userId, unsure ?? all(), !!unsure);
 }
 
 /** Avant la conversation, pas de commande (#742) ; « // » envoie le texte tel quel. */

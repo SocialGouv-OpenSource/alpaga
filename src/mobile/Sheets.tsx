@@ -35,6 +35,7 @@ import {
   IconVideo,
 } from "../components/icons";
 import { PersonDetails, usePersonEmail, type PersonRef } from "../components/PersonCard";
+import { useSharedChannels } from "../components/SharedChannels";
 import { Avatar, channelName } from "../components/ui";
 import { captionOf, knownVerdict } from "../lib/attachments";
 import { copyText } from "../lib/clipboard";
@@ -703,10 +704,11 @@ function ChannelSheet({ roomId, fromList, onNotify }: { roomId: string; fromList
 /** Fiche d’une personne (#531) : le contenu de celle du bureau, dans la feuille. */
 function PersonSheet({ person }: { person: PersonRef }) {
   const email = usePersonEmail(person.userId);
+  const shared = useSharedChannels(person.userId);
   const titleId = useId();
   return (
     <div className="person-card m-person">
-      <PersonDetails person={person} email={email} titleId={titleId} onWrite={closeSheet} />
+      <PersonDetails person={person} email={email} shared={shared} titleId={titleId} onWrite={closeSheet} />
     </div>
   );
 }

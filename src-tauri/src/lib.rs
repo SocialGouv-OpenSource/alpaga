@@ -61,7 +61,7 @@ use launches::Launches;
 use matrix::{MatrixService, compose::OutgoingMentions};
 use model::{
     Account, BrowseItem, CreatedChannel, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate,
-    SessionState,
+    SessionState, SharedRooms,
 };
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
@@ -653,6 +653,17 @@ async fn search_people(service: Service<'_>, term: String) -> Result<Vec<Person>
 #[tauri::command]
 async fn known_people(service: Service<'_>, room_ids: Vec<String>) -> Result<Vec<Person>, String> {
     service.known_people(room_ids).await.map_err(fail)
+}
+
+/// Canaux en commun avec une personne (#1815) ; sans `ask`, aucune requête.
+#[tauri::command]
+async fn shared_rooms(
+    service: Service<'_>,
+    user_id: String,
+    room_ids: Vec<String>,
+    ask: bool,
+) -> Result<SharedRooms, String> {
+    service.shared_rooms(user_id, room_ids, ask).await.map_err(fail)
 }
 
 /// Personnes ignorées d'après la base locale (#1582) : aucune requête.
@@ -1363,6 +1374,7 @@ pub fn run() {
             members,
             search_people,
             known_people,
+            shared_rooms,
             known_ignored,
             person_email,
             invite,

@@ -2453,6 +2453,14 @@ export function createDemoBackend(): Backend {
         if (userId !== ME && !invited && !ignoredUsers.has(userId)) known.set(userId, { userId, name, avatar, email: null, external });
       return [...known.values()];
     },
+    sharedRooms: async (userId, roomIds) => ({
+      // Les membres de la démo ne sont que quelques-uns : qui a écrit dans un canal y est aussi.
+      roomIds: roomIds.filter(
+        (id) =>
+          place(id).seats.some((m) => m.userId === userId && !m.invited) || messages[id]?.some((m) => m.sender === userId),
+      ),
+      unsure: [],
+    }),
     knownIgnored: async () => [...ignoredUsers],
     searchPeople: async (term): Promise<Person[]> => {
       const t = term.trim().toLowerCase();

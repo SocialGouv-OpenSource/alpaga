@@ -223,6 +223,9 @@ mod sending;
 mod session_tasks;
 #[cfg(test)]
 pub(crate) mod session_tests;
+mod shared_rooms;
+#[cfg(test)]
+mod shared_rooms_tests;
 mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
