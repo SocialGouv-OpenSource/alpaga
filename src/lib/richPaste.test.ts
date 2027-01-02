@@ -98,7 +98,15 @@ describe("un texte", () => {
   it("listes de Word, qui n'en a pas les balises", () => {
     const item = (level: number, mark: string, text: string) =>
       `<p class=MsoListParagraph style='text-indent:-18.0pt;mso-list:l0 level${level} lfo1'><![if !supportLists]><span style='mso-list:Ignore'>${mark}<span>&nbsp;&nbsp; </span></span><![endif]>${text}</p>`;
-    expect(markdown(item(1, "·", "un") + item(2, "o", "deux") + item(1, "·", "<b>trois</b>"))).toBe(lines("- un", "    - deux", "- **trois**"));
+    expect(markdown(item(1, "·", "un") + item(2, "o", "deux") + item(1, "·", "<b>trois</b>"))).toBe(lines("- un", "  - deux", "- **trois**"));
+    // Relue, chaque liste garde ses éléments : rien ne devient du code, quel que soit le saut.
+    for (const levels of [[2, 3, 2, 1], [1, 3, 3, 2], [3, 1, 9], [1, 2, 3, 4, 5, 6, 7, 8, 9]]) {
+      const nodes = parseMarkdown(markdown(levels.map((level) => item(level, "12.", "<b>x</b>")).join(""))!);
+      const tags = (some: RichNode[]): string[] => some.flatMap((n) => (typeof n === "string" ? [] : [n.tag, ...tags(n.children)]));
+      expect(nodes).toHaveLength(1);
+      expect(tags(nodes)).not.toContain("pre");
+      expect(tags(nodes).filter((tag) => tag === "li")).toHaveLength(levels.length);
+    }
     expect(markdown(item(1, "4.", "un") + item(1, "5.", "deux"))).toBe(lines("4. un", "5. deux"));
   });
 
