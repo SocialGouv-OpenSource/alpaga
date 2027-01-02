@@ -68,6 +68,13 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* Deux canaux du même nom : ce qui les distingue se lit en entier, sur deux lignes au plus (#1910). */
+.mention-id.twin {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
 /* « @room » : une pastille ronde à la place de la photo, de la couleur de la mention reçue. */
 .mention-room {
   width: 24px;

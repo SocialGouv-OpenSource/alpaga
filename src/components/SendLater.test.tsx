@@ -5,10 +5,11 @@
 
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mondayAtNine, tomorrowAtNine } from "../lib/format";
-import { askSendLater, canSendLater, enterDemo, getState, openPanel, setDraft, setState, tlKey } from "../lib/store";
+import { askSendLater, canSendLater, editScheduled, enterDemo, getState, openPanel, send, setDraft, setState, tlKey } from "../lib/store";
 import type { BackendEvents, Scheduled, ScheduledFate } from "../lib/types";
+import { Composer } from "./Composer";
 import { Modals } from "./Dialogs";
 import { RightPanel } from "./RightPanel";
 
@@ -45,7 +46,13 @@ vi.mock("../lib/demo", async (original) => {
         if (faux.refus) throw new Error(faux.refus);
         return envoyer.apply(backend, args);
       };
+      const { sendEmote } = backend;
+      backend.sendEmote = async (...args) => {
+        if (faux.refus) throw new Error(faux.refus);
+        return sendEmote(...args);
+      };
       backend.sendMessage = async (...args) => {
+        if (faux.refus) throw new Error(faux.refus);
         faux.envoyes.push(args[2]);
         return sendMessage(...args);
       };
@@ -281,6 +288,76 @@ it("« Modifier » le reprend avant ce qui est déjà écrit ; « Envoyer mainte
   await cliquer("Envoyer maintenant");
   expect(faux.envoyes).toHaveLength(1);
   expect(getState().scheduled).toEqual([]);
+});
+
+describe("« Modifier » un message peut-être déjà parti (#1962)", () => {
+  const RAPPEL = /peut-être déjà parti.*Vérifiez dans la conversation/;
+  const saisie = () => container.querySelector(".composer")!.textContent;
+  const modifier = async (fate: ScheduledFate) => {
+    await act(async () => (faux.poignees as BackendEvents).scheduledMessages([programme(fate)]));
+    await act(async () => openPanel("scheduled"));
+    await afficher(
+      <>
+        <RightPanel />
+        <Composer draftKey={ZONE} roomId={SALON} label="Message" placeholder="" onSend={(texte) => void send(SALON, null, texte)} />
+      </>,
+    );
+    faux.liste = [];
+    await cliquer("Modifier");
+    expect(getState().drafts[ZONE]).toBe("Compte rendu");
+  };
+
+  it("la zone de saisie le rappelle et l’annonce, même retouchée, jusqu’au texte effacé", async () => {
+    await modifier("doubtful");
+    expect(saisie()).toMatch(RAPPEL);
+    expect(getState().spoken).toMatch(RAPPEL);
+    await ecrire("Compte rendu corrigé");
+    expect(saisie()).toMatch(RAPPEL);
+    await ecrire("");
+    expect(saisie()).not.toMatch(RAPPEL);
+    await ecrire("Autre chose");
+    expect(saisie()).not.toMatch(RAPPEL);
+  });
+
+  it("refusé, il revient avec son rappel ; envoyé, le rappel part", async () => {
+    await modifier("doubtful");
+    const envoyer = async () => {
+      await act(async () => void send(SALON, null, getState().drafts[ZONE]));
+      await attendre(1_000);
+    };
+    faux.refus = "le serveur ne répond pas";
+    await envoyer();
+    expect(getState().drafts[ZONE]).toBe("Compte rendu");
+    expect(saisie()).toMatch(RAPPEL);
+    faux.refus = "";
+    await envoyer();
+    expect(faux.envoyes).toEqual(["Compte rendu"]);
+    expect(saisie()).not.toMatch(RAPPEL);
+  });
+
+  it("changé en « /me » et refusé, il revient aussi avec son rappel", async () => {
+    await modifier("doubtful");
+    await ecrire("/me relit le compte rendu");
+    faux.refus = "le serveur ne répond pas";
+    await act(async () => void send(SALON, null, getState().drafts[ZONE]));
+    await attendre(1_000);
+    expect(getState().toast).toContain(faux.refus);
+    expect(getState().drafts[ZONE]).toBe("/me relit le compte rendu");
+    expect(saisie()).toMatch(RAPPEL);
+  });
+
+  it("le moteur l’a essayé pendant l’ouverture du canal : le rappel vient quand même", async () => {
+    await act(async () => (faux.poignees as BackendEvents).scheduledMessages([programme("doubtful")]));
+    await act(async () => void editScheduled(programme("waiting")));
+    await attendre(1_000);
+    expect(getState().maybeSent).toEqual({ [ZONE]: true });
+  });
+
+  it.each(["waiting", "missed", "refused"] as const)("pas de rappel pour un message « %s »", async (fate) => {
+    await modifier(fate);
+    expect(saisie()).not.toMatch(RAPPEL);
+    expect(getState().maybeSent).toEqual({});
+  });
 });
 
 it("déjà parti, il ne revient pas dans la zone de saisie", async () => {
