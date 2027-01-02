@@ -16,12 +16,13 @@ import {
 import { openSheet } from "../mobile/nav";
 import { IS_MOBILE } from "../mobile/platform";
 import { IconCheck, IconCopy } from "../components/icons";
-import { copyText } from "./clipboard";
+import { copyRich, copyText } from "./clipboard";
 import { errorText, trimEndOf, withoutOrganisation } from "./format";
 import type { CodeToken } from "./highlight";
 import { openExternal, textShowsDestination } from "./links";
 import { isPermalinkTo, parsePermalink, type Permalink } from "./permalinks";
 import { avatarSrc, channelTitle, notify, openPermalink, personName, useStore } from "./store";
+import { tableForClipboard } from "./tableCopy";
 
 /** Nœud de l'arbre : du texte, ou une balise connue. */
 export type RichNode = string | RichElement;
@@ -859,6 +860,30 @@ function useHighlight(lang: string | undefined, text: string): CodeToken[] | nul
   return tokens;
 }
 
+/** « Copier », dans le coin d'un bloc de code ou d'un tableau ; « Copié » deux secondes, avec une annonce. */
+function CopyTool({ label, title, done, copy }: { label: string; title: string; done: string; copy: () => Promise<void> }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const run = () =>
+    copy().then(
+      () => {
+        setCopied(true);
+        notify(done);
+      },
+      (e: unknown) => notify(errorText(e)),
+    );
+  return (
+    <button type="button" className="md-copy" aria-label={label} title={title} onClick={() => void run()}>
+      {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+      <span aria-hidden="true">{copied ? "Copié" : "Copier"}</span>
+    </button>
+  );
+}
+
 /**
  * Bloc de code (#788) : sa langue, s'il en a une, et « Copier », comme dans Mattermost et
  * Element. Le bouton se montre au survol et au focus ; toujours au doigt. Une annonce dit
@@ -866,20 +891,6 @@ function useHighlight(lang: string | undefined, text: string): CodeToken[] | nul
  */
 function CodeBlock({ lang, text, children }: { lang?: string; text: string; children: ReactNode }) {
   const tokens = useHighlight(lang, text);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const copy = () =>
-    copyText(text).then(
-      () => {
-        setCopied(true);
-        notify("Code copié.");
-      },
-      (e: unknown) => notify(errorText(e)),
-    );
   return (
     <div className="md-code">
       <pre>
@@ -899,18 +910,33 @@ function CodeBlock({ lang, text, children }: { lang?: string; text: string; chil
           children
         )}
       </pre>
-      <div className="md-code-tools">
+      <div className="md-tools">
         {lang && <span className="md-code-lang">{lang}</span>}
-        <button
-          type="button"
-          className="md-code-copy"
-          aria-label={lang ? `Copier le code ${lang}` : "Copier le code"}
+        <CopyTool
+          label={lang ? `Copier le code ${lang}` : "Copier le code"}
           title="Copier le code"
-          onClick={() => void copy()}
-        >
-          {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-          <span aria-hidden="true">{copied ? "Copié" : "Copier"}</span>
-        </button>
+          done="Code copié."
+          copy={() => copyText(text)}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Tableau (#2011) : « Copier », comme pour le code, le rend prêt à coller dans un tableur. */
+function TableBlock({ nodes, children }: { nodes: RichNode[]; children: ReactNode }) {
+  const copy = () => {
+    const { html, text } = tableForClipboard(nodes);
+    // Sans le HTML, le texte à tabulations suffit à un tableur.
+    return copyRich(html, text, null).catch(() => copyText(text));
+  };
+  return (
+    <div className="md-table-block">
+      <div className="md-table">
+        <table>{children}</table>
+      </div>
+      <div className="md-tools">
+        <CopyTool label="Copier le tableau" title="Copier le tableau" done="Tableau copié." copy={copy} />
       </div>
     </div>
   );
@@ -1035,9 +1061,9 @@ function render(nodes: RichNode[], key: string, hl: RegExp | null = null): React
         );
       case "table":
         return (
-          <div key={k} className="md-table">
-            <table>{inner()}</table>
-          </div>
+          <TableBlock key={k} nodes={n.children}>
+            {inner()}
+          </TableBlock>
         );
       case "th":
       case "td":

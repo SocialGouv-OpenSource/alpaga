@@ -608,12 +608,14 @@ html.mobile .msg-state.failed .btn-link {
 .md-code .hljs-strong {
   font-weight: 700;
 }
-/* Bloc de code (#788) : sa langue et « Copier », en haut à droite, au survol et au focus,
-   sur un fond qui cache le code dessous. Au doigt, sans survol : au-dessus du bloc, toujours. */
-.md-code {
+/* Bloc de code (#788) : sa langue et « Copier » ; tableau (#2011) : « Copier ». En haut à
+   droite, au survol et au focus, sur un fond qui cache ce qui est dessous. Au doigt, sans
+   survol : au-dessus du bloc, toujours. */
+.md-code,
+.md-table-block {
   position: relative;
 }
-.md-code-tools {
+.md-tools {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -625,8 +627,13 @@ html.mobile .msg-state.failed .btn-link {
   background: var(--code);
   opacity: 0;
 }
-.md-code:hover .md-code-tools,
-.md-code-tools:focus-within {
+/* Tableau : en bas, hors de la barre d’actions, qui couvre le haut d’un message à la suite. */
+.md-table-block > .md-tools {
+  top: auto;
+  bottom: 4px;
+}
+:is(.md-code, .md-table-block):hover > .md-tools,
+.md-tools:focus-within {
   opacity: 1;
 }
 .md-code-lang {
@@ -634,7 +641,7 @@ html.mobile .msg-state.failed .btn-link {
   font-family: var(--mono);
   font-size: 11px;
 }
-.md-code-copy {
+.md-copy {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -648,16 +655,17 @@ html.mobile .msg-state.failed .btn-link {
   font-size: 12px;
   cursor: pointer;
 }
-.md-code-copy:hover {
+.md-copy:hover {
   background: var(--hover);
   color: var(--text);
 }
 @media (hover: none) {
-  .md-code {
+  .md-code,
+  .md-table-block {
     display: flex;
     flex-direction: column-reverse;
   }
-  .md-code-tools {
+  .md-tools {
     position: static;
     justify-content: flex-end;
     margin-bottom: 4px;
