@@ -95,6 +95,7 @@ import type {
   Members,
   Message,
   LinkedMessage,
+  MessageReader,
   MessageVersion,
   NewChannel,
   NewPoll,
@@ -228,6 +229,8 @@ export type Modal =
   | "report-message"
   /** Les versions du message `versionsOf` (#965), ouvertes par « (modifié) ». */
   | "message-versions"
+  /** Toutes les personnes dont la lecture s’arrête au message `readersOf` (#2010). */
+  | "message-readers"
   /** Quitter le canal `modalRoom` : confirmation (#604). */
   | "leave-channel"
   /** Avant de rejoindre l’appel du canal `modalRoom` (#1161) : la question de `lib/appel.ts`. */
@@ -354,6 +357,13 @@ export interface VersionsOf {
   senderName: string;
 }
 
+/** Le message de la fenêtre « Lu par » (#2010). */
+export interface ReadersOf {
+  roomId: string;
+  threadRoot: string | null;
+  eventId: string;
+}
+
 export interface Deleting {
   roomId: string;
   threadRoot: string | null;
@@ -466,6 +476,7 @@ export interface State {
   forwarding: Forwarding | null;
   reporting: Reporting | null;
   versionsOf: VersionsOf | null;
+  readersOf: ReadersOf | null;
   /** Les messages visés par un lien (#1814), par `tlKey` et identifiant ; `null` : rien à montrer. */
   linked: Record<string, LinkedMessage | null>;
   viewing: Viewing | null;
@@ -900,6 +911,7 @@ let state: State = {
   forwarding: null,
   reporting: null,
   versionsOf: null,
+  readersOf: null,
   linked: {},
   viewing: null,
   downloaded: {},
@@ -1827,6 +1839,7 @@ function emptyAccount(): Partial<State> {
     forwarding: null,
     reporting: null,
     versionsOf: null,
+    readersOf: null,
     linked: {},
     viewing: null,
     downloaded: {},
@@ -5161,6 +5174,19 @@ export function askVersions(roomId: string, m: Message) {
 /** Les versions d’un message, de la plus récente à celle d’origine : lues sur le serveur à chaque ouverture. */
 export const loadMessageVersions = (roomId: string, eventId: string): Promise<MessageVersion[]> =>
   backend.messageVersions(roomId, eventId);
+
+/** Quelqu’un a lu jusqu’à ce message : la liste peut s’ouvrir (#2010). */
+export const canSeeReaders = (m: Message) => m.readersCount > 0 && !!m.eventId;
+
+/** « Lu par » : ouvre la liste des personnes dont la lecture s’arrête à ce message. */
+export function askReaders(roomId: string, threadRoot: string | null, m: Message) {
+  if (!m.eventId) return;
+  setState({ readersOf: { roomId, threadRoot, eventId: m.eventId }, modal: "message-readers", modalRoom: roomId });
+}
+
+/** Ces personnes, la plus récente d’abord : lues à chaque ouverture, sur l’appareil. */
+export const loadMessageReaders = ({ roomId, threadRoot, eventId }: ReadersOf): Promise<MessageReader[]> =>
+  backend.messageReaders(roomId, threadRoot, eventId);
 
 /** Envoie le signalement à la modération de Tchap ; rend l’erreur à afficher, ou null. */
 export async function confirmReport(reason: string): Promise<string | null> {

@@ -2050,6 +2050,12 @@ export function createDemoBackend(): Backend {
       if (VERSIONS_REFUSED) throw new Error("Tchap ne répond pas.");
       return demoVersions[eventId] ?? [{ eventId, ts: target.ts, body: target.body, original: true }];
     },
+    messageReaders: async (roomId, _threadRoot, eventId) => {
+      const target = findMessage(roomId, eventId);
+      if (!target) throw new Error("message introuvable");
+      // Le premier de la liste a lu en dernier.
+      return target.readers.map((reader, i, all) => ({ ...reader, ts: target.ts + (all.length - i) * 60_000 }));
+    },
     linkedMessage: async (roomId, eventId) => {
       const target = findMessage(roomId, eventId);
       if (!target || target.kind === "redacted") return null;

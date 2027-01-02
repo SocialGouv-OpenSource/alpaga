@@ -783,6 +783,45 @@ html:not(.mobile) .switch-dest > .switch-team {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* « Lu par » (#2010) : une personne par ligne, toute la ligne ouvre sa fiche. */
+.reader-list {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.reader-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+}
+.reader-row:hover {
+  background: var(--hover);
+}
+.reader-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.reader-name {
+  font-weight: 600;
+}
+.reader-time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.reader-person {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 .version-unreadable {
   color: var(--muted);
   font-style: italic;

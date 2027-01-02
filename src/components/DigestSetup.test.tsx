@@ -561,6 +561,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     "do-not-disturb": [() => store.openModal("do-not-disturb")],
     viewer: [() => store.openViewer(message), (s) => s.viewing],
     "message-versions": [() => store.askVersions("r", message), (s) => s.versionsOf],
+    "message-readers": [() => store.askReaders("r", null, message), (s) => s.readersOf],
     "incoming-share": [() => store.openModal("incoming-share")],
     "team-invite": [() => store.openModal("team-invite", "r"), (s) => s.modalRoom],
     "release-notes": [() => store.openModal("release-notes")],

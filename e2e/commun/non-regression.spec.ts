@@ -94,7 +94,7 @@ test("#33 avatars de lecture : à droite du texte, sans changer la hauteur du me
   // Un message sans fil ni réactions : son pied ne porte que les lecteurs. Avant le
   // correctif, ce pied ajoutait une ligne au message à la première lecture.
   const message = zone.locator(".msg[data-id]").filter({ has: page.locator(".msg-foot > .readers:only-child") }).first();
-  const lecteurs = message.getByRole("img", { name: /^Lu par / });
+  const lecteurs = message.getByRole("button", { name: /^Lu par / });
   await expect(lecteurs).toBeVisible();
   // Trois avatars au plus sur le bureau, un seul sur téléphone ; les autres sont comptés.
   expect(await lecteurs.locator(".avatar").count()).toBeLessThanOrEqual(isMobile ? 1 : 3);

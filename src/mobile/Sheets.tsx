@@ -51,10 +51,12 @@ import {
   askForward,
   askReminder,
   askReport,
+  askReaders,
   askVersions,
   canForward,
   canHide,
   canReport,
+  canSeeReaders,
   canSeeVersions,
   canCreateChannels,
   canDelete,
@@ -308,6 +310,14 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           icon={<IconHistory size={20} />}
           label="Historique des modifications"
           onClick={() => askVersions(sheet.roomId, m)}
+        />
+      )}
+      {/* Toutes les personnes arrêtées à ce message (#2010), comme un appui sur leurs pastilles. */}
+      {canSeeReaders(m) && (
+        <Action
+          icon={<IconUsers size={20} />}
+          label={`Lu par ${plural(m.readersCount, "personne", "personnes")}`}
+          onClick={() => askReaders(sheet.roomId, threadRoot, m)}
         />
       )}
       {/* « Marquer comme non lu » à partir de ce message (#741, #958), comme au bureau : dans le canal, pas dans un fil. */}

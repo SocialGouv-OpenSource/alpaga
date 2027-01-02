@@ -38,8 +38,10 @@ import {
   askReminder,
   askForward,
   askReport,
+  askReaders,
   askVersions,
   canReport,
+  canSeeReaders,
   canSeeVersions,
   canForward,
   canDelete,
@@ -96,6 +98,7 @@ import {
   IconSmile,
   IconTrash,
   IconUnread,
+  IconUsers,
 } from "./icons";
 import { useReaderFall } from "./readerFall";
 import { QuickReactions, ReactButton, ReactionChip } from "./Reactions";
@@ -356,8 +359,12 @@ function ReplyQuote({ reply, roomId, threadRoot }: { reply: ReplyTo; roomId: str
 /** Pastilles « Lu par » montrées. Sur téléphone, une seule et « +N » : la place gardée à droite du texte reste petite. */
 const SHOWN_READERS = IS_MOBILE ? 1 : 3;
 
-/** Personnes arrêtées sur ce message : trois pastilles, les autres comptées. */
-function Readers({ m }: { m: Message }) {
+/**
+ * Personnes arrêtées sur ce message : trois pastilles, les autres comptées. Un clic ouvre la liste
+ * entière (#2010). Pas d’arrêt de Tab ici, il y en aurait un par message : au clavier, la liste
+ * s’ouvre par les actions du message.
+ */
+function Readers({ m, roomId, threadRoot }: { m: Message; roomId: string; threadRoot: string | null }) {
   const shown = m.readers.slice(0, SHOWN_READERS);
   const more = m.readersCount - shown.length;
   const unnamed = m.readersCount - m.readers.length;
@@ -366,12 +373,20 @@ function Readers({ m }: { m: Message }) {
   if (unnamed > 0) names.push(plural(unnamed, "autre personne", "autres personnes"));
   const label = `Lu par ${frenchList(names)}`;
   return (
-    <div className="readers" role="img" aria-label={label} title={label}>
+    <button
+      type="button"
+      tabIndex={-1}
+      className="readers"
+      aria-label={label}
+      aria-haspopup="dialog"
+      title={label}
+      onClick={() => askReaders(roomId, threadRoot, m)}
+    >
       {more > 0 && <span className="readers-more">+{more}</span>}
       {shown.map((r) => (
         <Avatar key={r.userId} id={r.userId} name={r.name} size={18} avatar={r.avatar} />
       ))}
-    </div>
+    </button>
   );
 }
 
@@ -448,6 +463,8 @@ function MessageMenu({
     (editable ? 1 : 0) +
     (m.body ? 1 : 0) +
     (m.eventId ? 2 : 0) +
+    (canSeeVersions(m) ? 1 : 0) +
+    (canSeeReaders(m) ? 1 : 0) +
     (unreadable ? 1 : 0) +
     (startsThread ? 1 : 0) +
     (forwardable ? 1 : 0) +
@@ -558,6 +575,12 @@ function MessageMenu({
             <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askVersions(roomId, m))}>
               <IconHistory />
               Historique des modifications
+            </button>
+          )}
+          {canSeeReaders(m) && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(() => askReaders(roomId, threadRoot, m))}>
+              <IconUsers />
+              Lu par {plural(m.readersCount, "personne", "personnes")}
             </button>
           )}
           {unreadable && (
@@ -755,7 +778,7 @@ export const MessageItem = memo(function MessageItem({
       </button>
     ) : null;
   // Les lecteurs se placent à droite de la dernière ligne (fil ou réactions).
-  const readers = m.readersCount > 0 ? <Readers m={m} /> : null;
+  const readers = m.readersCount > 0 ? <Readers m={m} roomId={roomId} threadRoot={threadRoot} /> : null;
   // Sur le bureau, le message est un arrêt du clavier (#133, messagelist.ts) : un lecteur
   // d'écran y annonce l'auteur, l'heure et le texte.
   const id = useId();

@@ -303,6 +303,12 @@ export interface Reader {
   avatar: string | null;
 }
 
+/** Une personne dont la lecture s’arrête à un message, dans la fenêtre « Lu par » (#2010). */
+export interface MessageReader extends Reader {
+  /** Heure de lecture, en millisecondes ; null si le serveur ne l’a pas dite. */
+  ts: number | null;
+}
+
 export interface Message {
   id: string;
   eventId: string | null;
@@ -1109,6 +1115,8 @@ export interface Backend {
   reportMessage(roomId: string, eventId: string, reason: string): Promise<void>;
   /** Les versions d’un message modifié (#965), de la plus récente à celle d’origine. Lues sur le serveur. */
   messageVersions(roomId: string, eventId: string): Promise<MessageVersion[]>;
+  /** Toutes les personnes dont la lecture s’arrête au message, la plus récente d’abord (#2010). */
+  messageReaders(roomId: string, threadRoot: string | null, eventId: string): Promise<MessageReader[]>;
   /**
    * Le message visé par un lien (#1814) ; rien s’il n’y a rien à montrer (canal pas rejoint, message
    * supprimé, illisible ou d’une personne ignorée). Refusé si le serveur n’a pas répondu.
