@@ -79,6 +79,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
      - un fichier est lu par son nom, puis son type et sa taille : « rapport.pdf », « PDF · 120 Ko » ;
      - un fichier refusé, par exemple le fichier de test EICAR : son nom, puis « Bloqué par l’antivirus de Tchap ».
 5. **Envoyer un message.** Écrire, puis Entrée (bureau) ou « Envoyer » (téléphone). Le message part et la zone de saisie se vide. Votre propre message n’est pas annoncé.
+   - Message refusé par le serveur après coup (#1919) : « Message non envoyé dans « … » : le serveur l’a refusé. » est annoncé une fois, même depuis un autre canal. Un échec déjà là à l’ouverture d’un canal n’est pas annoncé : il se lit sous le message.
    - Le bouton « Insérer un emoji », dans la zone de saisie, ouvre la fenêtre « Emoji » (#275) :
      - le curseur va dans le champ « Rechercher un emoji » ;
      - les flèches passent d’un emoji à l’autre, chacun lu par son nom, par exemple « pouce vers le haut » ;
