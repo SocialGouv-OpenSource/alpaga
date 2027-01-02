@@ -114,15 +114,27 @@ let outsideDialogs: HTMLElement | null = null;
 let outsideMenus: HTMLElement | null = null;
 let outsidePanel: HTMLElement | null = null;
 
+function remember(el: EventTarget | null | undefined) {
+  if (!(el instanceof HTMLElement) || el.closest('[aria-modal="true"]')) return;
+  outsideDialogs = el;
+  if (el.closest('[role="menu"]')) return;
+  outsideMenus = el;
+  if (!el.closest(".rhs")) outsidePanel = el;
+}
+
+/**
+ * Le bouton ou le lien touché compte comme s'il avait pris le focus (#2081) : sur iPhone, le
+ * toucher ne le lui donne pas, et la fenêtre qu'il ouvre rendait le focus ailleurs.
+ */
+export function rememberTouched(at: EventTarget | null) {
+  if (at instanceof Element) remember(at.closest(FOCUSABLE));
+}
+
 if (typeof document !== "undefined") {
-  document.addEventListener("focusin", (e) => {
-    const el = e.target;
-    if (!(el instanceof HTMLElement) || el.closest('[aria-modal="true"]')) return;
-    outsideDialogs = el;
-    if (el.closest('[role="menu"]')) return;
-    outsideMenus = el;
-    if (!el.closest(".rhs")) outsidePanel = el;
-  });
+  document.addEventListener("focusin", (e) => remember(e.target));
+  // Avant le gestionnaire du bouton, qui ouvre la fenêtre. `isTrusted` : un vrai toucher, pas le
+  // `click()` par lequel l'app ouvre un sélecteur de fichier.
+  if (IS_MOBILE) document.addEventListener("click", (e) => e.isTrusted && rememberTouched(e.target), true);
 }
 
 /** Zone de saisie du canal ouvert ; à défaut, le premier contrôle du contenu. */

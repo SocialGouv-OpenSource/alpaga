@@ -117,6 +117,36 @@ test("feuille « Options du canal » : fenêtre nommée, focus dedans, Annuler, 
   await expect(entete).toBeFocused();
 });
 
+test("une fenêtre ou une feuille ouverte au doigt rend le focus à ce qui l'a ouverte, sans clavier (#2081)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const crayon = page.getByRole("button", { name: "Nouveau canal", exact: true });
+  await crayon.tap();
+  await page.getByRole("dialog").waitFor();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(crayon, `le focus est sur ${await quiALeFocus(page)}`).toBeFocused();
+  // Au doigt, pas d'anneau du clavier.
+  expect(await crayon.evaluate((el) => el.matches(":focus-visible"))).toBe(false);
+
+  const feuille = page.getByRole("dialog", { name: "Options du canal" });
+  const rangee = page.getByRole("button", { name: "général", exact: true });
+  await appuiLong(page, rangee);
+  await expect(feuille).toBeVisible();
+  await page.mouse.up();
+  await feuille.getByRole("button", { name: "Annuler" }).tap();
+  await expect(feuille).toBeHidden();
+  await expect(rangee).toBeFocused();
+
+  const canal = await ouvrirGeneral(page);
+  const entete = canal.getByRole("button", { name: /^#général/ });
+  // Après la zone de saisie : le clavier ne se rouvre pas.
+  await canal.getByRole("textbox", { name: /^Message dans / }).tap();
+  await entete.tap();
+  await feuille.getByRole("button", { name: "Annuler" }).tap();
+  await expect(feuille).toBeHidden();
+  await expect(entete).toBeFocused();
+});
+
 test("feuille d'un canal : ses choix sont des boutons radio d'un groupe nommé, pas des éléments de menu (#387)", async ({
   page,
   depart,

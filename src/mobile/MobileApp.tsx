@@ -12,6 +12,7 @@ import { useThreads } from "../components/useThreads";
 import { RescueScreen } from "../components/Rescue";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
+import { rememberTouched } from "../lib/focus";
 import { plural } from "../lib/format";
 import { DOWN_WAITING, type SyncDown } from "../lib/panne";
 import { parsePermalink } from "../lib/permalinks";
@@ -227,6 +228,8 @@ function useLongPress() {
         timer = undefined;
         swallowClick = true;
         navigator.vibrate?.(10);
+        // La feuille rendra le focus au canal, au lien ou à la réaction pressés (#2081).
+        rememberTouched(e.target);
         action();
       }, 450);
     };
