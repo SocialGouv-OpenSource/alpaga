@@ -47,3 +47,4 @@ Le dépôt est public : ni nom de personne, ni adresse de serveur, ni secret, ni
 | [0009](0009-titres-conventionnels-et-version.md) | Les titres suivent Conventional Commits, et RELEASE choisit la version avec leur décompte | accepté | toutes |
 | [0010](0010-taskfile-en-index.md) | Un Taskfile sert d'index aux commandes du dépôt | accepté | toutes |
 | [0011](0011-etiquettes-de-version.md) | Seule la publication automatique pose une étiquette de version | accepté | toutes |
+| [0012](0012-pas-de-relecture-exigee.md) | Pas de relecture exigée par GitHub pour l'instant | proposé | toutes |
