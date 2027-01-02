@@ -128,10 +128,11 @@ Sur l’écran de connexion, « Mode démo » ouvre Alpaga avec des données fic
 **Aller à ou rechercher.** Appuyez sur Ctrl K (⌘ K sur Mac) et tapez quelques lettres :
 - Alpaga propose les canaux, les équipes et les personnes, puis les trois messages les plus récents qui contiennent ce texte ;
 - Ctrl Entrée (⌘ Entrée) ouvre tous les messages trouvés dans le panneau de recherche, avec ses filtres : Mentions de moi, Dans (un canal), De (une personne) et Date ;
+- dans ce panneau, « Fichiers » cherche un fichier par un mot de son nom ou de sa légende, dans tous vos canaux, avec les mêmes filtres. Un clic mène au message qui le porte. Si trop de messages contiennent le mot cherché, Alpaga s’arrête avant la fin et le dit : ajoutez un mot, ou choisissez un canal avec « Dans » ;
 - Ctrl F (⌘ F) cherche dans le canal ouvert ;
 - « Mentions » ouvre le même panneau, filtré sur les messages qui vous citent.
 
-La recherche ne porte que sur les messages déjà chargés sur votre appareil.
+Sur Mac et Linux, la recherche porte sur tout ce que votre appareil a reçu, et sur environ trois mois d’historique, canaux chiffrés compris. Sous Windows et au téléphone, elle ne porte pour l’instant que sur les messages chargés ou reçus depuis l’ouverture d’Alpaga. Le panneau dit ce qu’elle couvre.
 
 Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour revenir aux canaux ouverts juste avant.
 
@@ -154,7 +155,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - `/date` ouvre le choix d’une date ; `/date hier` ou `/date 14/12/2026` va directement au premier message de ce jour.
   - Une commande inconnue ne part pas : Alpaga le dit, et le texte reste dans la zone de saisie. Pour envoyer un texte qui commence par « / », commencez-le par « // ».
 - **Mettre en forme.** Utilisez la barre d’outils au-dessus de la zone de saisie, ou le Markdown : `**gras**`, `_italique_`, listes, citations, code. Une citation tapée en tête d’un message (« > ») reste affichée ; seule celle qu’une réponse recopie de l’ancien message s’efface. Un bloc de code qui annonce son langage sur sa première ligne (trois accents graves suivis de `js`, `python`, `sql`…) est coloré. Sur le téléphone, touchez « Aa » : la mise en forme s’ouvre sous la barre, et reste ouverte jusqu’à ce que vous la refermiez.
-- **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. La liste propose aussi, comme Element, les personnes invitées qui n’ont pas encore rejoint le canal : la mention part, mais elles n’en sont pas prévenues tant qu’elles n’y sont pas entrées. Les modérateurs peuvent prévenir tout le canal avec « @room », qui ne compte que les membres entrés. À partir de 20 membres, Alpaga demande une confirmation avant l’envoi. Quand un message vous cite, il est mis en avant.
+- **Mentionner quelqu’un.** Tapez « @ » et choisissez une personne du canal dans la liste : elle est prévenue. La liste propose aussi, comme Element, les personnes invitées qui n’ont pas encore rejoint le canal : la mention part, mais elles n’en sont pas prévenues tant qu’elles n’y sont pas entrées. Dès deux lettres, elle propose aussi, sous « Pas dans ce canal », des personnes que vous connaissez et qui n’en sont pas membres. Si vous en citez une, Alpaga dit au-dessus de la saisie qu’elle ne recevra pas de notification, avec un bouton « Inviter » si vous en avez le droit. Les modérateurs peuvent prévenir tout le canal avec « @room », qui ne compte que les membres entrés. À partir de 20 membres, Alpaga demande une confirmation avant l’envoi. Quand un message vous cite, il est mis en avant.
 - **Ajouter un emoji.**
   - Le bouton « Insérer un emoji », dans la zone de saisie, ouvre la liste de tous les emojis. Cherchez en français (« cœur », « pouce »), parcourez les catégories, ou retrouvez vos emojis récents. Au clavier, les flèches parcourent la liste, Entrée insère l’emoji et Échap ferme la liste.
   - Tapez deux-points et le début d’un nom, par exemple `:pou` : Alpaga propose 👍 et les autres emojis qui conviennent. Choisissez avec les flèches et Entrée, ou du doigt. Un code entier, comme `:+1:`, devient son emoji.
