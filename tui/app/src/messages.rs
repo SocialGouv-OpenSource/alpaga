@@ -112,10 +112,16 @@ impl Message {
         }
     }
 
+    /// Le HTML que l'écran montre. Une légende s'affiche en texte brut : le SDK ne
+    /// nettoie pas le HTML d'une pièce jointe.
+    fn html_montre(&self) -> Option<&str> {
+        self.html.as_deref().filter(|_| matches!(self.kind.as_str(), "text" | "notice" | "emote"))
+    }
+
     /// Le texte en lignes, avec sa mise en forme (#1884). Un passage masqué par
     /// son auteur ne se lit que sur le message choisi.
     fn corps(&self, largeur: usize, choisi: bool) -> Vec<Line<'static>> {
-        let riche = self.html.as_deref().map(|html| mise_en_forme::lignes(html, largeur, choisi));
+        let riche = self.html_montre().map(|html| mise_en_forme::lignes(html, largeur, choisi));
         riche
             .filter(|lignes| !lignes.is_empty())
             .unwrap_or_else(|| couper(&self.body, largeur).into_iter().map(Line::from).collect())
@@ -123,7 +129,7 @@ impl Message {
 
     /// Le texte que l'écran montre, sans ses styles.
     pub(crate) fn texte_lisible(&self, choisi: bool) -> String {
-        let riche = self.html.as_deref().map(|html| mise_en_forme::texte(html, choisi));
+        let riche = self.html_montre().map(|html| mise_en_forme::texte(html, choisi));
         riche.filter(|texte| !texte.is_empty()).unwrap_or_else(|| self.body.clone())
     }
 
