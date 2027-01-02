@@ -34,6 +34,7 @@ import {
   type State,
 } from "../lib/store";
 import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
+import { setLayers, watchBack } from "./backStack";
 import { ChannelScreen } from "./ChannelScreen";
 import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
@@ -153,45 +154,6 @@ function closeTop() {
 
 /** Autour des écrans empilés : le geste de retour de l’iPhone (#1447). */
 const backFromEdge = (el: HTMLElement | null) => swipeBack(el, closeTop);
-
-/**
- * Bouton Retour d’Android : chaque couche ouverte ajoute une entrée à
- * l’historique de la page ; revenir en arrière ferme la couche du dessus.
- */
-function useBackButton(depth: number) {
-  useEffect(() => {
-    const onPop = () => {
-      // Retour provoqué par une couche fermée à l’écran : rien d’autre à fermer.
-      if (skip > 0) {
-        skip--;
-        return;
-      }
-      pushed = Math.max(0, pushed - 1);
-      closeTop();
-    };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  useEffect(() => {
-    if (depth > pushed) {
-      for (; pushed < depth; pushed++) history.pushState({ alpaga: pushed + 1 }, "");
-    } else if (depth < pushed) {
-      // Une couche fermée à l’écran retire ses entrées (un seul événement popstate).
-      skip++;
-      history.go(depth - pushed);
-      pushed = depth;
-    }
-  }, [depth]);
-}
-let pushed = 0;
-let skip = 0;
-
-/** Session fermée : les entrées de ses couches quittent l’historique, avec elles (#999). */
-function resetBackStack() {
-  if (pushed > 0) history.go(-pushed);
-  pushed = 0;
-  skip = 0;
-}
 
 /**
  * Appui long : sur un message, ses actions (réagir, répondre, copier,
@@ -477,7 +439,8 @@ function Shell() {
   const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
   const page = useScrolledMark();
-  useBackButton(depth);
+  // Bouton Retour d’Android : une entrée de l’historique par couche ouverte (backStack.ts).
+  useEffect(() => setLayers(depth), [depth]);
   useLongPress();
   // Un écran recouvert par un autre devient inerte : le lecteur d’écran ne lit
   // que celui du dessus (et ses titres), et Tab ne va plus dans ce qu’on ne voit pas.
@@ -548,16 +511,18 @@ export default function MobileApp() {
   useViewportHeight();
   useResumeRead();
   useIncomingShare();
+  useEffect(() => watchBack(closeTop), []);
   useEffect(() => {
     setAutoOpen(false);
     void boot();
   }, []);
-  // Déconnexion, ou session fermée ailleurs : la navigation repart de zéro.
+  // Déconnexion, ou session fermée ailleurs : la navigation repart de zéro, et les entrées de ses
+  // couches quittent l’historique avec elles (#999).
   const loggedOut = session.kind === "loggedOut";
   useEffect(() => {
     if (!loggedOut) return;
     resetNav();
-    resetBackStack();
+    setLayers(0);
   }, [loggedOut]);
 
   // Sous les effets ci-dessus : « Réessayer » ne relance pas le démarrage.

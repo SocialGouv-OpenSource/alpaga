@@ -144,6 +144,14 @@ export function focusChannelList() {
   (side.querySelector<HTMLElement>('[aria-current="page"]') ?? side.querySelector<HTMLElement>(".srow"))?.focus();
 }
 
+/**
+ * Le bouton qui a ouvert la fenêtre en cours vient de disparaître : en se fermant, elle rendra
+ * le focus à `el`, pas à la zone de saisie (#1917).
+ */
+export function returnFocusTo(el: HTMLElement) {
+  if (!outsideMenus?.isConnected) outsideMenus = el;
+}
+
 /** Le prochain retour du focus se fera sans l’anneau du clavier : voir `returnFocusQuietly`. */
 let quietReturn = false;
 

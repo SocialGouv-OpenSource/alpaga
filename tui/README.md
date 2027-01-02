@@ -151,6 +151,10 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
+### La mise en forme
+
+Le gras, l'italique, les titres, les listes, les citations, le code et les tableaux d'un message s'affichent mis en forme. Un lien posé sur un mot est souligné : `o` montre son adresse avant de l'ouvrir. Un passage masqué par son auteur s'écrit « [masqué] », avec sa raison s'il en a donné une ; choisissez le message avec ↑ ↓ pour le lire.
+
 ### Être prévenu d'une mention
 
 Une mention fait sonner le terminal, et le titre de la fenêtre compte celles que vous n'avez pas lues. iTerm2, WezTerm, Ghostty, kitty et foot affichent aussi une notification du système : qui vous mentionne et dans quel canal, jamais le texte du message. Le terminal doit avoir le droit d'en afficher, dans les réglages du système. Les autres, dont le Terminal du Mac, sonnent seulement ; tmux et screen aussi.
