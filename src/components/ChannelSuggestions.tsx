@@ -100,8 +100,10 @@ export function ChannelSuggestions({
     >
       {options.map((option, index) => {
         const { channel, here, team, detail } = option;
+        // Le citer montre son nom à qui n’y est pas.
+        const warned = channel.kind === "invite" && channel.id !== roomId;
         const facts = [
-          channel.kind === "invite" && channel.id !== roomId && "Canal privé : son nom sera lu ici",
+          warned && "Canal privé : son nom sera lu ici",
           !here && team && isolated(team),
           detail && isolated(detail),
         ].filter(Boolean);
@@ -113,7 +115,7 @@ export function ChannelSuggestions({
               </div>
             )}
             <div
-              className="mention-option"
+              className={warned ? "mention-option warned" : "mention-option"}
               role="option"
               id={mentionOptionId(id, index)}
               aria-selected={index === selected}
@@ -124,7 +126,7 @@ export function ChannelSuggestions({
               <span className="mention-name">
                 <Marked name={channel.name} query={query} />
               </span>
-              <span className={detail ? "mention-id twin" : "mention-id"}>
+              <span className={`mention-id${warned ? " mention-warning" : ""}${detail ? " twin" : ""}`}>
                 {facts.map((fact, i) => (
                   <Fragment key={i}>
                     {i > 0 && " · "}
