@@ -1095,6 +1095,8 @@ function render(nodes: RichNode[], key: string, hl: RegExp | null = null): React
         // Un état, pas une commande : la case ne se coche pas, l'auteur modifie son message.
         return (
           <span key={k} className="md-task-box" role="img" aria-label={a.done ? "Fait" : "À faire"} title={a.done ? "Fait" : "À faire"}>
+            {/* Invisible : une liste sélectionnée à la main garde l'état de ses tâches. */}
+            <span className="md-task-mark">{a.done ? "[x] " : "[ ] "}</span>
             {a.done && <IconCheck size={12} />}
           </span>
         );

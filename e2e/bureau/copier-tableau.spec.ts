@@ -68,3 +68,16 @@ test("sélectionné à la main, un tableau ou un bloc de code n'emporte pas « C
     expect(choisi).not.toContain("Copier");
   }
 });
+
+test("sélectionnée à la main, une liste de tâches garde leur état (#2012)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).fill("- [ ] relire\n- [x] **envoyer**");
+  await saisie(page).press("Enter");
+  const liste = page.getByRole("main").locator(".msg[data-id] .md", { has: page.locator(".md-task") }).last();
+  await expect(liste.getByRole("img", { name: "Fait", exact: true })).toBeVisible();
+  const choisi = await liste.evaluate((el) => {
+    getSelection()!.selectAllChildren(el);
+    return getSelection()!.toString();
+  });
+  expect(choisi.trim()).toBe("[ ] relire\n[x] envoyer");
+});

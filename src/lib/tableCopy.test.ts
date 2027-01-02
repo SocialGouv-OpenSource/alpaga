@@ -28,6 +28,7 @@ describe("copier un tableau reçu (#2011)", () => {
       ["<ul><li>un</li><li>deux</li></ul>", "un deux"],
       ["avant<div>dedans</div>après", "avant dedans après"],
       ["a<hr>b", "a b"],
+      ["<ul><li>[x] fait</li><li>[ ] à faire</li></ul>", "[x] fait [ ] à faire"],
     ];
     const [table] = parseHtml(`<table><tr>${cellules.map(([html]) => `<td>${html}</td>`).join("")}</tr></table>`);
     const { html, text } = tableForClipboard([table]);

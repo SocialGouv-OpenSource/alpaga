@@ -207,7 +207,9 @@ describe("rendu", () => {
         const box = li.querySelector(":scope > .md-task-box, :scope > p > .md-task-box");
         const etat = { Fait: "x", "À faire": "o" }[box?.getAttribute("aria-label") ?? ""] ?? "-";
         expect(li.classList.contains("md-task")).toBe(!!box);
-        return `${etat} ${(li.cloneNode(true) as Element).textContent!.trim()}`;
+        const copie = li.cloneNode(true) as Element;
+        for (const mark of copie.querySelectorAll(".md-task-mark")) mark.remove();
+        return `${etat} ${copie.textContent!.trim()}`;
       });
     };
 
