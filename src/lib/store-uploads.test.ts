@@ -4,7 +4,7 @@
 // jamais lu en mémoire (`arrayBuffer`), même de plusieurs Go.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { answerUncleaned, attachFiles, boot, closeModal, getState, notify, onSession, send } from "./store";
+import { answerUncleaned, attachFiles, boot, cancelReply, closeModal, getState, notify, onSession, send, setState, type Replying } from "./store";
 import type { Backend, OutgoingFile } from "./types";
 
 const engine = vi.hoisted(() => {
@@ -22,6 +22,12 @@ const engine = vi.hoisted(() => {
     sent: [] as string[],
     /** Textes reçus par le moteur. */
     texts: [] as string[],
+    /** Message cité par chacun de ces textes. */
+    replies: [] as (string | null)[],
+    /** Le serveur refuse les textes. */
+    refusesTexts: false,
+    /** « lent.pdf » n'est envoyé qu'à l'appel de cette fonction. */
+    slowFileSent: () => {},
   };
   const methods: Partial<Backend> = {
     mode: "tauri",
@@ -37,10 +43,15 @@ const engine = vi.hoisted(() => {
       if (/\.dng$/.test(file.name) && !file.sendUncleaned) return "uncleaned";
       // Comme un serveur qui refuse le fichier (#452) ; « eicar.dng », une fois l'accord donné.
       if (/^eicar/.test(file.name)) throw new Error("fichier refusé par le serveur");
+      if (file.name === "lent.pdf") await new Promise<void>((done) => (fake.slowFileSent = done));
       fake.sent.push(file.sendUncleaned ? `${file.name} (quand même)` : file.name);
       return "sent";
     },
-    sendMessage: async (_room: string, _thread: string | null, body: string) => void fake.texts.push(body),
+    sendMessage: async (_room, _thread, body, _mentions, _previews, reply) => {
+      fake.replies.push(reply ?? null);
+      if (fake.refusesTexts) throw new Error("refusé");
+      fake.texts.push(body);
+    },
   };
   // Le reste du moteur ne sert pas ici : des promesses vides.
   const backend = new Proxy(methods, {
@@ -238,5 +249,66 @@ describe("annonces de la région status", () => {
     expect(getState().toast).toBe("B");
     await new Promise((done) => setTimeout(done, 200));
     expect(getState().toast).toBe("B");
+  });
+});
+
+describe("réponse citée, avec un fichier joint (#2077)", () => {
+  const quote = (eventId: string): Replying => ({ eventId, senderName: "Camille", excerpt: "…" });
+  const quoted = () => getState().replying[ROOM]?.eventId;
+  const reply = (eventId: string) => setState({ replying: { [ROOM]: quote(eventId) } });
+
+  beforeEach(async () => {
+    Object.assign(fake, { limit: 100 * MIB, sent: [], texts: [], replies: [], refusesTexts: false });
+    onSession({ kind: "loggedOut", error: null, kept: false });
+    await boot();
+    await attachFiles(ROOM, [attachment("lent.pdf", 10).file]);
+  });
+
+  /** Envoie le fichier et `text` ; rend la main pendant l’envoi du fichier. */
+  async function sendSlowly(text: string) {
+    const sending = send(ROOM, null, text);
+    await vi.waitFor(() => expect(composer()[0]?.state).toBe("sending"));
+    return { sending };
+  }
+
+  it("choisie pendant l’envoi du fichier, elle reste pour le message suivant", async () => {
+    const { sending } = await sendSlowly("Voici la note");
+    reply("$autre");
+    fake.slowFileSent();
+    await sending;
+    expect(fake.texts).toEqual(["Voici la note"]);
+    expect(fake.replies).toEqual([null]);
+    expect(quoted()).toBe("$autre");
+  });
+
+  it("affichée au moment d’« Envoyer », elle part avec le texte, même si une autre la suit", async () => {
+    reply("$premier");
+    const { sending } = await sendSlowly("Voici la note");
+    expect(quoted()).toBeUndefined();
+    reply("$autre");
+    cancelReply(ROOM);
+    fake.slowFileSent();
+    await sending;
+    expect(fake.replies).toEqual(["$premier"]);
+  });
+
+  it("le texte refusé, elle revient avec lui", async () => {
+    // Le texte rendu cherche le curseur dans la page : ici, il n'y en a pas.
+    vi.stubGlobal("document", { activeElement: null });
+    fake.refusesTexts = true;
+    reply("$premier");
+    const { sending } = await sendSlowly("Voici la note");
+    fake.slowFileSent();
+    await sending;
+    expect(getState().drafts[ROOM]).toBe("Voici la note");
+    expect(quoted()).toBe("$premier");
+  });
+
+  it("un fichier sans texte la laisse en place", async () => {
+    reply("$premier");
+    const { sending } = await sendSlowly("");
+    fake.slowFileSent();
+    await sending;
+    expect(quoted()).toBe("$premier");
   });
 });
