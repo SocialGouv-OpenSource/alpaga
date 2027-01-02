@@ -56,14 +56,21 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
     // Un refus arrivé après coup aussi, sans prendre la place de l'aide (#1949).
     let tardif = appli.tardifs.phrase().map(|phrase| Line::from(phrase.to_owned().red()));
     let place_du_tardif = tardif.as_ref().map_or(0, |t| repliees(t, frame.area().width).min(3));
-    let [titre, corps, refus, coupure, aide] = Layout::vertical([
+    // Une version plus récente se dit dans la liste (#1978).
+    let version = appli.phrase_de_version();
+    let place_de_la_version = version.as_ref().map_or(0, |v| repliees(v, frame.area().width).min(2));
+    let [titre, corps, publiee, refus, coupure, aide] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(place_de_la_version),
         Constraint::Length(place_du_tardif),
         Constraint::Length(place),
         Constraint::Length(bas),
     ])
     .areas(frame.area());
+    if let Some(version) = version {
+        frame.render_widget(Paragraph::new(version).wrap(Wrap { trim: false }), publiee);
+    }
     if let Some(tardif) = tardif {
         frame.render_widget(Paragraph::new(tardif).wrap(Wrap { trim: false }), refus);
     }
