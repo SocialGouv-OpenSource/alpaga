@@ -49,6 +49,8 @@ use tauri_plugin_notification::NotificationExt;
 use crate::heures::{self, NotifyHours};
 #[cfg(all(desktop, not(sans_tauri)))]
 use crate::icons;
+#[cfg(not(sans_tauri))]
+use crate::matrix::OpenRoom;
 use crate::matrix::{followed, room_mentions, unmarked::unmarked};
 use crate::model::{NotifyMode, RoomsUpdate};
 use crate::sound;
@@ -445,6 +447,7 @@ pub(crate) struct TestBanner {
     pub title: String,
     pub body: String,
     pub room_id: Option<String>,
+    pub thread_root: Option<String>,
     pub sound: bool,
 }
 
@@ -829,9 +832,10 @@ impl Alerts {
                 return;
             }
             crate::show_main(&app);
-            let room_id = action.notification().and_then(|n| n.extra().get("roomId")).and_then(|id| id.as_str());
-            if let Some(room_id) = room_id {
-                let _ = app.emit("open-room", room_id);
+            let Some(banner) = action.notification() else { return };
+            let extra = |name: &str| banner.extra().get(name).and_then(|value| value.as_str());
+            if let Some(open) = extra("roomId").and_then(|room_id| OpenRoom::new(room_id, extra("threadRoot"))) {
+                let _ = app.emit("open-room", open);
             }
         });
     }
@@ -972,16 +976,17 @@ impl Alerts {
         self.banner(title, body, room_id, sound, None);
     }
 
-    /// `reply` : la bannière d'un message, à laquelle on peut répondre sans
-    /// ouvrir Alpaga, sur Mac (#967) et sous Windows (#1826) : ailleurs, la
-    /// bannière ne fait qu'ouvrir le canal.
+    /// `reply` : la bannière d'un message. Un clic ouvre son canal, et son fil s'il
+    /// est dans un fil (#1646). Sur Mac (#967) et sous Windows (#1826), on peut y
+    /// répondre sans ouvrir Alpaga.
     fn banner(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = reply;
+        let thread_root = reply.and_then(|reply| reply.thread_root.as_deref());
         #[cfg(test)]
         if let Desk::Test(desk) = &self.desk {
             let room_id = room_id.map(str::to_owned);
-            desk.banners.lock().unwrap().push(TestBanner { title: title.into(), body: body.into(), room_id, sound });
+            let thread_root = thread_root.map(str::to_owned);
+            let banner = TestBanner { title: title.into(), body: body.into(), room_id, thread_root, sound };
+            desk.banners.lock().unwrap().push(banner);
             return;
         }
         let Some(app) = self.desk.app() else { return };
@@ -991,7 +996,8 @@ impl Alerts {
         // identifiant n'est déclaré que par l'installateur.
         #[cfg(windows)]
         if !tauri::is_dev() {
-            let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
+            let link =
+                room_id.map_or_else(crate::matrix::app_link, |room_id| crate::matrix::room_link(room_id, thread_root));
             let answer = reply.zip(room_id).map(|(reply, room_id)| {
                 let (app, room_id, root) = (app.clone(), room_id.to_owned(), reply.thread_root.clone());
                 move |typed: &str| send_reply(&app, room_id.clone(), root.clone(), typed)
@@ -1025,6 +1031,9 @@ impl Alerts {
         }
         if let Some(room_id) = room_id {
             builder = builder.extra("roomId", room_id);
+            if let Some(root) = thread_root {
+                builder = builder.extra("threadRoot", root);
+            }
         }
         #[cfg(not(target_os = "linux"))]
         if sound {
@@ -1423,9 +1432,9 @@ async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool 
 /// Cet événement peut-il avoir sa bannière ? Jamais un événement du canal
 /// (arrivée, départ, nom, sujet, droits…), même si une règle du compte le
 /// fait notifier (#500). Pour `matrix/channel_events_tests.rs`.
-/// Ce à quoi répond le champ « Répondre » d'une bannière (#967).
-// Lu sur Mac et sous Windows seulement : les autres plateformes n'ont pas ce champ.
-#[cfg_attr(not(all(any(target_os = "macos", windows), not(sans_tauri))), allow(dead_code))]
+/// Où mène la bannière d'un message : un clic l'ouvre, et le champ « Répondre »
+/// y répond (#967).
+#[cfg_attr(sans_tauri, allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct BannerReply {
     /// Le fil du message signalé : la réponse y part. Sans fil, elle part
@@ -2775,7 +2784,7 @@ mod mac {
     };
     use tauri::{AppHandle, Emitter};
 
-    use super::{BannerReply, banner_id, banner_thread, send_reply};
+    use super::{BannerReply, OpenRoom, banner_id, banner_thread, send_reply};
 
     /// La catégorie des bannières de message : elles portent « Répondre » (#967).
     const MESSAGE_CATEGORY: &str = "fr.gouv.social.alpaga.message";
@@ -2945,8 +2954,9 @@ mod mac {
                 let room_id = request.content().threadIdentifier().to_string();
                 if response.actionIdentifier().isEqualToString(default_action) {
                     crate::show_main(app);
-                    if !room_id.is_empty() {
-                        let _ = app.emit("open-room", room_id);
+                    let id = request.identifier().to_string();
+                    if let Some(open) = OpenRoom::new(&room_id, banner_thread(&id)) {
+                        let _ = app.emit("open-room", open);
                     }
                 } else if response.actionIdentifier().to_string() == REPLY_ACTION
                     && !room_id.is_empty()

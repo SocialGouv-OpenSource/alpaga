@@ -133,7 +133,7 @@ mod tests {
         let xml = toast_xml(
             "Camille <Dupont>",
             "Tu viens & tu ramènes \"ça\" ?",
-            &crate::matrix::room_link("!a:b"),
+            &crate::matrix::room_link("!a:b", None),
             true,
             false,
         );

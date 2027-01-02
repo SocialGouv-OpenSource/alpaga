@@ -204,7 +204,7 @@ describe("dernier canal ouvert, au lancement (#1483)", () => {
     const list = engine.channels;
     engine.channels = [];
     const store = await launch();
-    events().openRoom(AUTRE);
+    events().openRoom(AUTRE, null);
     engine.channels = list;
     events().rooms(rooms());
     await vi.advanceTimersByTimeAsync(0);

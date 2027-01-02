@@ -643,7 +643,7 @@ export interface BackendEvents {
   roomMeta(meta: RoomMeta): void;
   verification(update: VerificationUpdate): void;
   /** Clic sur une notification système : ouvrir ce canal. */
-  openRoom(roomId: string): void;
+  openRoom(roomId: string, threadRoot: string | null): void;
   /** Fils où l’utilisateur a participé (« Mes fils »), au fil de la recherche. */
   participatedThreads(update: ParticipatedUpdate): void;
   /** Fils suivis ou non (#1773) : un choix a changé, ici ou sur un autre appareil du compte. */
@@ -1074,6 +1074,8 @@ export interface Backend {
   timelineFocus(roomId: string, eventId: string): Promise<void>;
   /** Aller à une date (#968) : le premier événement du salon à partir de `ts` (ms). */
   eventAt(roomId: string, ts: number): Promise<string>;
+  /** Racine du fil où est ce message ; `null` : il est dans le canal (#1646). */
+  threadOf(roomId: string, eventId: string): Promise<string | null>;
   /** Canal ouvert sur un message : la suite, vers le dernier ; vrai quand elle est entière. */
   timelinePaginateForward(roomId: string): Promise<boolean>;
   /** `body` est du Markdown ; avec des mentions, il porte leurs liens et `mentions` le texte brut. */

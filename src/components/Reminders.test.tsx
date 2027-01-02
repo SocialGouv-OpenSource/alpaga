@@ -168,7 +168,7 @@ it("ouvert en vain depuis la liste, un rappel échu ne détourne pas non plus la
   tardif.tabIndex = -1;
   tardif.dataset.eventId = "$echu";
   container.append(tardif);
-  await act(async () => moteur().openRoom(SALON));
+  await act(async () => moteur().openRoom(SALON, null));
   await attendre(6_000);
   expect(affiche("$echu")).toBe(false);
   expect(cles()).toEqual(["$echu", "$a-venir"]);
@@ -192,7 +192,7 @@ it.each([
   await echoir(echu);
   await geste();
   await act(async () => (document.activeElement as HTMLElement | null)?.blur());
-  await act(async () => moteur().openRoom(SALON));
+  await act(async () => moteur().openRoom(SALON, null));
   await attendre(6_000);
   expect(getState().channelId).toBe(SALON);
   expect(affiche(echu.key)).toBe(false);
@@ -203,7 +203,7 @@ it("la bannière d’un rappel échu mène à son message, et le retire", async 
   await attendre();
   const echu = echuVrai();
   await echoir(echu);
-  await act(async () => moteur().openRoom(SALON));
+  await act(async () => moteur().openRoom(SALON, null));
   await attendre();
   expect(affiche(echu.key)).toBe(true);
   expect(cles()).toEqual(["$a-venir"]);

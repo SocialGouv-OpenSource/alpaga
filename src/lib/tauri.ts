@@ -125,6 +125,7 @@ export function createTauriBackend(): Backend {
     timelinePaginate: (roomId, threadRoot) => invoke<boolean>("timeline_paginate", { roomId, threadRoot }),
     timelineFocus: (roomId, eventId) => invoke("timeline_focus", { roomId, eventId }),
     eventAt: (roomId, ts) => invoke<string>("event_at", { roomId, ts }),
+    threadOf: (roomId, eventId) => invoke<string | null>("thread_of", { roomId, eventId }),
     timelinePaginateForward: (roomId) => invoke<boolean>("timeline_paginate_forward", { roomId }),
     sendEmote: (roomId, threadRoot, body, mentions) => invoke("send_emote", { roomId, threadRoot, body, mentions }),
     sendMessage: (roomId, threadRoot, body, mentions, linkPreviews, replyTo) =>
@@ -265,7 +266,9 @@ export function createTauriBackend(): Backend {
         listen<string>("room-rights", (e) => handlers.rightsChanged(e.payload)),
         listen<RoomMeta>("room-meta", (e) => handlers.roomMeta(e.payload)),
         listen<VerificationUpdate>("verification", (e) => handlers.verification(e.payload)),
-        listen<string>("open-room", (e) => handlers.openRoom(e.payload)),
+        listen<{ roomId: string; threadRoot: string | null }>("open-room", (e) =>
+          handlers.openRoom(e.payload.roomId, e.payload.threadRoot),
+        ),
         listen<ParticipatedUpdate>("participated-threads", (e) => handlers.participatedThreads(e.payload)),
         listen<ThreadFollow[]>("thread-follows", (e) => handlers.threadFollows(e.payload)),
         listen<ParticipatedUpdate>("all-threads", (e) => handlers.allThreads(e.payload)),

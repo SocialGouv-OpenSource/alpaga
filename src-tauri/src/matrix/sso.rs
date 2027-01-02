@@ -8,16 +8,40 @@
 //! code distingue le vrai retour d'un lien forgé. Le contrôle est ici, sans
 //! état, pour être essayé. `MatrixService::open_url` l'applique.
 
+use matrix_sdk::ruma::{EventId, RoomId};
+use serde::Serialize;
 use url::Url;
 
 use super::URL_SCHEME;
 
-/// Le lien qui ouvre un salon, porté par une bannière sous Windows (#683,
-/// `toast.rs`) : `fr.gouv.social.alpaga://salon?id=%21abc%3Aserveur`.
+/// Ce qu'une bannière cliquée demande à la page d'ouvrir (événement `open-room`) :
+/// un salon, et le fil du message signalé s'il en a un (#1646).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OpenRoom {
+    pub room_id: String,
+    pub thread_root: Option<String>,
+}
+
+impl OpenRoom {
+    /// Rien si le salon n'en est pas un ; un fil qui n'en est pas un est oublié,
+    /// et le salon s'ouvre seul.
+    pub(crate) fn new(room_id: &str, thread_root: Option<&str>) -> Option<Self> {
+        RoomId::parse(room_id).ok()?;
+        let thread_root = thread_root.filter(|root| EventId::parse(*root).is_ok()).map(str::to_owned);
+        Some(Self { room_id: room_id.to_owned(), thread_root })
+    }
+}
+
+/// Le lien qui ouvre un salon, et un de ses fils (#1646), porté par une bannière
+/// sous Windows (#683, `toast.rs`) : `fr.gouv.social.alpaga://salon?id=%21abc%3Aserveur`.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn room_link(room_id: &str) -> String {
+pub(crate) fn room_link(room_id: &str, thread_root: Option<&str>) -> String {
     let mut url = Url::parse(&format!("{URL_SCHEME}://salon")).expect("adresse d'Alpaga valide");
     url.query_pairs_mut().append_pair("id", room_id);
+    if let Some(root) = thread_root {
+        url.query_pairs_mut().append_pair("fil", root);
+    }
     url.to_string()
 }
 
@@ -33,13 +57,18 @@ pub(crate) fn is_app_link(url: &Url) -> bool {
     url.scheme() == URL_SCHEME && url.host_str() == Some("ouvrir")
 }
 
-/// Le salon d'un lien de [`room_link`], s'il en est un. N'importe quelle page
+/// Ce qu'ouvre un lien de [`room_link`], s'il en est un. N'importe quelle page
 /// peut ouvrir ce lien : il ne fait qu'ouvrir un salon déjà connu.
-pub(crate) fn room_of_link(url: &Url) -> Option<String> {
-    if url.scheme() != URL_SCHEME || url.host_str() != Some("salon") {
+pub(crate) fn room_of_link(url: &Url) -> Option<OpenRoom> {
+    if !is_room_link(url) {
         return None;
     }
-    url.query_pairs().find(|(key, _)| key == "id").map(|(_, value)| value.into_owned())
+    let value = |name: &str| url.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+    OpenRoom::new(&value("id")?, value("fil").as_deref())
+}
+
+pub(crate) fn is_room_link(url: &Url) -> bool {
+    url.scheme() == URL_SCHEME && url.host_str() == Some("salon")
 }
 
 /// Ce que vaut un lien ouvert par le système.
@@ -77,11 +106,21 @@ mod tests {
     /// Le lien d'un salon (#683) se relit ; le retour de connexion n'en est pas un.
     #[test]
     fn le_lien_d_un_salon_se_relit() {
-        let link = room_link("!abc:agent.tchap.gouv.fr");
-        assert_eq!(link, "fr.gouv.social.alpaga://salon?id=%21abc%3Aagent.tchap.gouv.fr");
-        assert_eq!(room_of_link(&Url::parse(&link).unwrap()).as_deref(), Some("!abc:agent.tchap.gouv.fr"));
-        assert_eq!(room_of_link(&Url::parse("fr.gouv.social.alpaga://sso?state=x").unwrap()), None);
-        assert_eq!(room_of_link(&Url::parse("https://salon?id=!abc:x").unwrap()), None);
+        const SALON: &str = "!abc:exemple.fr";
+        let relu = |link: &str| room_of_link(&Url::parse(link).unwrap());
+        let link = room_link(SALON, None);
+        assert_eq!(link, "fr.gouv.social.alpaga://salon?id=%21abc%3Aexemple.fr");
+        assert_eq!(relu(&link), Some(OpenRoom { room_id: SALON.into(), thread_root: None }));
+        // Une réponse de fil : son fil suit (#1646). Un fil qui n'en est pas un est oublié.
+        let fil = Some("$racine+/=".to_owned());
+        assert_eq!(relu(&room_link(SALON, fil.as_deref())), Some(OpenRoom { room_id: SALON.into(), thread_root: fil }));
+        assert_eq!(
+            relu(&room_link(SALON, Some("racine"))),
+            Some(OpenRoom { room_id: SALON.into(), thread_root: None })
+        );
+        assert_eq!(relu("fr.gouv.social.alpaga://salon?id=abc"), None);
+        assert_eq!(relu("fr.gouv.social.alpaga://sso?state=x"), None);
+        assert_eq!(relu("https://salon?id=!abc:x"), None);
         assert_eq!(check(&Url::parse(&link).unwrap(), None), Link::OtherHost);
         // La bannière d'essai ramène seulement Alpaga.
         assert!(is_app_link(&Url::parse(&app_link()).unwrap()));

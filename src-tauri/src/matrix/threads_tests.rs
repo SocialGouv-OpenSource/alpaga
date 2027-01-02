@@ -1012,3 +1012,84 @@ async fn tous_les_fils_des_canaux_de_l_equipe() {
     assert!(!encore.loading);
     assert_eq!(encore.items.len(), 1);
 }
+
+/// Un lien ne dit pas qu'un message est dans un fil : le message, si (#1646).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn le_fil_d_un_message_vise_par_un_lien() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let sert = async |id: &str, fil: Option<&str>| {
+        let mut message = json!({
+            "type": "m.room.message", "room_id": ROOM, "sender": OTHER, "event_id": id, "origin_server_ts": 100,
+            "content": { "msgtype": "m.text", "body": "Bonjour" },
+        });
+        if let Some(racine) = fil {
+            message["content"]["m.relates_to"] = json!({ "rel_type": "m.thread", "event_id": racine });
+        }
+        Mock::given(method("GET"))
+            .and(path_regex(format!("/event/.*{}$", id.trim_start_matches('$'))))
+            .respond_with(ResponseTemplate::new(200).set_body_json(message))
+            .mount(server.server())
+            .await;
+    };
+    sert("$dans-un-fil", Some("$sa-racine")).await;
+    sert("$dans-le-canal", None).await;
+    let fil = async |id: &str| bench.service.thread_of(ROOM.to_owned(), id.to_owned()).await;
+    assert_eq!(fil("$dans-un-fil").await.unwrap().as_deref(), Some("$sa-racine"));
+    assert_eq!(fil("$dans-le-canal").await.unwrap(), None);
+    assert!(fil("pas un message").await.is_err());
+}
+
+/// Une notification ou un lien mène à un fil dont le premier message n'est pas déchiffré :
+/// le fil s'ouvre quand même, sa racine en tête, et ses réponses se lisent (#1646).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fil_dont_le_premier_message_n_est_pas_dechiffre() {
+    const RACINE: &str = "$racine-chiffree";
+    const REPONSE: &str = "$reponse-chiffree";
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let chiffre = |id: &str, ts: u64| {
+        json!({
+            "type": "m.room.encrypted", "sender": OTHER, "event_id": id, "origin_server_ts": ts, "room_id": ROOM,
+            "content": {
+                "algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "AwgAEnACgAkLmt6qF84IK++J7UDH2Za1YVchHyprqTqsg",
+                "device_id": "APPAREIL", "sender_key": "IlRMeOPX2e0MurIyfWEucYBRVOEEUMrOHqn/8mLqMjA",
+                "session_id": "session",
+            },
+        })
+    };
+    let fil = json!({ "rel_type": "m.thread", "event_id": RACINE });
+    let mut reponse = chiffre(REPONSE, 30);
+    reponse["content"]["m.relates_to"] = fil.clone();
+    let lisible = json!({
+        "type": "m.room.message", "sender": OTHER, "event_id": "$reponse-lisible", "origin_server_ts": 20,
+        "room_id": ROOM, "content": { "msgtype": "m.text", "body": "Réponse", "m.relates_to": fil },
+    });
+    for (id, event) in [(RACINE, chiffre(RACINE, 10)), (REPONSE, reponse.clone())] {
+        Mock::given(method("GET"))
+            .and(path_regex(format!(r"/event/(%24|\$){}$", &id[1..])))
+            .respond_with(ResponseTemplate::new(200).set_body_json(event))
+            .mount(server.server())
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(path_regex(r"/relations/(%24|\$)racine-chiffree$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [reponse, lisible] })))
+        .mount(server.server())
+        .await;
+
+    // Le lien vers la réponse, encore chiffrée, trouve son fil.
+    let trouve = bench.service.thread_of(ROOM.to_owned(), REPONSE.to_owned()).await.unwrap();
+    assert_eq!(trouve.as_deref(), Some(RACINE));
+
+    thread_shown(&bench, RACINE, 3).await;
+    let timeline = bench.service.timeline(ROOM, Some(RACINE)).await.unwrap();
+    let items = timeline.items().await;
+    let shown: Vec<(String, bool)> = items
+        .iter()
+        .filter_map(|item| item.as_event())
+        .map(|event| (event.event_id().unwrap().to_string(), event.content().is_unable_to_decrypt()))
+        .collect();
+    let attendus = [(RACINE, true), ("$reponse-lisible", false), (REPONSE, true)];
+    assert_eq!(shown, attendus.map(|(id, chiffre)| (id.to_owned(), chiffre)));
+}

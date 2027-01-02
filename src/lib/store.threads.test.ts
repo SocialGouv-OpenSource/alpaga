@@ -14,6 +14,8 @@ let channels: Channel[] = [];
 /** Salons demandés pour « Tous les fils ». */
 const demandes: string[][] = [];
 let panne = false;
+/** Le fil de chaque message, comme le moteur le lit. */
+let filDe: Record<string, string> = {};
 /** Choix de suivre un fil, tels que le moteur les garde (#1773). */
 let suivis: ThreadFollow[] = [];
 
@@ -30,6 +32,7 @@ vi.mock("./demo", () => ({
         sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
         roomsSnapshot: async () => ({ teams: [], channels, sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
+        threadOf: async (_roomId: string, eventId: string) => filDe[eventId] ?? null,
         threadsAll: async (roomIds: string[]) => {
           demandes.push(roomIds);
           if (panne) throw new Error("moteur absent");
@@ -57,6 +60,7 @@ const {
   knownThreads,
   markCurrentRead,
   openChannel,
+  openPermalink,
   searchAllThreads,
   selectTeam,
   setChannelUnread,
@@ -122,7 +126,9 @@ describe("fils connus par les canaux ouverts (#517)", () => {
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
-    vi.stubGlobal("document", { hasFocus: () => true });
+    // Le message visé se cherche dans la page : il n’y en a pas ici.
+    vi.stubGlobal("document", { hasFocus: () => true, querySelector: () => null });
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
     channels = [channel()];
     const started = enterDemo();
     await vi.advanceTimersByTimeAsync(2_000);
@@ -195,7 +201,7 @@ describe("fils connus par les canaux ouverts (#517)", () => {
     });
 
     it("la notification ouvre son canal et passe à son équipe : le fil y est, non lu", async () => {
-      events!.openRoom(LOIN);
+      events!.openRoom(LOIN, null);
       await vi.advanceTimersByTimeAsync(0);
       expect(getState()).toMatchObject({ teamId: B, channelId: LOIN, view: "channel" });
       expect(knownThreads(getState(), "mine")).toMatchObject([{ roomId: LOIN, fresh: true, root: { eventId: "$loin" } }]);
@@ -237,6 +243,72 @@ describe("fils connus par les canaux ouverts (#517)", () => {
       panne = false;
       expect(getState().allThreadsLoading).toBe(false);
       expect(threadRoomsMissing(getState(), "all")).toBe(1);
+    });
+
+    const ouvert = { teamId: B, channelId: LOIN, view: "channel", rhs: { kind: "thread", roomId: LOIN, rootId: "$loin" } };
+
+    it("la notification d'une réponse ouvre son fil, à côté de son canal, depuis n'importe quelle vue (#1646)", async () => {
+      events!.openRoom(LOIN, "$loin");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject(ouvert);
+
+      // Le même canal est déjà choisi, mais une autre vue est affichée : le canal revient.
+      setState({ view: "threads", rhs: null });
+      events!.openRoom(LOIN, "$loin");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject(ouvert);
+    });
+
+    it("cliquée avant l'arrivée de la liste, au lancement, elle ouvre aussi le fil (#1646)", async () => {
+      const { teams, channels } = getState();
+      events!.rooms({ teams, channels: channels.filter((c) => c.id !== LOIN), sections: [], sectionOrder: [] });
+      events!.openRoom(LOIN, "$loin");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ channelId: ROOM, rhs: null });
+      events!.rooms({ teams, channels, sections: [], sectionOrder: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject(ouvert);
+    });
+
+    it("d'un canal quitté depuis, ou du compte d'avant, elle n'ouvre rien ; d'une invitation, l'invitation (#1646)", async () => {
+      const { teams, channels } = getState();
+      const loin = channels.find((c) => c.id === LOIN)!;
+      const liste = async (reste: Channel[]) => {
+        events!.rooms({ teams, channels: reste, sections: [], sectionOrder: [] });
+        await vi.advanceTimersByTimeAsync(0);
+      };
+      await liste(channels.filter((c) => c.id !== LOIN));
+      events!.openRoom(LOIN, "$loin");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ channelId: ROOM, rhs: null, modal: null });
+      // Invité de nouveau, le canal ne s'ouvre pas de lui-même.
+      await liste([...channels.filter((c) => c.id !== LOIN), { ...loin, invited: true }]);
+      expect(getState()).toMatchObject({ channelId: ROOM, rhs: null });
+
+      events!.openRoom(LOIN, "$loin");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ channelId: LOIN, rhs: null });
+    });
+
+    it("un lien vers une réponse de fil ouvre le fil ; vers un message du canal, le canal (#1646)", async () => {
+      const lien = async (eventId: string) => {
+        openPermalink({ kind: "room", id: LOIN, eventId }, "");
+        await vi.advanceTimersByTimeAsync(100);
+      };
+      filDe = { "$reponse": "$loin" };
+      await lien("$reponse");
+      expect(getState()).toMatchObject(ouvert);
+      setState({ rhs: null });
+      await lien("$message");
+      expect(getState()).toMatchObject({ channelId: LOIN, view: "channel", rhs: null });
+    });
+
+    it("un autre canal choisi pendant qu'un lien cherche son fil : on y reste (#1646)", async () => {
+      filDe = { "$reponse": "$loin" };
+      openPermalink({ kind: "room", id: LOIN, eventId: "$reponse" }, "");
+      void openChannel(ROOM, true);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(getState()).toMatchObject({ channelId: ROOM, rhs: null });
     });
 
     it("un résultat de recherche ouvre le fil lui-même, dans son équipe", async () => {

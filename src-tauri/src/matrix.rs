@@ -259,6 +259,8 @@ mod wake;
 use session_tasks::SessionTasks;
 
 pub use host::Host;
+#[cfg(not(sans_tauri))]
+pub(crate) use sso::OpenRoom;
 #[cfg(windows)]
 pub(crate) use sso::app_link;
 /// Le lien d'un salon, pour la bannière de Windows (#683, `toast.rs`).
@@ -1040,9 +1042,9 @@ impl MatrixService {
     /// essais, sont dans `sso.rs` (#56).
     pub fn open_url(&self, url: Url) {
         // Clic sur une bannière sous Windows (#683, `toast.rs`) : son salon s'ouvre.
-        if let Some(room_id) = sso::room_of_link(&url) {
-            if RoomId::parse(&room_id).is_ok() {
-                let _ = self.app.emit("open-room", room_id);
+        if sso::is_room_link(&url) {
+            if let Some(open) = sso::room_of_link(&url) {
+                let _ = self.app.emit("open-room", open);
             }
             return;
         }

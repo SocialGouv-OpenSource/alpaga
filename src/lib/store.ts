@@ -806,8 +806,8 @@ export function viewNeighbor(step: -1 | 1) {
   if (next?.attachment) setState({ viewing: { message: next, attachment: next.attachment } });
 }
 let unbind: (() => void) | null = null;
-/** Canal à ouvrir dès que la liste le porte ; `exact` : lui-même, comme pour `openChannel`. */
-let pendingOpen: { id: string; exact: boolean } | null = null;
+/** Canal à ouvrir dès que la liste le porte, et son fil ; `exact` : lui-même, comme pour `openChannel`. */
+let pendingOpen: { id: string; exact: boolean; threadRoot?: string | null } | null = null;
 /** Bureau : un canal est toujours ouvert. Mobile : l’accueil est la liste des canaux. */
 let autoOpen = true;
 
@@ -1954,7 +1954,8 @@ function onRooms(update: RoomsUpdate) {
   const joined = pending && listed.find((c) => (c.id === pending.id || c.aliases.includes(pending.id)) && !c.invited);
   if (joined) {
     pendingOpen = null;
-    void openChannel(joined.id, true, pending.exact);
+    if (pending.threadRoot) void openThreadBesideChannel(joined.id, pending.threadRoot);
+    else void openChannel(joined.id, true, pending.exact);
     return;
   }
   // Le canal ouvert vient d’être remplacé, et l’on est dans la nouvelle version : on y passe.
@@ -2352,20 +2353,26 @@ export function onSyncResuming(reason: SyncResuming | null) {
   syncResumingTimer = window.setTimeout(() => setState({ syncResuming: reason }), SYNC_RESUMING_DELAY);
 }
 
-/** Clic sur une notification : le canal s’ouvre, dès qu’il est connu. */
-function openFromNotification(roomId: string) {
-  // La bannière d’un rappel (#661) mène à son message.
-  const due = dueReminders.get(roomId);
+/**
+ * Clic sur une notification : le canal s’ouvre, dès qu’il est connu. Pour une réponse de fil,
+ * son fil s’ouvre à côté (#1646).
+ */
+function openFromNotification(roomId: string, threadRoot: string | null) {
+  // La bannière d’un rappel (#661) mène à son message. Elle ne porte pas de fil.
+  const due = threadRoot ? undefined : dueReminders.get(roomId);
   if (due) {
     dueReminders.delete(roomId);
     void openReminder(due);
     return;
   }
   // Le canal du message annoncé, même remplacé par une nouvelle version (#1139).
-  if (channelById(state, roomId)) void openChannel(roomId, true, true);
+  if (channelById(state, roomId)) {
+    if (threadRoot) void openThreadBesideChannel(roomId, threadRoot);
+    else void openChannel(roomId, true, true);
+  }
   // L’invitation à une équipe n’est pas une conversation : sa réponse s’ouvre (#1080).
   else if (state.teamInvites.some((t) => t.id === roomId)) openModal("team-invite", roomId);
-  else pendingOpen = { id: roomId, exact: true };
+  else pendingOpen = { id: roomId, exact: true, threadRoot };
 }
 
 // ---------------------------------------------------------------- rappels (#661)
@@ -3893,6 +3900,17 @@ export async function openThread(roomId: string, rootId: string) {
   } catch (e) {
     setTimeline(key, { loading: false, error: errorText(e) });
   }
+}
+
+/**
+ * Un fil visé de l’extérieur (notification, lien) : son canal d’abord, dans son équipe, même si une
+ * autre vue est affichée ; le fil ensuite, à côté.
+ */
+async function openThreadBesideChannel(roomId: string, rootId: string) {
+  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
+  // Quitté depuis, puis proposé de nouveau : l’invitation s’affiche, son fil ne se lit pas.
+  // Un autre canal choisi entre-temps : on y reste (#1555).
+  if (state.channelId === roomId && !channelById(state, roomId)?.invited) await openThread(roomId, rootId);
 }
 
 export function closeRhs() {
@@ -6904,6 +6922,18 @@ export function personName(s: State, userId: string): string {
 }
 
 /**
+ * Lien vers un message : le canal s’ouvre tout de suite, puis le fil si le message en est une
+ * réponse, ce que le lien ne dit pas (#1646). Sans réponse du serveur, le canal suffit.
+ */
+async function goToLinkedMessage(roomId: string, eventId: string) {
+  if (state.channelId !== roomId || state.view !== "channel") await openChannel(roomId, true, true);
+  const inChannel = state.timelines[tlKey(roomId, null)]?.items.some((m) => m.eventId === eventId);
+  const threadRoot = inChannel ? null : await backend.threadOf(roomId, eventId).catch(() => null);
+  // Un autre canal choisi pendant la recherche : on y reste (#1555).
+  if (state.channelId === roomId && state.view === "channel") await goToMessage(roomId, eventId, threadRoot);
+}
+
+/**
  * Lien vers une conversation ou une personne Tchap, cliqué dans un message :
  * il s’ouvre dans Alpaga quand c’est possible, sinon dans Tchap (navigateur).
  */
@@ -6923,7 +6953,7 @@ export function openPermalink(target: Permalink, href: string) {
   const known = [...state.channels, ...state.replaced].find((c) => isPermalinkTo(c, target));
   if (known) {
     // Lien vers un message : le canal s'ouvre sur lui (#614).
-    if (target.eventId) void goToMessage(known.id, target.eventId);
+    if (target.eventId) void goToLinkedMessage(known.id, target.eventId);
     else void openChannel(known.id, true);
     return;
   }
