@@ -252,6 +252,43 @@ for (const avecModificateur of [false, true]) {
   });
 }
 
+test("la ligne ajoutée au bas d'une longue liste se voit tout de suite (#2007)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const lignes = Array.from({ length: 30 }, (_, i) => `- ligne ${i + 1}`);
+  /** Le bas de la ligne du curseur, sous le haut visible de la zone ; et la hauteur visible. */
+  const place = (rang: number) =>
+    saisie(page).evaluate((el, rang) => {
+      const style = getComputedStyle(el);
+      const bas = parseFloat(style.paddingTop) + rang * parseFloat(style.lineHeight);
+      return { bas: bas - el.scrollTop, visible: el.clientHeight, defile: el.scrollTop };
+    }, rang);
+  // Au bout, puis au milieu, quand le curseur est sur la dernière ligne visible.
+  for (const rang of [30, 20]) {
+    await saisie(page).fill(lignes.join("\n"));
+    const fin = lignes.slice(0, rang).join("\n").length;
+    await saisie(page).evaluate((el, [fin, rang]) => {
+      const zone = el as HTMLTextAreaElement;
+      const style = getComputedStyle(zone);
+      zone.setSelectionRange(fin, fin);
+      zone.scrollTop = parseFloat(style.paddingTop) + rang * parseFloat(style.lineHeight) - zone.clientHeight + 2;
+    }, [fin, rang] as const);
+    await page.keyboard.press("Shift+Enter");
+    await expect(saisie(page)).toHaveValue([...lignes.slice(0, rang), "- ", ...lignes.slice(rang)].join("\n"));
+    const { bas, visible } = await place(rang + 1);
+    expect(bas, `ligne ajoutée après la ${rang}e`).toBeLessThanOrEqual(visible + 1);
+  }
+  // Déjà visible : la zone ne bouge pas.
+  await saisie(page).fill(lignes.join("\n"));
+  await saisie(page).evaluate((el, fin) => {
+    const zone = el as HTMLTextAreaElement;
+    zone.setSelectionRange(fin, fin);
+    zone.scrollTop = 100;
+  }, lignes.slice(0, 8).join("\n").length);
+  await page.keyboard.press("Shift+Enter");
+  await expect(saisie(page)).toHaveValue(/\n- ligne 8\n- \n- ligne 9\n/);
+  expect((await place(9)).defile).toBe(100);
+});
+
 test("une liste de suggestions ouverte garde Maj + Entrée (#2007)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await saisie(page).focus();

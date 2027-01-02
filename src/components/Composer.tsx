@@ -117,6 +117,21 @@ let formatOpen = false;
 /** Aucune mention : la même liste à chaque rendu. */
 const NO_MENTIONS: MentionRef[] = [];
 
+/**
+ * Fait défiler la zone de saisie jusqu’au curseur, s’il est sous le bord : le navigateur ne le fait
+ * pas pour un texte que l’app insère. Une copie de la zone mesure la hauteur du texte d’avant.
+ */
+function showCaret(el: HTMLTextAreaElement) {
+  const copy = el.cloneNode() as HTMLTextAreaElement;
+  copy.removeAttribute("id");
+  copy.value = el.value.slice(0, el.selectionEnd);
+  copy.style.cssText = `position: absolute; visibility: hidden; min-height: 0; height: 0; width: ${el.offsetWidth}px`;
+  el.after(copy);
+  const bottom = copy.scrollHeight;
+  copy.remove();
+  if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+}
+
 export function Composer({
   draftKey,
   label,
@@ -410,6 +425,7 @@ export function Composer({
     // Un raccourci juste avant devient son emoji, comme devant un retour à la ligne tapé.
     const found = emoticons && next.start === caret ? emoticonBefore(el.value, caret) : null;
     retype(el, found?.start ?? next.start, next.end, (found?.emoji ?? "") + next.text);
+    showCaret(el);
     if (live && !editing) noteTyping(live, el.value);
     return true;
   };
