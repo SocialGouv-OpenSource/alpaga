@@ -79,6 +79,11 @@ pub(crate) fn telle_que_posee(posees: &[Reaction], cle: &str) -> String {
     posees.iter().find(|r| meme(&r.key, cle)).map_or(cle, |r| &r.key).to_owned()
 }
 
+/// Ce qui se lit d'une réaction : celle d'un autre peut être un long texte.
+fn lisible(cle: &str) -> String {
+    extrait(cle, 24)
+}
+
 /// Le choix d'une réaction, et le message qui la reçoit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChoixDeReaction {
@@ -109,7 +114,9 @@ impl ChoixDeReaction {
         };
         if self.aller.texte.trim().is_empty() {
             let nom = |cle: &str| EMOJIS.iter().find(|e| meme(e.signe, cle)).map_or("", |e| e.nom);
-            let posees = self.posees.iter().map(|r| Proposition { cle: &r.key, nom: nom(&r.key), posee: Some(r) });
+            // On ne se joint pas à un texte qui ne se lit pas en entier ; la sienne se retire.
+            let posees = self.posees.iter().filter(|r| r.mine || lisible(&r.key) == r.key);
+            let posees = posees.map(|r| Proposition { cle: &r.key, nom: nom(&r.key), posee: Some(r) });
             let autres = REACTIONS.iter().map(|cle| proposer(cle, nom(cle))).filter(|p| p.posee.is_none());
             return posees.chain(autres).collect();
         }
@@ -202,8 +209,7 @@ pub(crate) fn dessiner(frame: &mut Frame, choix: &ChoixDeReaction) {
     }
     let choisi = choix.aller.choisi;
     for (i, p) in propositions.iter().enumerate().skip(choisi.saturating_sub(9)).take(10) {
-        // La réaction d'un autre peut être un long texte.
-        let debut = format!("{} {}", if i == choisi { "›" } else { " " }, extrait(p.cle, 24));
+        let debut = format!("{} {}", if i == choisi { "›" } else { " " }, lisible(p.cle));
         let mut ligne = Line::from(vec![Span::raw(debut), Span::raw(format!("  {}", p.nom))]);
         if let Some(posee) = p.posee {
             ligne.push_span(Span::raw(format!("  {}", par_qui(posee))).dim());
@@ -320,6 +326,21 @@ mod tests {
         taper(&mut appli, "+");
         appli.coller(" 🚀 ");
         assert_eq!(appli.touche(KeyCode::Enter.into()), reagir("🚀"));
+    }
+
+    /// Se joindre à une réaction, c'est l'envoyer : elle s'est lue en entier.
+    #[test]
+    fn une_reaction_trop_longue_ne_se_rejoint_pas() {
+        let longue = "d'accord avec tout ce qui précède";
+        let mut appli = choisi("text");
+        recevoir(&mut appli, "text", json!([{ "key": longue, "count": 2 }, { "key": "vu", "count": 1 }]));
+        taper(&mut appli, "+");
+        assert_eq!(proposees(&appli)[..2], ["vu", "👍"]);
+        appli.touche(KeyCode::Esc.into());
+        recevoir(&mut appli, "text", json!([{ "key": longue, "count": 2, "mine": true }]));
+        taper(&mut appli, "+");
+        assert!(ecran(&appli).contains("Entrée : retirer la vôtre"));
+        assert_eq!(appli.touche(KeyCode::Enter.into()), reagir(longue));
     }
 
     #[test]
