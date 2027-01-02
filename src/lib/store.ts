@@ -88,6 +88,7 @@ import type {
   Draft,
   ErrorReports,
   EngineProgress,
+  FoundMessages,
   MacNeeds,
   Member,
   MemberRole,
@@ -166,6 +167,8 @@ export interface SearchFilters {
   before: string | null;
   after: string | null;
   on: string | null;
+  /** Des fichiers, par leur nom ou leur légende, au lieu des messages (#1829). */
+  files: boolean;
 }
 
 export const NO_FILTERS: SearchFilters = {
@@ -177,6 +180,7 @@ export const NO_FILTERS: SearchFilters = {
   before: null,
   after: null,
   on: null,
+  files: false,
 };
 
 export type Modal =
@@ -516,7 +520,7 @@ export interface State {
    * Derniers résultats de l’index de l’appareil (#672), pour les mots et le canal de `key`
    * (`indexKey`) : `searchHits` les ajoute aux messages chargés.
    */
-  indexHits: { key: string; hits: SavedMessage[] } | null;
+  indexHits: ({ key: string } & FoundMessages) | null;
   /**
    * Fichiers des canaux (#671), gardés pour la séance : rouvrir le panneau est immédiat.
    * `loading` : une page d’historique est en train de remonter.
@@ -3771,16 +3775,16 @@ export const INDEX_DELAY = 300;
 let indexTimer: number | undefined;
 let indexTurn = 0;
 
-/** Clé d’une recherche dans l’index : ses mots (sans filtres) et son canal. */
-export const indexKey = (text: string, roomId: string | null) => `${roomId ?? ""}|${text}`;
+/** Clé d’une recherche dans l’index : ses mots (sans filtres), son canal, et « Fichiers » ou non. */
+export const indexKey = (text: string, roomId: string | null, files = false) => `${files ? "fichiers" : ""}|${roomId ?? ""}|${text}`;
 
 /**
  * Recherche dans l’index de l’appareil (#672), quand la frappe se pose : `text`, les mots
  * sans les filtres tapés. La réponse arrivée trop tard pour la frappe en cours est laissée.
  */
-export function askIndex(text: string, roomId: string | null) {
+export function askIndex(text: string, roomId: string | null, files = false) {
   window.clearTimeout(indexTimer);
-  const key = indexKey(text, roomId);
+  const key = indexKey(text, roomId, files);
   if (state.indexHits?.key === key) return;
   const turn = ++indexTurn;
   if (text.trim().length < 2) {
@@ -3788,9 +3792,10 @@ export function askIndex(text: string, roomId: string | null) {
     return;
   }
   indexTimer = window.setTimeout(() => {
-    backend.searchMessages(text, roomId).then(
-      (hits) => {
-        if (turn === indexTurn) setState({ indexHits: { key, hits } });
+    // Un accent collé à part de sa lettre (nom copié depuis un Mac) : d’un seul tenant, comme tapé.
+    backend.searchMessages(text.normalize("NFC"), roomId, files).then(
+      (found) => {
+        if (turn === indexTurn) setState({ indexHits: { key, ...found } });
       },
       // Index indisponible : la recherche garde les messages chargés.
       () => {},
