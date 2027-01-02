@@ -107,14 +107,17 @@ function remember(key: string) {
   for (const listener of listeners) listener();
 }
 
-/** Une réaction rapide ou existante : l’ajoute, ou la retire si elle est déjà la vôtre. */
-export function toggleReaction(roomId: string, threadRoot: string | null, m: Message, key: string) {
+/**
+ * Une réaction rapide ou existante : l’ajoute, ou la retire si elle est déjà la vôtre. Le bouton
+ * qui garde le focus passe à « activé » : sans lui, `say` le dit aux lecteurs d’écran (#1960).
+ */
+export function toggleReaction(roomId: string, threadRoot: string | null, m: Message, key: string, say = false) {
   if (!reactedWith(m, key)) remember(key);
-  react(roomId, threadRoot, m, key);
+  react(roomId, threadRoot, m, key, say);
 }
 
 /** Un emoji choisi dans le sélecteur : l’ajoute ; une réaction déjà mise reste. */
 export function addReaction(roomId: string, threadRoot: string | null, m: Message, key: string) {
   remember(key);
-  if (!reactedWith(m, key)) react(roomId, threadRoot, m, key);
+  if (!reactedWith(m, key)) react(roomId, threadRoot, m, key, true);
 }

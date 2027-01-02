@@ -444,16 +444,7 @@ jobs:
               echo "::error::Il faut un seul .dmg : ${dmg[*]}"
               exit 1
             fi
-            notaire=(--key "$cle" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
-            reponse=$(xcrun notarytool submit "${dmg[0]}" "${notaire[@]}" --wait --timeout 45m --output-format json) || true
-            statut=$(jq -r '.status // empty' <<<"$reponse" || true)
-            if [ "$statut" != Accepted ]; then
-              echo "::error::Apple n'a pas notarisé le .dmg (statut : ${statut:-inconnu})."
-              id=$(jq -r '.id // empty' <<<"$reponse" || true)
-              if [ -n "$id" ]; then xcrun notarytool log "$id" "${notaire[@]}" || true; fi
-              exit 1
-            fi
-            xcrun stapler staple "${dmg[0]}"
+            outils/notariser-dmg.sh "${dmg[0]}"
           fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -920,6 +911,19 @@ jobs:
           path: resultat
           retention-days: 7
 
+  # La même app sur un Mac Apple Silicon (#1648) : les deux essais Mac de ce fichier n'exécutent que
+  # sa moitié Intel. GitHub manque souvent de ces machines : « publication » n'attend donc de cet
+  # essai que l'absence d'échec.
+  essai-apple-silicon:
+    name: Apple Silicon
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    permissions:
+      contents: read # la copie du dépôt et les versions publiées
+    uses: ./.github/workflows/essai-apple-silicon.yml
+    with:
+      artefact: alpaga-macos
+
   # Windows : installation silencieuse du setup NSIS (utilisateur courant), lancement, puis
   # désinstallation.
   essai-windows:
@@ -1010,10 +1014,12 @@ jobs:
   # dépôt, invisible du public tant qu'elle n'est pas publiée. Un seul job la crée ; si ce job
   # échoue, « Re-run failed jobs » ne relance que lui.
   # Windows, Mac et Linux sont indispensables. L'APK n'est joint que si le job « android » a
-  # réussi : signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement.
+  # réussi : signé, puis vérifié. Sinon, la version part sans lui, avec un avertissement. De même
+  # pour l'essai sur Apple Silicon (#1648) : un échec arrête la version ; s'il n'a pas eu lieu, faute
+  # de machine, elle part avec un avertissement.
   publication:
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-windows.result == 'success' && needs.demarrage-linux.result == 'success' && needs.mise-a-jour-windows.result == 'success' && needs.mise-a-jour-mac.result == 'success' && needs.mise-a-jour-linux.result == 'success' && needs.bout-en-bout.result == 'success' }}
-    needs: [windows, macos, linux, android, essai-mac, essai-windows, demarrage-linux, mise-a-jour-windows, mise-a-jour-mac, mise-a-jour-linux, bout-en-bout]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' && needs.essai-mac.result == 'success' && needs.essai-apple-silicon.outputs.echec != 'oui' && needs.essai-windows.result == 'success' && needs.demarrage-linux.result == 'success' && needs.mise-a-jour-windows.result == 'success' && needs.mise-a-jour-mac.result == 'success' && needs.mise-a-jour-linux.result == 'success' && needs.bout-en-bout.result == 'success' }}
+    needs: [windows, macos, linux, android, essai-mac, essai-apple-silicon, essai-windows, demarrage-linux, mise-a-jour-windows, mise-a-jour-mac, mise-a-jour-linux, bout-en-bout]
     runs-on: ubuntu-latest
     # Écrire dans les versions du dépôt : créer la pré-version et y déposer les installateurs. Les
     # artefacts de cette exécution se téléchargent sans ce droit.
@@ -1028,6 +1034,13 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: outils
+
+      - name: L'essai sur Apple Silicon a-t-il eu lieu ?
+        if: needs.essai-apple-silicon.result != 'success'
+        run: |
+          phrase="Cette version n'a pas été essayée sur un Mac Apple Silicon : GitHub n'a pas eu de machine, ou l'a perdue. Une fois la version publiée : gh workflow run essai-apple-silicon.yml -f version=$GITHUB_REF_NAME"
+          echo "::warning title=Apple Silicon non essayé::$phrase"
+          echo "**$phrase**" >> "$GITHUB_STEP_SUMMARY"
 
       # Les installateurs que les jobs précédents de cette exécution ont joints.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

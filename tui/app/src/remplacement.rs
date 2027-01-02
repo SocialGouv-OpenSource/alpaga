@@ -183,12 +183,13 @@ mod tests {
     fn ouvrir_un_message_d_un_canal_sorti_de_la_liste() {
         let mut appli = appli(&liste(json!([autre(), nouveau()]), json!([ancien()])));
         assert_eq!(appli.canal.as_deref(), Some("!autre"));
-        appli.touche(KeyCode::Char('/').into());
+        for touche in [KeyCode::Char('/'), KeyCode::Char('b'), KeyCode::Enter] {
+            appli.touche(touche.into());
+        }
         let trouve = json!({ "roomId": "!ancien", "senderName": "Camille", "body": "budget", "ts": 1 });
-        appli.recevoir(RESULTATS, &json!({ "texte": "", "resultats": [trouve] }).to_string());
+        appli.recevoir(RESULTATS, &json!({ "texte": "b", "resultats": [trouve] }).to_string());
         let resultats = ecran(&appli, 120);
         assert!(resultats.contains("Camille  projet"), "{resultats}");
-        appli.recherche.as_mut().unwrap().texte.clear();
         assert_eq!(
             appli.touche(KeyCode::Enter.into()),
             Some(Action::Ouvrir { room_id: "!ancien".into(), thread_root: None, fermer: vec![] })

@@ -53,13 +53,20 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
     // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
     let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
     let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
-    let [titre, corps, coupure, aide] = Layout::vertical([
+    // Un refus arrivé après coup aussi, sans prendre la place de l'aide (#1949).
+    let tardif = appli.tardifs.phrase().map(|phrase| Line::from(phrase.to_owned().red()));
+    let place_du_tardif = tardif.as_ref().map_or(0, |t| repliees(t, frame.area().width).min(3));
+    let [titre, corps, refus, coupure, aide] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(place_du_tardif),
         Constraint::Length(place),
         Constraint::Length(bas),
     ])
     .areas(frame.area());
+    if let Some(tardif) = tardif {
+        frame.render_widget(Paragraph::new(tardif).wrap(Wrap { trim: false }), refus);
+    }
     if let Some(panne) = panne {
         frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
     }
@@ -120,14 +127,22 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                     appli.vue_epingles.as_ref().map_or("", |vue| appli.aide_des_epingles(vue))
                 }
                 _ if appli.partages.is_some() => {
-                    "Entrée : aller au message   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
+                    "Entrée : aller au message   f : ouvrir   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
                 }
                 _ if appli.mentions.is_some() => {
                     "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
                 }
-                _ if appli.recherche.is_some() => {
-                    "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
-                }
+                _ if appli.recherche.is_some() => match &appli.recherche {
+                    Some(r) if r.portee().is_some() => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   Tab : tous les canaux   ↑ ↓ : choisir   Échap : revenir au canal"
+                    }
+                    Some(r) if r.canal.is_some() => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   Tab : ce canal seul   ↑ ↓ : choisir   Échap : revenir au canal"
+                    }
+                    _ => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
+                    }
+                },
                 Zone::Liste => {
                     "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   / : rechercher   Tab : équipe   ? : toutes les touches   q : quitter"
                 }
@@ -145,7 +160,7 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                     "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : changer de ligne   Ctrl+U : effacer   Échap : retour"
                 }
                 Zone::Canal => {
-                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+G : non lu suivant   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+S : rechercher   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   Ctrl+J : à la ligne   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -169,6 +184,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         fenetre_verification(frame, etape);
     } else if let (Some(transfert), Session::Ready { .. }) = (&appli.transfert, &appli.session) {
         crate::transferer::dessiner(frame, appli, transfert);
+    } else if let (Some(choix), Session::Ready { .. }) = (&appli.reaction, &appli.session) {
+        crate::reactions::dessiner(frame, choix);
     } else if let (Some(aller), Session::Ready { .. }) = (&appli.aller, &appli.session) {
         fenetre_aller(frame, appli, aller);
     } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
@@ -303,6 +320,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
+    ("Ctrl+G", "ouvrir le canal non lu suivant ; Ctrl+T : le canal d’avant"),
     ("/", "rechercher dans les messages"),
     ("p", "parcourir les canaux de l’équipe, en rejoindre un"),
     ("n et N", "nouveau message direct, et nouveau canal"),
@@ -318,8 +336,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("z", "ne pas déranger : une mention ne sonne plus"),
     ("t", "montrer aux autres quand vous écrivez, ou non"),
     ("v et c", "vérifier cette session, et donner la clé de récupération"),
-    ("d", "se déconnecter"),
-    ("q", "quitter la TUI"),
+    ("d et q", "se déconnecter, et quitter la TUI"),
 ];
 
 /// « Joindre un fichier » (Ctrl+F, #937) : la fin du chemin, s'il est long.
@@ -704,9 +721,13 @@ fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
 fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
     let [champ, liste] = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(zone);
     let saisie = Line::from(vec![Span::raw(r.texte.clone()), Span::raw("▏")]);
-    frame.render_widget(Paragraph::new(saisie).block(cadre("Rechercher dans tous les canaux")), champ);
+    let ou = match r.portee() {
+        Some(canal) => format!("Rechercher dans «\u{a0}{}\u{a0}»", nom_du_canal(appli, canal)),
+        None => "Rechercher dans tous les canaux".to_owned(),
+    };
+    frame.render_widget(Paragraph::new(saisie).block(cadre(&ou)), champ);
 
-    let etat = if r.en_cours {
+    let etat = if r.en_cours.is_some() {
         Some("Recherche…".to_owned())
     } else if r.erreur {
         Some("La recherche a échoué. Réessayez avec Entrée.".to_owned())
@@ -726,7 +747,12 @@ fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
         return;
     }
 
-    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
+    let nombre = r.resultats.len();
+    let titre = if r.partiel {
+        format!("Les {nombre} plus récents ; ajoutez un mot pour préciser")
+    } else {
+        format!("{nombre} résultat{}", if nombre > 1 { "s" } else { "" })
+    };
     liste_de_messages(frame, liste, appli, &r.resultats, r.choisi, &titre);
 }
 
@@ -920,6 +946,9 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push("c : clore");
     }
     if message.enregistrable() {
+        if message.attachment.as_ref().is_some_and(|a| crate::ouverture::ouvrable(&a.name)) {
+            touches.push("f : ouvrir le fichier");
+        }
         touches.push("s : télécharger");
     }
     if message.modifiable() {
@@ -933,6 +962,9 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
     }
     touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
+    if message.gardable() {
+        touches.push("+ : autre réaction");
+    }
     touches.join("   ")
 }
 
@@ -997,6 +1029,31 @@ mod tests {
         terminal.draw(|frame| dessiner(frame, appli)).unwrap();
         let cases: Vec<&str> = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
         cases.chunks(120).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
+    }
+
+    /// « f » n'est proposé que pour un fichier qui peut s'ouvrir (#1890).
+    #[test]
+    fn ouvrir_dans_l_aide() {
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        for (nom, ouvrable) in [("note.pdf", true), ("photo.jpg", true), ("note.odt", false)] {
+            let mut appli = Appli::new();
+            appli.session = Session::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                verified: true,
+                keys_missing: false,
+            };
+            appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+            appli.touche(KeyEvent::from(KeyCode::Enter));
+            let timeline = serde_json::json!({"roomId": "!s", "items": [{"id": "f", "eventId": "$f",
+                "kind": "file", "body": nom, "attachment": {"name": nom}}]});
+            appli.recevoir("timeline", &timeline.to_string());
+            appli.touche(KeyEvent::from(KeyCode::Up));
+            let vu = ecran(&appli);
+            assert!(vu.contains("s : télécharger"), "{nom} : {vu}");
+            assert_eq!(vu.contains("f : ouvrir le fichier"), ouvrable, "{nom} : {vu}");
+        }
     }
 
     /// Son message choisi (#932) : les touches, la saisie qui le modifie, la

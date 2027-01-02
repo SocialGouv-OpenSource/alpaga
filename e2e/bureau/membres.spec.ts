@@ -2,7 +2,7 @@
 // personne par l'annuaire ou par son adresse e-mail. Les droits suivent ceux de Tchap : dans la
 // démo, vous êtes administrateur partout, sauf dans « annonces », où vous êtes simple membre.
 import type { Locator, Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { expect, guetter, ouvrirDemo, test } from "../outils";
 
 async function ouvrirCanal(page: Page, nom: string) {
   await page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) }).click();
@@ -99,6 +99,34 @@ test("retirer un membre : après confirmation, il sort de la liste et du compte 
   await expect(sophie).toHaveCount(0);
   await expect(panneau.getByRole("list", { name: "6 membres" })).toBeVisible();
   await expect(compte).toHaveAccessibleName("Membres du canal : 13 membres");
+});
+
+test("au clavier : rôle changé ou membre retiré, le focus reste dans la liste et c'est annoncé (#1918)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await ouvrirCanal(page, "incidents-prod");
+  const panneau = await ouvrirMembres(page);
+  const dits = await guetter(page.locator('.live-region[role="status"]'));
+  const presser = async (nom: string) => {
+    await panneau.getByRole("button", { name: nom, exact: true }).focus();
+    await page.keyboard.press("Enter");
+  };
+
+  await presser("Gérer Karim Benali");
+  await presser("Nommer modérateur");
+  await expect(membre(panneau, "Karim Benali").locator(".role-tag")).toHaveText("Modérateur");
+  await expect(panneau.getByRole("button", { name: "Gérer Karim Benali" })).toBeFocused();
+  await expect.poll(dits).toContainEqual(expect.stringMatching(/Nouveau rôle de Karim Benali\s: modérateur\./));
+
+  await presser("Gérer Sophie Martin");
+  await presser("Retirer du canal");
+  await presser("Confirmer : retirer du canal");
+  await expect(membre(panneau, "Sophie Martin")).toHaveCount(0);
+  // Le voisin prend le focus : on continue sans retraverser la page.
+  await expect(panneau.getByRole("button", { name: /^Gérer / }).and(page.locator(":focus"))).toHaveCount(1);
+  await expect.poll(dits).toContainEqual(expect.stringContaining("Sophie Martin ne fait plus partie du canal."));
 });
 
 test("simple membre du canal : ni rôle à changer, ni personne à retirer, ni invitation (#941)", async ({ page, depart }) => {

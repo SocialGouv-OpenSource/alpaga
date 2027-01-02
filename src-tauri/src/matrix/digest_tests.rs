@@ -2220,6 +2220,8 @@ async fn une_regle_relue_sur_le_serveur_est_annoncee_sans_synchro() {
     let room_id = RoomId::parse(ROOM).unwrap();
     assert_eq!(bench.service.digest_read_exclusion(&client, &room_id).await, Some(DigestExclusion::External));
     let external = json!([{ "roomId": ROOM, "reason": "external" }]);
+    // Pas `PATIENCE` : une relecture de fond annoncerait la règle au bout d'une minute
+    // (`RECHECK_AFTER`), et cacherait que celle-ci ne l'a pas fait.
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         let last = bench.emitted("digest").last().cloned().unwrap_or(Value::Null);

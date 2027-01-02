@@ -13,7 +13,10 @@ on:
       - outils/verifier-latest-json.sh
       - outils/retirer-version*
       - outils/commit-de-version*
+      - outils/version-seule*
+      - outils/ranger-ajouts*
       - outils/version-precedente.sh
+      - outils/notariser-dmg*
       - outils/version-du-profil*
       - outils/veille-mac*
       - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
@@ -103,6 +106,12 @@ jobs:
       - name: Commit de version, cas fabriqués
         run: outils/commit-de-version.essai.sh
 
+      # Ce qu'une PR de version peut changer, et le rangement des ajouts qu'elle porte (#1933).
+      - name: PR de version et ajouts au guide, cas fabriqués
+        run: |
+          outils/version-seule.essai.sh
+          outils/ranger-ajouts.essai.sh
+
       # Dans un petit dépôt fabriqué, avec un faux gh.
       - name: Version du profil relu, cas fabriqués
         run: outils/version-du-profil.essai.sh
@@ -136,6 +145,10 @@ jobs:
 
       - name: Signatures, cas fabriqués
         run: outils/verifier-signatures.essai.sh
+
+      # Avec un faux xcrun : rien ne part chez Apple.
+      - name: Notarisation du .dmg, cas fabriqués
+        run: outils/notariser-dmg.essai.sh
 
       - name: latest.json, cas fabriqués
         run: outils/assembler-latest-json.essai.sh
