@@ -167,6 +167,17 @@ describe("emojiQuery", () => {
     expect(emojiQuery("`a :po", 6)).toBeNull();
     expect(emojiQuery("Bravo :pou ce", 13)).toBeNull();
   });
+
+  it("ni dans une heure écrite avec une espace, ordinaire ou insécable (#2051)", () => {
+    for (const hour of ["14 :30", "14\u00a0:30", "14\u202f:30", "à 9 :05", "14 :30h"]) {
+      expect(emojiQuery(hour, hour.length), hour).toBeNull();
+    }
+    // Un nom en chiffres s’ouvre toujours, sauf juste après un nombre ; un autre nom, partout.
+    const names = { ":100": "100", "Parfait :100": "100", "14\n:100": "100", "J’en veux 2 :po": "po", "2 :+1": "+1", "2 :8ball": "8ball" };
+    for (const [text, query] of Object.entries(names)) {
+      expect(emojiQuery(text, text.length), text).toEqual({ start: text.length - query.length - 1, query });
+    }
+  });
 });
 
 describe("emojiCodeBefore", () => {
@@ -176,6 +187,12 @@ describe("emojiCodeBefore", () => {
     expect(emojiCodeBefore("Bravo :thumbsup:", 16, all)).toEqual({ start: 6, emoji: expect.objectContaining({ unicode: "👍" }) });
     expect(emojiCodeBefore(":+1:", 4, all)?.emoji.unicode).toBe("👍");
     expect(emojiCodeBefore(":HEART:", 7, all)?.emoji.unicode).toBe("❤️");
+  });
+
+  it("un code en chiffres tapé en entier, même après un nombre (#2051)", () => {
+    const hundred = buildEmoji([{ group: 8, hexcode: "1F4AF", label: "cent points", order: 1, unicode: "💯" }], { "1F4AF": "100" }, { "1": ["1F4AF"] });
+    expect(emojiCodeBefore("Bravo :100:", 11, hundred)?.emoji.unicode).toBe("💯");
+    expect(emojiCodeBefore("20 :100:", 8, hundred)?.emoji.unicode).toBe("💯");
   });
 
   it("rien pour un code inconnu, collé à un mot ou dans du code", () => {
