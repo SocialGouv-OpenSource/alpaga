@@ -48,3 +48,27 @@ test("/date : « hier » va au premier message, une date incomprise est dite (#9
   await saisie(page).press("Enter");
   await expect(page.getByRole("dialog", { name: "Aller à une date" })).toBeVisible();
 });
+
+test("une date à venir est refusée avec sa raison, au bouton comme avec Entrée (#1985)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).fill("/date ");
+  await saisie(page).press("Enter");
+  const fenetre = page.getByRole("dialog", { name: "Aller à une date" });
+  const champ = fenetre.getByLabel("Une autre date");
+  const refus = fenetre.getByRole("alert");
+  await champ.fill("2096-01-02");
+  await champ.press("Enter");
+  await expect(refus).toHaveText("Choisissez la date d’aujourd’hui ou une date passée.");
+  await expect(champ).toHaveAccessibleDescription("Choisissez la date d’aujourd’hui ou une date passée.");
+
+  // Un champ corrigé n'est plus en faute ; vidé, il l'est au bouton.
+  await champ.fill("");
+  await expect(refus).toHaveCount(0);
+  await fenetre.getByRole("button", { name: "Y aller" }).press("Enter");
+  await expect(refus).toBeVisible();
+
+  await champ.fill("2020-01-02");
+  await champ.press("Enter");
+  await expect(fenetre).toBeHidden();
+  await expect(premier(page)).toBeFocused();
+});

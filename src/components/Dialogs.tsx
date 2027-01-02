@@ -2954,14 +2954,81 @@ function localInput(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * Un moment choisi, et son bouton : un rappel, un envoi, une date. Un moment refusé se dit sous le
+ * champ, annoncé et relié à lui ; le bouton n’est jamais grisé sans explication (#1985).
+ */
+function MomentForm({
+  type,
+  label,
+  action,
+  start,
+  bounds,
+  accepts,
+  refusal,
+  onChoose,
+}: {
+  type: "datetime-local" | "date";
+  label: string;
+  action: string;
+  start: () => string;
+  bounds: { min?: string; max?: string };
+  accepts: (at: number) => boolean;
+  refusal: string;
+  onChoose: (at: number) => void;
+}) {
+  const [value, setValue] = useState(start);
+  // Combien de refus de suite : chacun s’annonce, même le même.
+  const [refusals, setRefusals] = useState(0);
+  const id = useId();
+  return (
+    <>
+      <label className="label" htmlFor={`${id}-at`}>
+        {label}
+      </label>
+      <form
+        className="remind-custom"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          const at = new Date(type === "date" ? `${value}T00:00` : value).getTime();
+          if (Number.isFinite(at) && accepts(at)) onChoose(at);
+          else setRefusals((n) => n + 1);
+        }}
+      >
+        <input
+          id={`${id}-at`}
+          className="field"
+          type={type}
+          autoComplete="off"
+          value={value}
+          {...bounds}
+          aria-invalid={refusals > 0 || undefined}
+          aria-describedby={refusals > 0 ? `${id}-error` : undefined}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setRefusals(0);
+          }}
+        />
+        <button type="submit" className="btn btn-primary">
+          {action}
+        </button>
+        {refusals > 0 && (
+          <p key={refusals} id={`${id}-error`} className="row-error" role="alert">
+            {refusal}
+          </p>
+        )}
+      </form>
+    </>
+  );
+}
+
+const TO_COME = "Choisissez une heure à venir.";
+
 /** « Me le rappeler » : l’heure, d’un clic, ou une heure choisie. */
 function RemindDialog() {
   const target = useStore((s) => s.remindTarget);
-  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
-  const id = useId();
   if (!target) return null;
-  const chosen = new Date(custom).getTime();
-  const valid = Number.isFinite(chosen) && chosen > Date.now();
   return (
     <Overlay label="Me le rappeler" top={56}>
       <div className="dialog">
@@ -2983,23 +3050,16 @@ function RemindDialog() {
               </button>
             ))}
           </div>
-          <label className="label" htmlFor={`${id}-at`}>
-            Une autre heure
-          </label>
-          <div className="remind-custom">
-            <input
-              id={`${id}-at`}
-              className="field"
-              type="datetime-local"
-              autoComplete="off"
-              value={custom}
-              min={localInput(Date.now())}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void addReminder(chosen)}>
-              Programmer
-            </button>
-          </div>
+          <MomentForm
+            type="datetime-local"
+            label="Une autre heure"
+            action="Programmer"
+            start={() => localInput(Date.now() + 60 * 60_000)}
+            bounds={{ min: localInput(Date.now()) }}
+            accepts={(at) => at > Date.now()}
+            refusal={TO_COME}
+            onChoose={(at) => void addReminder(at)}
+          />
         </div>
       </div>
     </Overlay>
@@ -3010,11 +3070,7 @@ function RemindDialog() {
 
 /** « Envoyer plus tard » : l’heure, d’un clic, ou une heure choisie. C’est l’app qui envoie, et elle le dit. */
 function SendLaterDialog() {
-  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
-  const id = useId();
   const [tomorrow, monday] = [tomorrowAtNine(), mondayAtNine()];
-  const chosen = new Date(custom).getTime();
-  const valid = Number.isFinite(chosen) && chosen > Date.now();
   return (
     <Overlay label="Envoyer plus tard" top={56}>
       <div className="dialog">
@@ -3037,23 +3093,16 @@ function SendLaterDialog() {
               </button>
             )}
           </div>
-          <label className="label" htmlFor={`${id}-at`}>
-            Une autre heure
-          </label>
-          <div className="remind-custom">
-            <input
-              id={`${id}-at`}
-              className="field"
-              type="datetime-local"
-              autoComplete="off"
-              value={custom}
-              min={localInput(Date.now())}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void scheduleMessage(chosen)}>
-              Programmer
-            </button>
-          </div>
+          <MomentForm
+            type="datetime-local"
+            label="Une autre heure"
+            action="Programmer"
+            start={() => localInput(Date.now() + 60 * 60_000)}
+            bounds={{ min: localInput(Date.now()) }}
+            accepts={(at) => at > Date.now()}
+            refusal={TO_COME}
+            onChoose={(at) => void scheduleMessage(at)}
+          />
         </div>
       </div>
     </Overlay>
@@ -3178,15 +3227,11 @@ function localDay(ts: number): string {
 function GoToDateDialog() {
   const roomId = useStore((s) => s.modalRoom);
   const channel = useStore((s) => channelById(s, s.modalRoom));
-  const [custom, setCustom] = useState(() => localDay(Date.now()));
-  const id = useId();
   if (!roomId) return null;
   const go = (day: number) => {
     closeModal();
     void goToDate(roomId, day).then((failure) => failure && notify(failure));
   };
-  const chosen = new Date(`${custom}T00:00`).getTime();
-  const valid = Number.isFinite(chosen) && chosen <= Date.now();
   return (
     <Overlay label="Aller à une date" top={56}>
       <div className="dialog">
@@ -3208,29 +3253,16 @@ function GoToDateDialog() {
               </button>
             ))}
           </div>
-          <label className="label" htmlFor={`${id}-day`}>
-            Une autre date
-          </label>
-          <form
-            className="remind-custom"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (valid) go(chosen);
-            }}
-          >
-            <input
-              id={`${id}-day`}
-              className="field"
-              type="date"
-              autoComplete="off"
-              value={custom}
-              max={localDay(Date.now())}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-            <button type="submit" className="btn btn-primary" disabled={!valid}>
-              Y aller
-            </button>
-          </form>
+          <MomentForm
+            type="date"
+            label="Une autre date"
+            action="Y aller"
+            start={() => localDay(Date.now())}
+            bounds={{ max: localDay(Date.now()) }}
+            accepts={(day) => day <= Date.now()}
+            refusal="Choisissez la date d’aujourd’hui ou une date passée."
+            onChoose={go}
+          />
         </div>
       </div>
     </Overlay>
