@@ -133,6 +133,25 @@ mod tests {
         }
     }
 
+    /// Un collage mis en forme (#1775) : la page en écrit le Markdown, éprouvé de son côté par
+    /// `richPaste.test.ts`, et le moteur en fait le HTML envoyé, avec d'autres règles. Le texte et
+    /// les adresses des liens restent ceux du collage.
+    #[test]
+    fn un_collage_mis_en_forme_s_envoie_tel_quel() {
+        let json: serde_json::Value = serde_json::from_str(include_str!("../../../src/lib/collages.json")).unwrap();
+        let examples = json["exemples"].as_array().unwrap();
+        assert!(examples.len() > 8);
+        for example in examples {
+            let case = example["cas"].as_str().unwrap();
+            let content = TextMessageEventContent::markdown(example["markdown"].as_str().unwrap());
+            let html = content.formatted.as_ref().map(|html| html.body.clone()).unwrap_or_default();
+            let links: Vec<_> = html.split("href=\"").skip(1).map(|rest| rest.split('"').next().unwrap()).collect();
+            let expected: Vec<_> = example["liens"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
+            assert_eq!(links, expected, "{case} : {html}");
+            assert_eq!(shown(content), example["texte"].as_str().unwrap(), "{case} : {html}");
+        }
+    }
+
     #[test]
     fn texte_d_un_html_recu() {
         // Dans un bloc de code, une étoile est une étoile.

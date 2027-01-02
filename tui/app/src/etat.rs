@@ -2787,8 +2787,8 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
         Action::Rechercher(texte) => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                let reponse = match service.search_messages(texte.clone(), None).await {
-                    Ok(resultats) => serde_json::json!({ "texte": texte, "resultats": resultats }),
+                let reponse = match service.search_messages(texte.clone(), None, false).await {
+                    Ok(found) => serde_json::json!({ "texte": texte, "resultats": found.hits }),
                     Err(e) => {
                         tracing::warn!("recherche : {e:#}");
                         serde_json::json!({ "texte": texte, "erreur": true })

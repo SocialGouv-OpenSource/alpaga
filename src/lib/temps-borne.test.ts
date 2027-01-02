@@ -57,6 +57,7 @@ describe("temps de calcul borné", () => {
     ["nom sans organisation", withoutOrganisation],
     ["nom d'une mention", mentionLabel],
     ["premier lien", (t) => firstLink(`https://exemple.fr/${t}`)],
+    ["premier lien, derrière un texte", (t) => firstLink(t)],
     ["lien d'un service", (t) => suiteLink(`https://docs.numerique.gouv.fr/${t}`)],
     ["fin de phrase", (t) => trimEndOf(t, /[.\s]/)],
   ])(
