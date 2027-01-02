@@ -52,6 +52,7 @@ import type { Channel, DigestEntry, Person } from "../lib/types";
 import { CallBanner } from "./CallBanner";
 import { TopicLine, TopicPanel } from "./ChannelTopic";
 import { Composer } from "./Composer";
+import { DirectIntro } from "./DirectIntro";
 import { ErrorReportsNotice } from "./ErrorReports";
 import { ReplacedBanner } from "./ReplacedBanner";
 import {
@@ -887,7 +888,6 @@ function MembersButton({ count }: { count: number }) {
  * qu’au premier message, que le moteur envoie en la créant.
  */
 function DirectDraftView({ person }: { person: Person }) {
-  const sending = useStore((s) => s.directSending);
   const key = directKey(person.userId ?? person.name);
   return (
     <>
@@ -906,17 +906,7 @@ function DirectDraftView({ person }: { person: Person }) {
       </header>
       <SessionBanner />
       <BottomScroller resetKey={key} onNearTop={() => {}}>
-        <div className="intro">
-          <div style={{ marginBottom: 12 }}>
-            <Avatar id={person.userId ?? person.name} name={person.name} size={56} avatar={person.avatar} />
-          </div>
-          <div className="intro-title">Conversation avec {isolated(person.name)}</div>
-          <p>
-            {sending
-              ? "Création de la conversation…"
-              : sentence`Votre premier message crée la conversation : elle sera chiffrée, et ${person.name} recevra une invitation.`}
-          </p>
-        </div>
+        <DirectIntro person={person} />
       </BottomScroller>
       <Composer
         draftKey={key}
