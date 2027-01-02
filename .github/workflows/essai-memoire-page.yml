@@ -1,0 +1,50 @@
+# Branche jetable, jamais fusionnée (#1489) : la mémoire de la page sur Mac, selon la taille des images reçues.
+# Une poussée, un lancement, un seul Mac à la fois. Aucun secret, aucun artefact, aucun compte.
+name: Essai de la mémoire de la page (Mac)
+
+on:
+  push:
+    branches: [gary/desktop-1489-essai-images]
+
+permissions: {}
+
+concurrency:
+  group: essai-memoire-page
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Mémoire de la page
+    runs-on: macos-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: La page et l'app qui la montre
+        run: |
+          D=outils/essai-memoire-page
+          npm ci
+          npm run build
+          mkdir -p dist/photos outil
+          swiftc -O -o outil/images $D/images.swift
+          swiftc -O -o outil/mesurer $D/mesurer.swift
+          outil/images dist/photos
+          du -ch dist/photos/*-apercu.jpg | tail -1; du -ch dist/photos/*-capture.jpg | tail -1; du -ch dist/photos/*-entiere.jpg | tail -1
+      - name: Mesurer
+        run: |
+          D=outils/essai-memoire-page
+          sw_vers; uname -m
+          python3 $D/servir.py dist 4197 &
+          sleep 2
+          rate=0
+          # Trois ordres : chaque taille passe une fois en premier, au milieu et en dernier.
+          for t in apercu capture entiere  capture entiere apercu  entiere apercu capture; do
+            outil/mesurer "http://127.0.0.1:4197/?charge&images=$t" photos 2 1 60 $D/gestes.js || rate=1
+          done
+          exit $rate

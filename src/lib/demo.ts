@@ -484,8 +484,42 @@ function demoSections(): Section[] {
 const ATLAS = ["!atlas:demo"];
 const DEV = ["!dev:demo"];
 
+/** Branche jetable (#1489) : `?charge`, un compte chargé, pour mesurer la mémoire de la page. */
+export const CHARGE = typeof location !== "undefined" && new URLSearchParams(location.search).has("charge");
+/** Ce que la page reçoit d’une image du canal : `apercu`, `capture` ou `entiere`. */
+const TAILLE = (typeof location !== "undefined" && new URLSearchParams(location.search).get("images")) || "apercu";
+const CHARGE_CANAUX = 130;
+const PHRASE =
+  "Le compte rendu de la réunion est prêt : relisez-le avant jeudi, puis dites-moi si le calendrier de la bascule convient à votre équipe. ";
+
+function chargeMessages(room: string, count: number, images = false): Message[] {
+  const people = Object.keys(PEOPLE);
+  return Array.from({ length: count }, (_, i) => {
+    const id = `${room}-${i}`;
+    const base = {
+      ...message(id, people[(i * 7) % people.length], "08:00", `${i}. ${PHRASE.repeat(1 + (i % 4))}`, i % 9 ? [] : [["👍", 3], ["🎉", 2]]),
+      ts: todayAt("08:00") - (count - i) * 240_000,
+      sender: `@personne${(i * 7) % 60}:demo`,
+      senderName: `Personne Fictive ${(i * 7) % 60}`,
+      senderAvatar: `mxc://charge/${(i * 7) % 60}`,
+    } as Message;
+    if (!images) return base;
+    return { ...base, kind: "image", attachment: { name: `photo-${i}.jpg`, size: 3_000_000, mimetype: "image/jpeg", width: 4032, height: 3024 } } as Message;
+  });
+}
+
+function chargeChannels(): Channel[] {
+  return Array.from({ length: CHARGE_CANAUX }, (_, i) =>
+    channel({ id: `c${i}`, teamIds: DN, name: `canal-${String(i).padStart(3, "0")}`, kind: "team", topic: "Canal fictif", memberCount: 40 }),
+  ).concat(
+    channel({ id: "long", teamIds: DN, name: "historique-long", kind: "team", topic: "Mille messages", memberCount: 40 }),
+    channel({ id: "photos", teamIds: DN, name: "photos", kind: "team", topic: "Quarante photos", memberCount: 40 }),
+  );
+}
+
 function joinedChannels(): Channel[] {
   return [
+    ...(CHARGE ? chargeChannels() : []),
     channel({ id: "produit", teamIds: DN, name: "équipe-produit", kind: "invite", favourite: true, unread: true, mentions: 2, unreadThreads: ["$p1"], topic: "Roadmap, démos et arbitrages produit", memberCount: 9 }),
     channel({ id: "migration", teamIds: DN, name: "migration-tchap", kind: "team", section: MIGRATION, topic: "Bascule Mattermost → Tchap : planning, questions, entraide", memberCount: 42, callParticipants: 3 }),
     channel({ id: "support", teamIds: DN, name: "support-utilisateurs", kind: "team", section: MIGRATION, unread: true, topic: "Questions des agents sur leurs outils", memberCount: 64 }),
@@ -1370,6 +1404,13 @@ export function createDemoBackend(): Backend {
   /** Personnes ignorées par le compte de démo (#783). */
   const ignoredUsers = new Set<string>();
   const messages = withDemoReaders(seedMessages());
+  /** Messages chargés d’un canal de `?charge` : 50 à l’ouverture, 50 de plus par page. */
+  const shown: Record<string, number> = {};
+  if (CHARGE) {
+    for (let i = 0; i < CHARGE_CANAUX; i++) messages[`c${i}`] = chargeMessages(`c${i}`, 50);
+    messages.long = chargeMessages("long", 1000);
+    messages.photos = chargeMessages("photos", 40, true);
+  }
   if (UNVERIFIED) {
     messages.general.push({
       ...message("g-utd", "kb", "08:50", "Message chiffré : la clé n’est pas encore disponible sur cet appareil."),
@@ -1380,6 +1421,7 @@ export function createDemoBackend(): Backend {
   const groupKey = (userIds: string[]) => [...userIds].sort((a, b) => a.localeCompare(b)).join(" ");
   /** Les personnes de chaque conversation à plusieurs (#1777), dans l’ordre de leurs identifiants. */
   const groups: Record<string, string> = { "dm-grp": "@lp:demo @sm:demo" };
+  if (CHARGE) replies["$c0-49"] = chargeMessages("fil", 100);
   // Dernière position lue de chaque canal, comme le moteur (#366) : ici, le premier message
   // qui la suit. Elle ne bouge pas pendant la visite, et passe après le dernier message
   // quand on quitte le canal.
@@ -1670,11 +1712,28 @@ export function createDemoBackend(): Backend {
   function emitTimeline(roomId: string, threadRoot: string | null) {
     const items = threadRoot
       ? [findRoot(roomId, threadRoot), ...(replies[threadRoot] ?? [])].filter((m): m is Message => !!m)
-      : (messages[roomId] ?? []).map((m) => ({ ...m, thread: threadInfo(m.eventId) }));
+      : (messages[roomId] ?? []).slice(-(shown[roomId] ?? 50)).map((m) => ({ ...m, thread: threadInfo(m.eventId) }));
+    const atStart = !CHARGE || !!threadRoot || (messages[roomId] ?? []).length <= (shown[roomId] ?? 50);
     // Canal seulement : le premier message après la dernière position lue (#366).
     const from = threadRoot ? undefined : firstNew[roomId];
     const readMarker = from ? (items.find((m) => m.eventId === from)?.id ?? null) : null;
-    handlers?.timeline({ roomId, threadRoot, items: items.map((m) => ({ ...m })), atStart: true, readMarker });
+    handlers?.timeline({ roomId, threadRoot, items: CHARGE ? structuredClone(items) : items.map((m) => ({ ...m })), atStart, readMarker });
+  }
+
+  // Branche jetable (#1489) : un message de plus dans #historique-long. Tout est prêt et copié,
+  // comme ce qui arrive du moteur, avant que l’essai ne chronomètre l’appel.
+  if (CHARGE) {
+    let arrived = 0;
+    (window as unknown as { __arrivee: () => () => string }).__arrivee = () => {
+      const m = { ...message(`arrive-${arrived++}`, "kb", "09:00", PHRASE), ts: Date.now() };
+      messages.long.push(m);
+      shown.long += 1;
+      const items = structuredClone(messages.long.slice(-shown.long).map((x) => ({ ...x, thread: threadInfo(x.eventId) })));
+      return () => {
+        handlers?.timeline({ roomId: "long", threadRoot: null, items, atStart: true, readMarker: null });
+        return m.id;
+      };
+    };
   }
 
   function findMessage(roomId: string, eventId: string): Message | undefined {
@@ -1701,7 +1760,9 @@ export function createDemoBackend(): Backend {
   return {
     mode: "demo",
     avatarSrc: (mxc) =>
-      photos.get(mxc) ?? (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
+      photos.get(mxc) ??
+      (mxc.startsWith("mxc://charge/") ? `/photos/a-${mxc.slice("mxc://charge/".length)}.png` : null) ??
+      (mxc.startsWith("mxc://demo/") ? demoAvatar(mxc.slice("mxc://demo/".length)) : null),
     previewSrc: () => null,
     // La démo ne contacte aucun site. `?apercus` dans l’adresse (essais, maquettes) : tout lien
     // écrit reçoit un aperçu inventé, comme si le moteur avait lu sa page (#939).
@@ -1709,10 +1770,13 @@ export function createDemoBackend(): Backend {
       typeof location !== "undefined" && new URLSearchParams(location.search).has("apercus")
         ? { url, title: "Plan de migration vers Tchap", description: "Calendrier, étapes et questions fréquentes.", image: null }
         : null,
-    mediaSrc: (eventId) => (eventId === "$s1" ? demoPlan() : (demoSent[eventId]?.url ?? null)),
+    mediaSrc: (eventId, full) =>
+      /^\$photos-/.test(eventId)
+        ? `/photos/${Number(eventId.slice("$photos-".length)) % 20}-${full ? "entiere" : TAILLE}.jpg`
+        : (eventId === "$s1" ? demoPlan() : (demoSent[eventId]?.url ?? null)),
     mediaScan: (eventId) =>
       new Promise((resolve, reject) => {
-        const scan = DEMO_SCANS[eventId];
+        const scan = eventId.startsWith("$photos-") ? (["clean", 50] as [MediaVerdict, number]) : DEMO_SCANS[eventId];
         if (!scan) reject(new Error("pièce jointe inconnue"));
         else setTimeout(() => resolve(scan[0]), scan[1]);
       }),
@@ -1852,9 +1916,16 @@ export function createDemoBackend(): Backend {
     },
     // Quitter un canal : tout y est lu (#366).
     timelineClose: async (roomId, threadRoot) => {
+      // Le moteur, lui, rouvre un canal sur ses derniers messages.
+      if (!threadRoot) delete shown[roomId];
       if (!threadRoot) delete firstNew[roomId];
     },
-    timelinePaginate: async () => true,
+    timelinePaginate: async (roomId, threadRoot) => {
+      if (!CHARGE || threadRoot) return true;
+      shown[roomId] = (shown[roomId] ?? 50) + 50;
+      emitTimeline(roomId, null);
+      return (messages[roomId] ?? []).length <= shown[roomId];
+    },
     // Tout l’historique de la démo est chargé : le message visé y est déjà (#614).
     timelineFocus: async () => {},
     // Aller à une date (#968) : le premier message du canal à partir de cet instant.
