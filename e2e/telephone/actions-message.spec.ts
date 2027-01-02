@@ -92,6 +92,68 @@ test("appui long, « Copier le texte » : le message part au presse-papiers tel 
   else await expect(page.locator(".toast")).toHaveText("Texte copié.");
 });
 
+/** Un double clic sur `mot` : ce qu'il sélectionne dans la page. */
+async function selectionner(page: Page, zone: Locator, mot: string) {
+  await page.evaluate(() => getSelection()?.removeAllRanges());
+  const point = await zone.evaluate((el, mot) => {
+    const textes = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = textes.nextNode(); n; n = textes.nextNode()) {
+      const debut = n.textContent?.indexOf(mot) ?? -1;
+      if (debut < 0) continue;
+      const etendue = document.createRange();
+      etendue.setStart(n, debut);
+      etendue.setEnd(n, debut + mot.length);
+      const { x, y, width, height } = etendue.getBoundingClientRect();
+      return { x: x + width / 2, y: y + height / 2 };
+    }
+    throw new Error(`« ${mot} » introuvable`);
+  }, mot);
+  await page.mouse.dblclick(point.x, point.y);
+  return page.evaluate(() => getSelection()?.toString().trim() ?? "");
+}
+
+test("« Sélectionner du texte… » : le message en entier, où un mot se sélectionne (#2041)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "général");
+  const envoye = await envoyer(canal, "Dossier 48213\nVoir [la procédure](https://exemple.fr/p) avant **jeudi**.", "Dossier 48213");
+  // Dans la conversation, le doigt ouvre les actions : rien ne s'y sélectionne.
+  expect(await selectionner(page, envoye.locator(".md"), "48213")).toBe("");
+
+  const actions = await parAppuiLong(page, envoye);
+  await actions.getByRole("button", { name: "Sélectionner du texte…" }).tap();
+  const texte = page.getByRole("dialog", { name: "Texte du message" });
+  await expect(texte).toBeVisible();
+  const zone = texte.locator(".m-sheet-text");
+  await expect(zone).toBeFocused();
+  // Ses deux lignes, et sa mise en forme.
+  expect((await zone.innerText()).trim()).toBe("Dossier 48213\nVoir la procédure avant jeudi.");
+  await expect(zone.locator("strong")).toHaveText("jeudi");
+  expect(await selectionner(page, zone, "48213")).toBe("48213");
+  // Le texte d'un lien aussi, sans l'ouvrir.
+  expect(await selectionner(page, zone, "procédure")).toBe("procédure");
+  await expect(texte).toBeVisible();
+
+  await texte.getByRole("button", { name: "Fermer" }).tap();
+  await expect(texte).toBeHidden();
+  // Rouvertes, les actions reviennent.
+  await expect((await parAppuiLong(page, envoye)).getByRole("button", { name: "Copier le texte" })).toBeVisible();
+});
+
+test("« Sélectionner du texte… » : un texte masqué le reste, et ne se sélectionne pas (#2041)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const canal = await ouvrirCanal(page, "migration-tchap");
+  const actions = await parBouton(page, message(canal, "Solution du quiz"));
+  await actions.getByRole("button", { name: "Sélectionner du texte…" }).tap();
+  const zone = page.getByRole("dialog", { name: "Texte du message" }).locator(".m-sheet-text");
+  const masque = zone.getByRole("button", { name: /^Texte masqué/ });
+  await expect(masque).toBeVisible();
+  await expect(masque).toHaveCSS("-webkit-user-select", "none");
+  // Affiché, il se sélectionne comme le reste.
+  await masque.tap();
+  await expect(masque).toHaveCount(0);
+  expect(await selectionner(page, zone, "janvier")).toBe("janvier");
+});
+
 test("« Copier le lien » : le lien du message part au presse-papiers, pas celui du canal (#958)", async ({ page, depart }) => {
   await noterLesCopies(page);
   await ouvrirDemo(page, depart);

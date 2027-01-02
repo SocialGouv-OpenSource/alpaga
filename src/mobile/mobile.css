@@ -1507,6 +1507,31 @@ html.mobile .m-sheet-picker .emoji-picker {
   -webkit-user-select: text;
   user-select: text;
 }
+/* Texte d’un message, à sélectionner au doigt (#2041) : ici, la sélection et le menu du système
+   reviennent. Les liens laissent passer le doigt : sinon, l’appui long viserait le lien, pas
+   son texte. Un texte masqué ne se sélectionne qu’affiché. */
+.m-sheet-text {
+  padding: 4px 12px 14px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.m-sheet-text:focus {
+  outline: none;
+}
+.m-sheet-text,
+html.mobile .m-sheet-text .md a {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+.m-sheet-text a {
+  pointer-events: none;
+}
+.m-sheet-text .spoiler:not(.shown),
+.m-sheet-text .md-code-tools {
+  -webkit-user-select: none;
+  user-select: none;
+}
 .m-sheet-item {
   display: flex;
   align-items: center;
