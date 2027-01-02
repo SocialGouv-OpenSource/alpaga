@@ -3,7 +3,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
-import { focusBeforeRemoval, focusComposer, focusIsLost, usePanelFocus } from "../lib/focus";
+import { focusBeforeRemoval, focusComposer, focusEntryBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
 import { formatSize, UNSCANNED } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
@@ -713,7 +713,7 @@ function ScheduledPanel() {
               const channel = channelById(getState(), m.roomId);
               const late = m.fate !== "waiting" && !onItsWay(m);
               return (
-                <div key={m.key} role="listitem" className="scheduled">
+                <div key={m.key} role="listitem" className="scheduled" tabIndex={-1}>
                   <div className="result-where">
                     {channel ? channelName(channel) : isolated(m.roomName)}
                     {m.threadRoot ? " · dans un fil" : ""}
@@ -726,7 +726,7 @@ function ScheduledPanel() {
                         [
                           "Envoyer maintenant",
                           // Une question s’ouvre : le focus reviendra ici.
-                          (el: HTMLElement) => sendScheduledNow(m) || focusBeforeRemoval(el),
+                          (el: HTMLElement) => sendScheduledNow(m) || focusEntryBeforeRemoval(el),
                         ],
                         [
                           "Modifier",
@@ -736,7 +736,7 @@ function ScheduledPanel() {
                         [
                           "Supprimer",
                           (el: HTMLElement) => {
-                            focusBeforeRemoval(el);
+                            focusEntryBeforeRemoval(el);
                             void removeScheduled(m.key);
                           },
                         ],
