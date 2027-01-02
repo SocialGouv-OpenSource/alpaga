@@ -86,7 +86,7 @@ impl EpinglesConnus {
 
 /// Le contenu d'un épinglé, sur une ligne : son texte, ou ce qu'il est.
 fn contenu(message: &Message) -> String {
-    let texte = message.body.clone();
+    let texte = message.texte_lisible(false);
     match message.kind.as_str() {
         "utd" => "Message chiffré, pas encore lisible sur cette session".into(),
         "redacted" => "Message supprimé".into(),

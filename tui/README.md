@@ -152,15 +152,23 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
+### La mise en forme
+
+Le gras, l'italique, les titres, les listes, les citations, le code et les tableaux d'un message s'affichent mis en forme. Un lien posé sur un mot est souligné : `o` montre son adresse avant de l'ouvrir. Un passage masqué par son auteur s'écrit « [masqué] », avec sa raison s'il en a donné une ; choisissez le message avec ↑ ↓ pour le lire.
+
 ### Être prévenu d'une mention
 
 Une mention fait sonner le terminal, et le titre de la fenêtre compte celles que vous n'avez pas lues. iTerm2, WezTerm, Ghostty, kitty et foot affichent aussi une notification du système : qui vous mentionne et dans quel canal, jamais le texte du message. Le terminal doit avoir le droit d'en afficher, dans les réglages du système. Les autres, dont le Terminal du Mac, sonnent seulement ; tmux et screen aussi.
 
 « Ne pas déranger » (`z`) et un canal en sourdine (`a`) coupent la sonnerie et la notification.
 
+### Nouvelles réponses dans un fil
+
+Dans un canal, « ↳ 2 réponses dans le fil » s'affiche sous le message qui a lancé le fil, suivi de « Nouvelles réponses » tant que vous ne les avez pas lues, ici ou sur un autre appareil. Choisissez le message avec ↑ ↓, puis Entrée ouvre le fil.
+
 ### Un message venu d'un appareil non vérifié
 
-« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
+« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. La mention disparaît dès qu'il vérifie son appareil. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
 
 ### Si la connexion est coupée
 
@@ -194,6 +202,8 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
 | Touche | Effet |
 |---|---|
 | Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
+| Ctrl+G | ouvrir le canal non lu suivant, de toutes les équipes : ceux où l'on vous mentionne d'abord |
+| Ctrl+T | rouvrir le canal d'avant ; de nouveau : revenir |
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
 | Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
 
