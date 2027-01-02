@@ -333,7 +333,7 @@ Première analyse de `main` (`f4614c2b`) : 162 000 lignes, 485 signalements, don
 
 CodeQL est l'analyse statique de GitHub. Elle suit une donnée depuis son entrée (un message reçu, un lien, une valeur d'un événement) jusqu'à l'endroit où elle devient une faille : une commande, un chemin de fichier, une page. Le workflow « CodeQL » (`.github/workflows/codeql.yml`) lance trois analyses : TypeScript et JavaScript, Rust, et les workflows eux-mêmes.
 
-- **Quand** : à chaque commit sur `main`, chaque lundi, et à la demande (`gh workflow run codeql.yml`). Pas sur les PR ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à la fois. Seule une PR qui touche le workflow ou sa configuration l'essaie.
+- **Quand** : chaque nuit sur `main`, et à la demande (`gh workflow run codeql.yml`). Une alerte arrive donc jusqu'à un jour après la fusion (#1846). Avant le 2 janvier 2027, c'était à chaque commit, et le suivant annulait souvent l'analyse. Pas sur les PR ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à la fois. Seule une PR qui touche le workflow ou sa configuration l'essaie.
 - **Il ne bloque aucune fusion** : ce n'est pas une vérification exigée.
 - **Les résultats** se lisent dans l'onglet Security, « Code scanning ». Seules les personnes qui ont le droit d'écriture sur le dépôt les voient.
 - **Les requêtes** : la suite par défaut, plus `security-extended`. D'après la documentation de GitHub, cette suite ajoute des requêtes un peu moins précises et moins graves : elle peut signaler plus de faux positifs. Pas `security-and-quality` : la maintenabilité est l'affaire de Sonar.

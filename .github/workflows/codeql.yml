@@ -2,10 +2,12 @@
 # son entrée (un message reçu, un lien, une valeur d'un événement) jusqu'à l'endroit où elle
 # devient une faille (une commande, un chemin de fichier, une page). Trois analyses, un job
 # chacune : TypeScript et JavaScript, Rust, et les workflows eux-mêmes.
-# - À chaque commit sur main, où un commit plus récent annule l'analyse du précédent ; chaque
-#   lundi, parce qu'une requête nouvelle de CodeQL peut trouver une faille dans du code qui n'a
-#   pas changé ; et à la demande (onglet Actions, « Run workflow », ou
+# - Chaque nuit sur main, même si rien n'a changé : une requête nouvelle de CodeQL peut trouver
+#   une faille dans du code ancien. Et à la demande (onglet Actions, « Run workflow », ou
 #   `gh workflow run codeql.yml`), branches comprises.
+# - Plus à chaque commit sur main (#1846) : le suivant annulait l'analyse, et plus de la moitié
+#   ne finissaient pas. Une alerte arrive donc jusqu'à un jour après la fusion. Pour ne pas
+#   attendre, lancer l'analyse à la demande.
 # - Pas sur les PR, ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à
 #   la fois. Seule une PR qui touche ce workflow ou sa configuration l'essaie.
 # - Sur une PR, CodeQL ne signale que ce qui touche les lignes que la PR change (son analyse
@@ -33,20 +35,18 @@
 name: CodeQL
 
 on:
-  push:
-    branches: [main]
   pull_request:
     paths:
       - ".github/workflows/codeql.yml"
       - ".github/codeql/**"
   schedule:
-    # Chaque lundi à 3 h 37 UTC (4 h 37 à Paris l'hiver), hors de l'affluence des heures rondes.
-    - cron: "37 3 * * 1"
+    # Chaque nuit à 3 h 37 UTC (4 h 37 à Paris l'hiver), hors de l'affluence des heures rondes.
+    - cron: "37 3 * * *"
   workflow_dispatch:
 
 permissions: {}
 
-# Une analyse à la fois par branche, la plus récente : sur main, seul le dernier commit compte.
+# Une analyse à la fois par branche, la plus récente : une analyse à la demande remplace celle en cours.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -84,7 +84,7 @@ jobs:
           persist-credentials: false
 
       # Sans compilation pour les trois langages. Pour Rust, voir en tête.
-      # Sans cache (`trap-caching`) : main en écrirait un à chaque commit, pour JavaScript, que
+      # Sans cache (`trap-caching`) : main en écrirait un à chaque analyse, pour JavaScript, que
       # seule l'analyse d'une PR relirait. Il prendrait sa place dans les 10 Gio de caches du
       # dépôt, aux dépens de ceux des builds de version (#1223).
       - name: Préparer CodeQL
