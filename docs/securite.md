@@ -450,6 +450,25 @@ Limites :
 - Ce n'est pas une vérification exigée pour fusionner, et un échec sur `main` n'ouvre pas encore de ticket (#1329).
 - cargo-deny n'est pas dans devbox : sur un poste, il s'installe à part.
 
+### Origine des fichiers publiés (2027-01-02, #1477)
+
+Chaque fichier d'une version porte une attestation d'origine : une signature qui dit de quel dépôt, de quel workflow et de quel commit il vient. Elle est faite par `actions/attest` dans la CI, juste avant la publication (`build.yml`) et pour `alpaga-tui` (`tui-version.yml`). Les versions d'avant n'en ont pas.
+
+Pour contrôler un fichier téléchargé, avec `gh` et un compte GitHub :
+
+```bash
+gh attestation verify Alpaga-macOS.dmg --repo SocialGouv-OpenSource/alpaga --signer-workflow SocialGouv-OpenSource/alpaga/.github/workflows/build.yml --source-ref refs/tags/vX.Y.Z
+```
+
+Mettre le numéro de la version attendue. Pour `alpaga-tui`, le workflow est `tui-version.yml`. Un fichier modifié, ne serait-ce que d'un octet, est refusé.
+
+Limites :
+
+- **L'attestation prouve l'origine, pas que le contenu est sûr.** Un défaut ou une dépendance piégée présents dans le commit sont attestés avec le reste.
+- **Elle ne bloque pas la publication.** Si le service de signature est en panne, la version part sans elle et le lancement porte un avertissement. `outils/verifier-provenance.sh` contrôle chaque fichier juste après la signature.
+- **Aucune app ne la lit.** La mise à jour automatique suit sa propre signature (`verifier-signatures.sh`), et macOS celle d'Apple.
+- **Elle est publique et définitive.** Elle est inscrite dans un registre public (Sigstore), avec le nom du dépôt, le workflow et le commit. Retirer une version ne l'efface pas.
+
 ## Chemins sensibles (#820)
 
 Certains fichiers décident de la connexion, de la session, du chiffrement, des données gardées sur l'appareil, de la mise à jour automatique, du programme qu'Alpaga télécharge et lance, ou de ce que la synthèse envoie à un service de modèles. Leur liste est dans `outils/chemins-sensibles.txt`, par famille.
