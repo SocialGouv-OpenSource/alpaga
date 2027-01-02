@@ -1,7 +1,7 @@
 // Mention en cours de saisie dans la zone de saisie (#22, #504).
 
 import { describe, expect, it } from "vitest";
-import { channelQuery, distinctLabel, filterPeople, mentionQuery, mentionRanges, withMentions } from "./mentions";
+import { channelQuery, distinctLabel, distinctPerson, filterPeople, mentionQuery, mentionRanges, withMentions } from "./mentions";
 
 const at = (text: string) => mentionQuery(text, text.length);
 
@@ -91,6 +91,22 @@ describe("canaux du même nom dans un message (#1910)", () => {
     expect(mentionRanges(text, [un])).toEqual([[text.length - 8, text.length]]);
     const inside = "[voir #général ici](https://exemple.fr)";
     expect(withMentions(inside, [un])).toEqual({ markdown: inside, mentions: null });
+  });
+});
+
+describe("personnes du même nom dans un message (#1981)", () => {
+  const marie = (id: string, organisation = "") => ({ userId: `@${id}:exemple.fr`, name: `Marie Dupont${organisation && ` [${organisation}]`}` });
+  const un = { label: "@Marie Dupont", userId: "@un:exemple.fr" };
+
+  it("la seconde prend son organisation, ou un numéro si l’organisation ne dit rien", () => {
+    const atlas = marie("deux", "Atlas");
+    expect(distinctPerson(atlas, "", [un], [])).toBe("@Marie Dupont");
+    expect(distinctPerson(atlas, "@Marie Dupont et ", [un], [atlas, marie("un", "Studio")])).toBe("@Marie Dupont (Atlas)");
+    expect(distinctPerson(atlas, "@Marie Dupont et ", [un], [atlas, marie("un", "Atlas")])).toBe("@Marie Dupont (2)");
+    expect(distinctPerson(marie("deux"), "@Marie Dupont et ", [un], [])).toBe("@Marie Dupont (2)");
+    // Une troisième, de la même organisation que la seconde, qui n’est plus dans la liste.
+    const refs = [un, { label: "@Marie Dupont (Atlas)", userId: atlas.userId }];
+    expect(distinctPerson(marie("trois", "Atlas"), "@Marie Dupont et @Marie Dupont (Atlas)", refs, [])).toBe("@Marie Dupont (Atlas, 2)");
   });
 });
 

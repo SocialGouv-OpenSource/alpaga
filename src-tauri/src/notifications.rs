@@ -973,10 +973,10 @@ impl Alerts {
     }
 
     /// `reply` : la bannière d'un message, à laquelle on peut répondre sans
-    /// ouvrir Alpaga (#967). Sur Mac seulement pour l'instant : ailleurs, la
+    /// ouvrir Alpaga, sur Mac (#967) et sous Windows (#1826) : ailleurs, la
     /// bannière ne fait qu'ouvrir le canal.
     fn banner(&self, title: &str, body: &str, room_id: Option<&str>, sound: bool, reply: Option<&BannerReply>) {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = reply;
         #[cfg(test)]
         if let Desk::Test(desk) = &self.desk {
@@ -992,7 +992,11 @@ impl Alerts {
         #[cfg(windows)]
         if !tauri::is_dev() {
             let link = room_id.map_or_else(crate::matrix::app_link, crate::matrix::room_link);
-            match crate::toast::show(&app.config().identifier, title, body, &link, sound) {
+            let answer = reply.zip(room_id).map(|(reply, room_id)| {
+                let (app, room_id, root) = (app.clone(), room_id.to_owned(), reply.thread_root.clone());
+                move |typed: &str| send_reply(&app, room_id.clone(), root.clone(), typed)
+            });
+            match crate::toast::show(&app.config().identifier, title, body, &link, sound, answer) {
                 Ok(()) => {
                     self.flash();
                     return;
@@ -1420,8 +1424,8 @@ async fn chosen_by_user(room: &Room, event: &Raw<AnySyncTimelineEvent>) -> bool 
 /// (arrivée, départ, nom, sujet, droits…), même si une règle du compte le
 /// fait notifier (#500). Pour `matrix/channel_events_tests.rs`.
 /// Ce à quoi répond le champ « Répondre » d'une bannière (#967).
-// Lu sur Mac seulement, tant que les autres plateformes n'ont pas ce champ.
-#[cfg_attr(not(all(target_os = "macos", not(sans_tauri))), allow(dead_code))]
+// Lu sur Mac et sous Windows seulement : les autres plateformes n'ont pas ce champ.
+#[cfg_attr(not(all(any(target_os = "macos", windows), not(sans_tauri))), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq)]
 struct BannerReply {
     /// Le fil du message signalé : la réponse y part. Sans fil, elle part
@@ -1509,7 +1513,7 @@ fn banner_thread(id: &str) -> Option<&str> {
 
 /// Le texte tapé dans le champ « Répondre », sans blancs autour ; rien s'il
 /// est vide.
-#[cfg(any(all(target_os = "macos", not(sans_tauri)), test))]
+#[cfg(any(all(any(target_os = "macos", windows), not(sans_tauri)), test))]
 fn reply_text(typed: &str) -> Option<String> {
     let text = typed.trim();
     (!text.is_empty()).then(|| text.to_owned())
@@ -1520,7 +1524,7 @@ fn reply_text(typed: &str) -> Option<String> {
 /// fois dans la file d'envoi, il suit son sort habituel (hors ligne, il part
 /// au retour du réseau). S'il n'y entre pas (session fermée, canal quitté),
 /// une bannière le dit et rend le texte : un clic ouvre le canal.
-#[cfg(all(target_os = "macos", not(sans_tauri)))]
+#[cfg(all(any(target_os = "macos", windows), not(sans_tauri)))]
 fn send_reply(app: &AppHandle, room_id: String, thread_root: Option<String>, typed: &str) {
     let Some(text) = reply_text(typed) else { return };
     let service = app.state::<std::sync::Arc<crate::matrix::MatrixService>>().inner().clone();
