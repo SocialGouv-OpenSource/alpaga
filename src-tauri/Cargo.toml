@@ -85,6 +85,23 @@ ruma-common = { git = "https://github.com/SocialGouv-OpenSource/alpaga", rev = "
 [profile.dev]
 debug = false
 
+# La clé d'une base chiffrée se calcule en 200 000 tours : sans optimisation, c'était plus de la
+# moitié de la durée des essais qui créent une base (#2055). Ces six paquets-là seulement :
+# optimiser toutes les dépendances ne gagnait rien de plus. Les versions publiées suivent
+# [profile.release].
+[profile.dev.package.block-buffer]
+opt-level = 3
+[profile.dev.package.digest]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+[profile.dev.package.matrix-sdk-store-encryption]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
 codegen-units = 1
