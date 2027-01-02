@@ -50,6 +50,8 @@ L'adresse se copie dans Sentry, « Client Keys (DSN) », puis se colle quand la 
 gh secret set RAPPORTS_ADRESSE_ESSAI --env versions -R SocialGouv-OpenSource/alpaga
 ```
 
+`RAPPORTS_ADRESSE_TELEPHONE` allume Android, mais aussi l'iPhone dès que la CI le construit. Ne pas le créer avant la déclaration de confidentialité de l'iPhone, décrite plus bas (« Avant d'allumer l'envoi sur iPhone »).
+
 Pour éteindre : supprimer le secret. Les versions déjà installées gardent leur adresse ; pour elles, désactiver la clé dans Sentry.
 
 Une adresse d'envoi n'est pas secrète au sens strict : qui a l'app peut l'y lire, et elle ne permet que d'envoyer. Un secret plutôt qu'une variable, pour que GitHub la masque dans les journaux.
