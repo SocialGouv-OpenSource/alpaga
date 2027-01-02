@@ -38,7 +38,7 @@ use matrix_sdk::{
 use matrix_sdk_ui::timeline::{AttachmentConfig, AttachmentSource};
 use serde::{Deserialize, Serialize};
 
-use super::{MatrixService, antivirus, photos, sending, videos};
+use super::{MatrixService, antivirus, photos, videos};
 
 /// Images envoyées comme telles : celles dont la page montre un aperçu
 /// (`PREVIEWABLE`, `src/lib/uploads.ts`).
@@ -215,7 +215,7 @@ impl MatrixService {
         let mentions = Some(matrix_sdk::ruma::events::Mentions::new());
         let info = Some(info(mimetype, &upload, bytes.len()));
         let config = AttachmentConfig { info, mentions, ..Default::default() };
-        sending::wake(timeline.room());
+        self.wake(timeline.room()).await;
         let source = AttachmentSource::Data { bytes, filename: antivirus::visible_name(&upload.name) };
         // Le type est celui qu'attend le SDK : `mimetype` s'y lit, sinon fichier quelconque.
         let mime = mimetype.parse().or_else(|_| "application/octet-stream".parse()).context("type du fichier")?;
