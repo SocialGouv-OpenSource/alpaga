@@ -28,7 +28,8 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
 | Lecture, envoi en Markdown, réactions avec n’importe quel emoji, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) ; dans la liste des canaux, un point signale les nouvelles réponses d’un fil où l’on n’a pas participé | ✅ |
-| Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » | ✅ |
+| Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » ; « # » propose les canaux, et le canal cité devient un lien | ✅ |
+| Envoyer plus tard, sur ordinateur : l’horloge à côté d’« Envoyer » programme un message ; Alpaga doit être ouvert à l’heure choisie, sinon le message ne part pas et Alpaga prévient. Pas pour un message avec un fichier joint | ✅ |
 | Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message, dont le texte commencé est gardé dans « Brouillons » | ✅ |

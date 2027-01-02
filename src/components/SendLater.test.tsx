@@ -5,10 +5,11 @@
 
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mondayAtNine, tomorrowAtNine } from "../lib/format";
-import { askSendLater, canSendLater, enterDemo, getState, openPanel, setDraft, setState, tlKey } from "../lib/store";
+import { askLogout, askSendLater, canSendLater, editScheduled, enterDemo, getState, openPanel, send, setDraft, setState, tlKey } from "../lib/store";
 import type { BackendEvents, Scheduled, ScheduledFate } from "../lib/types";
+import { Composer } from "./Composer";
 import { Modals } from "./Dialogs";
 import { RightPanel } from "./RightPanel";
 
@@ -45,7 +46,13 @@ vi.mock("../lib/demo", async (original) => {
         if (faux.refus) throw new Error(faux.refus);
         return envoyer.apply(backend, args);
       };
+      const { sendEmote } = backend;
+      backend.sendEmote = async (...args) => {
+        if (faux.refus) throw new Error(faux.refus);
+        return sendEmote(...args);
+      };
       backend.sendMessage = async (...args) => {
+        if (faux.refus) throw new Error(faux.refus);
         faux.envoyes.push(args[2]);
         return sendMessage(...args);
       };
@@ -301,6 +308,76 @@ it("« Modifier » le reprend avant ce qui est déjà écrit ; « Envoyer mainte
   expect(getState().scheduled).toEqual([]);
 });
 
+describe("« Modifier » un message peut-être déjà parti (#1962)", () => {
+  const RAPPEL = /peut-être déjà parti.*Vérifiez dans la conversation/;
+  const saisie = () => container.querySelector(".composer")!.textContent;
+  const modifier = async (fate: ScheduledFate) => {
+    await act(async () => (faux.poignees as BackendEvents).scheduledMessages([programme(fate)]));
+    await act(async () => openPanel("scheduled"));
+    await afficher(
+      <>
+        <RightPanel />
+        <Composer draftKey={ZONE} roomId={SALON} label="Message" placeholder="" onSend={(texte) => void send(SALON, null, texte)} />
+      </>,
+    );
+    faux.liste = [];
+    await cliquer("Modifier");
+    expect(getState().drafts[ZONE]).toBe("Compte rendu");
+  };
+
+  it("la zone de saisie le rappelle et l’annonce, même retouchée, jusqu’au texte effacé", async () => {
+    await modifier("doubtful");
+    expect(saisie()).toMatch(RAPPEL);
+    expect(getState().spoken).toMatch(RAPPEL);
+    await ecrire("Compte rendu corrigé");
+    expect(saisie()).toMatch(RAPPEL);
+    await ecrire("");
+    expect(saisie()).not.toMatch(RAPPEL);
+    await ecrire("Autre chose");
+    expect(saisie()).not.toMatch(RAPPEL);
+  });
+
+  it("refusé, il revient avec son rappel ; envoyé, le rappel part", async () => {
+    await modifier("doubtful");
+    const envoyer = async () => {
+      await act(async () => void send(SALON, null, getState().drafts[ZONE]));
+      await attendre(1_000);
+    };
+    faux.refus = "le serveur ne répond pas";
+    await envoyer();
+    expect(getState().drafts[ZONE]).toBe("Compte rendu");
+    expect(saisie()).toMatch(RAPPEL);
+    faux.refus = "";
+    await envoyer();
+    expect(faux.envoyes).toEqual(["Compte rendu"]);
+    expect(saisie()).not.toMatch(RAPPEL);
+  });
+
+  it("changé en « /me » et refusé, il revient aussi avec son rappel", async () => {
+    await modifier("doubtful");
+    await ecrire("/me relit le compte rendu");
+    faux.refus = "le serveur ne répond pas";
+    await act(async () => void send(SALON, null, getState().drafts[ZONE]));
+    await attendre(1_000);
+    expect(getState().toast).toContain(faux.refus);
+    expect(getState().drafts[ZONE]).toBe("/me relit le compte rendu");
+    expect(saisie()).toMatch(RAPPEL);
+  });
+
+  it("le moteur l’a essayé pendant l’ouverture du canal : le rappel vient quand même", async () => {
+    await act(async () => (faux.poignees as BackendEvents).scheduledMessages([programme("doubtful")]));
+    await act(async () => void editScheduled(programme("waiting")));
+    await attendre(1_000);
+    expect(getState().maybeSent).toEqual({ [ZONE]: true });
+  });
+
+  it.each(["waiting", "missed", "refused"] as const)("pas de rappel pour un message « %s »", async (fate) => {
+    await modifier(fate);
+    expect(saisie()).not.toMatch(RAPPEL);
+    expect(getState().maybeSent).toEqual({});
+  });
+});
+
 it("déjà parti, il ne revient pas dans la zone de saisie", async () => {
   await act(async () => (faux.poignees as BackendEvents).scheduledMessages([programme("waiting")]));
   await act(async () => openPanel("scheduled"));
@@ -340,4 +417,52 @@ it("« @room » dans un grand canal : la question se pose en programmant, et « 
   expect(faux.envoyes).toEqual([]);
   expect(getState()).toMatchObject({ modal: null, roomNotice: null });
   expect(getState().drafts[ZONE] ?? "").toBe("");
+});
+
+it("se déconnecter demande d’abord s’il reste un message programmé (#1912)", async () => {
+  await montrer(programme("waiting"));
+  await ecrire("Brouillon");
+  await act(async () => askLogout());
+  const question = () => container.querySelector("[role=alertdialog]")?.textContent ?? "";
+  expect(question()).toMatch(/1 message programmé ne partira pas\. La déconnexion l’efface de cet appareil, avec 1 brouillon\./);
+
+  await cliquer("Annuler");
+  expect(getState()).toMatchObject({ modal: null, session: { kind: "ready" } });
+
+  // Son panneau est déjà ouvert : il le reste.
+  await act(async () => askLogout());
+  await cliquer("Voir le message");
+  expect(getState()).toMatchObject({ modal: null, rhs: { kind: "scheduled" }, session: { kind: "ready" } });
+
+  // Il part pendant que la question est ouverte.
+  await act(async () => askLogout());
+  await act(async () => setState({ scheduled: [] }));
+  expect(question()).toContain("Vos messages programmés sont partis.");
+  expect(bouton("Voir le message")).toBeUndefined();
+  await cliquer("Quitter la démo");
+  expect(getState().session.kind).toBe("loggedOut");
+});
+
+it("la question ne dit pas perdu un message peut-être déjà parti (#1912)", async () => {
+  const question = async (...fates: ScheduledFate[]) => {
+    await act(async () => setState({ scheduled: fates.map((fate, i) => ({ ...programme(fate), key: `p${i}` })) }));
+    return container.querySelector("[role=alertdialog] p")?.textContent ?? "";
+  };
+  await montrer(programme("doubtful"));
+  await act(async () => askLogout());
+  for (const fate of ["doubtful", "sending", "retrying"] as const)
+    expect(await question(fate), fate).toBe(
+      "1 message programmé est peut-être déjà parti : vérifiez dans la conversation avant de le renvoyer. La déconnexion l’efface de cet appareil.",
+    );
+  for (const fate of ["waiting", "missed", "refused"] as const)
+    expect(await question(fate), fate).toBe("1 message programmé ne partira pas. La déconnexion l’efface de cet appareil.");
+  expect(await question("waiting", "doubtful", "missed", "sending")).toBe(
+    "2 messages programmés ne partiront pas. 2 autres sont peut-être déjà partis : vérifiez dans la conversation avant de les renvoyer. La déconnexion les efface de cet appareil.",
+  );
+});
+
+it("sans message programmé, se déconnecter ne demande rien, même avec un brouillon (#1912)", async () => {
+  await ecrire("Brouillon");
+  await act(async () => askLogout());
+  expect(getState()).toMatchObject({ modal: null, session: { kind: "loggedOut" } });
 });

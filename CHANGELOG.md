@@ -13,6 +13,24 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.38 — 2 janvier 2027
+
+- **Liste des canaux au clavier.** La liste ne compte plus qu’un arrêt de Tab : ↑ et ↓ passent d’une ligne à l’autre, Début et Fin vont aux deux bouts, et Entrée ouvre le canal.
+- **Zones de la fenêtre.** Sur ordinateur, F6 passe d’une zone à la suivante, et Maj F6 à la précédente : équipes, canaux, messages, zone de saisie et panneau de droite. Sur Mac, appuyez souvent sur fn en même temps.
+- **Personnes.** La fiche d’une personne montre les canaux que vous avez en commun avec elle. Quand la liste est peut-être incomplète, « Compléter la liste » la demande au serveur.
+- **Canaux du même nom.** Cités avec « # » dans un message, deux canaux du même nom gardent chacun leur lien.
+- **Accessibilité.** Dans « Membres », après un rôle changé ou un retrait, le focus reste dans la liste et le changement est annoncé.
+  - Quand vous ôtez une réaction ou retirez un signet au clavier, le focus reste à côté.
+  - Créer, renommer, trier, déplacer ou supprimer une section de la liste des canaux est annoncé aux lecteurs d’écran.
+  - Retirer un message enregistré, annuler un rappel, refuser une invitation ou choisir un emoji est aussi annoncé.
+- **Version terminal.** Ctrl+S cherche dans le canal ouvert, et Tab étend la recherche à tous vos canaux.
+  - Sur un message choisi, « + » permet de réagir avec n’importe quel emoji, cherché par son nom.
+  - « f » enregistre un fichier reçu dans Téléchargements, après l’analyse antivirus. Pour une image ou un PDF seulement, Alpaga demande ensuite à votre ordinateur de l’ouvrir.
+  - Un message que le serveur refuse après son envoi est annoncé en bas de l’écran, avec le nom du canal.
+- **Message programmé.** Quand vous modifiez un message programmé qui est peut-être déjà parti, la zone de saisie vous le rappelle.
+- **Répondre depuis la notification, sous Windows.** La bannière d’un nouveau message propose une zone de réponse, dans l’application installée. Cette nouveauté n’a pas encore été essayée sur un PC.
+- **Deux personnes du même nom.** Citées dans un même message, elles sont maintenant prévenues toutes les deux.
+
 ## 0.4.37 — 2 janvier 2027
 
 - **Envoi.** Quand le serveur refuse un message après l’avoir accepté, Alpaga vous le dit, avec le nom du canal, même si vous en avez changé.

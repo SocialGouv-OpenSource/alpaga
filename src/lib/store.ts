@@ -252,6 +252,8 @@ export type Modal =
   | "send-later"
   /** Renvoyer un message programmé peut-être déjà parti : `resending` (#1776). */
   | "send-again"
+  /** Se déconnecter alors que des messages programmés attendent : ils seraient perdus (#1912). */
+  | "logout"
   /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
   | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
@@ -445,6 +447,11 @@ export interface State {
   drafts: Record<string, string>;
   /** Heure de la dernière frappe de chaque brouillon de la session (#662). */
   draftTimes: Record<string, number>;
+  /**
+   * Zones de saisie dont le texte reprend un message programmé peut-être déjà parti (#1962). Comme
+   * la réponse citée, ce rappel ne survit pas à un redémarrage.
+   */
+  maybeSent: Record<string, true>;
   /** Modification en cours, par zone de saisie (clé de timeline). Hors des brouillons : elle ne survit pas à un redémarrage. */
   editing: Record<string, Editing>;
   /** Réponse citée en préparation (#603), par zone de saisie : le message auquel on répond. */
@@ -884,6 +891,7 @@ let state: State = {
   collapsed: backend.mode === "tauri" ? load(COLLAPSED_KEY, {}) : {},
   drafts: {},
   draftTimes: {},
+  maybeSent: {},
   editing: {},
   replying: {},
   deleting: null,
@@ -1810,6 +1818,7 @@ function emptyAccount(): Partial<State> {
     collapsed: {},
     drafts: {},
     draftTimes: {},
+    maybeSent: {},
     editing: {},
     replying: {},
     deleting: null,
@@ -2416,6 +2425,7 @@ export async function addReminder(at: number) {
 export async function removeReminder(key: string) {
   try {
     setState({ reminders: await backend.reminderRemove(key) });
+    announce("Rappel annulé.");
   } catch (e) {
     notify(errorText(e));
   }
@@ -2589,6 +2599,8 @@ export async function editScheduled(message: Scheduled): Promise<boolean> {
   // Le brouillon gardé d’abord : lu après, il serait écarté par le texte repris.
   await draftPlaces.get(key)?.loaded;
   if (account() !== author) return false;
+  // Relu ici : le moteur a pu l’essayer pendant l’ouverture du canal.
+  const { fate } = state.scheduled.find((m) => m.key === message.key) ?? message;
   try {
     // Retiré avant d’être montré : il ne peut plus partir pendant qu’on le modifie.
     setState({ scheduled: await backend.scheduledRemove(message.key) });
@@ -2597,7 +2609,7 @@ export async function editScheduled(message: Scheduled): Promise<boolean> {
     return false;
   }
   const { text, refs } = editableMentions(message.text, message.html);
-  giveBack(author, key, text, refs);
+  giveBack(author, key, text, refs, fate === "doubtful");
   const quoted = message.reply;
   if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
   return true;
@@ -3669,6 +3681,18 @@ export function cancelVerification() {
 /** « Quitter Alpaga » (#557), depuis le menu du compte ou Ctrl+Q sous Windows et Linux. */
 export const quitApp = () => void backend.quit().catch(() => {});
 
+/** « Se déconnecter » : des messages programmés s’effaceraient avec le compte, on demande d’abord (#1912). */
+export function askLogout() {
+  if (state.scheduled.length) setState({ modal: "logout" });
+  else void logout();
+}
+
+/** « Voir les messages », depuis cette question : leur panneau, même s’il est déjà ouvert. */
+export function showScheduled() {
+  closeModal();
+  if (state.rhs?.kind !== "scheduled") openPanel("scheduled");
+}
+
 export async function logout() {
   if (state.mode === "demo") {
     if (isTauri()) {
@@ -4066,9 +4090,15 @@ export function toggleSection(id: string) {
 export function setDraft(key: string, value: string) {
   setState((s) => {
     const draftTimes = { ...s.draftTimes };
-    if (value.trim()) draftTimes[key] = Date.now();
-    else delete draftTimes[key];
-    return { drafts: { ...s.drafts, [key]: value }, draftTimes };
+    const drafts = { ...s.drafts, [key]: value };
+    if (value.trim()) {
+      draftTimes[key] = Date.now();
+      return { drafts, draftTimes };
+    }
+    delete draftTimes[key];
+    // Envoyé ou effacé : plus rien à rappeler (#1962).
+    const { [key]: _gone, ...maybeSent } = s.maybeSent;
+    return { drafts, draftTimes, maybeSent };
   });
   keepDraft(key);
   schedulePreview(key, value);
@@ -4257,15 +4287,17 @@ function putBack(kept: string, draft: string, text: string) {
 /**
  * Un message refusé revient dans sa zone de saisie, avant ce qui s’y est tapé depuis : le refus
  * peut venir plusieurs secondes après (#1631). Rien si `author` n’est plus le compte ouvert.
- * Plusieurs refus de suite reviennent dans l’ordre des messages.
+ * Plusieurs refus de suite reviennent dans l’ordre des messages. Avec `maybeSent`, la zone de
+ * saisie rappelle que ce texte est peut-être déjà parti (#1962).
  */
-function giveBack(author: string | null, key: string, text: string, refs: MentionRef[]) {
+function giveBack(author: string | null, key: string, text: string, refs: MentionRef[], maybeSent = false) {
   if (account() !== author) return;
   const draft = state.drafts[key] ?? "";
   const { from, head, next } = putBack(givenBack.get(key) ?? "", draft, text);
   keepCaret(key, draft, next, from);
   setDraft(key, next);
   setMentionRefs(key, [...refs, ...(state.mentionRefs[key] ?? [])]);
+  if (maybeSent) setState((s) => ({ maybeSent: { ...s.maybeSent, [key]: true } }));
   givenBack.set(key, head);
 }
 
@@ -4405,6 +4437,8 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   // aussi, le seul autre texte qu’une commande envoie dans ce canal.
   const shown = written === null && parsed.kind === "command" ? (parsed.command.name === "me" ? parsed.arg : "") : text;
   if (!confirmed && asksRoomNotice(roomId, threadRoot, shown, body)) return;
+  // Refusé, le texte revient avec son rappel (#1962).
+  const maybeSent = !!state.maybeSent[key];
   if (written === null && parsed.kind === "command") {
     const refs = state.mentionRefs[key] ?? [];
     // Rendue telle quelle : l’espace après « /invite » laisse taper la suite.
@@ -4415,7 +4449,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     const failure = await runCommand(parsed.command.name, parsed.arg, roomId, threadRoot, refs).catch(errorText);
     release(failure === null);
     if (failure !== null) {
-      giveBack(author, key, body, refs);
+      giveBack(author, key, body, refs, maybeSent);
       if (failure) notify(failure);
     }
     return;
@@ -4457,7 +4491,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     if (threadRoot) refreshRoomThreadsSoon(roomId, 3000);
   } catch (e) {
     release?.(false);
-    if (typed) giveBack(author, key, typed, refs);
+    if (typed) giveBack(author, key, typed, refs, maybeSent);
     const quoted = reply;
     if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
@@ -4475,7 +4509,10 @@ function personArg(arg: string, refs: MentionRef[]): { person: Person; rest: str
     email: null,
     external: !onOtherServer(state) && isExternalUser(userId),
   });
-  const ref = refs.find((r) => r.userId !== undefined && arg.startsWith(r.label));
+  // Le texte le plus long d’abord : « @Marie Dupont (Atlas) » n’est pas « @Marie Dupont » (#1981).
+  const ref = [...refs]
+    .sort((a, b) => b.label.length - a.label.length)
+    .find((r) => r.userId !== undefined && arg.startsWith(r.label));
   if (ref?.userId !== undefined)
     return { person: person(ref.userId, ref.label.replace(/^@/, "")), rest: arg.slice(ref.label.length).trim() };
   const match = /^(@[^\s:]+:\S+)\s*([\s\S]*)$/.exec(arg);
@@ -5442,20 +5479,29 @@ export function votePoll(roomId: string, threadRoot: string | null, message: Mes
   void backend.pollVote(roomId, threadRoot, message.eventId, answers).catch((e) => notify(errorText(e)));
 }
 
-export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍") {
+/** Réagit, ou ôte sa réaction. `say` : le dire aux lecteurs d’écran, si rien sous le focus ne le dit (#1960). */
+export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍", say = false) {
   if (!message.eventId) return;
   // Réutilise la variante déjà présente (avec ou sans sélecteur de variante).
   const existing = message.reactions.find((r) => strip(r.key) === strip(key));
   const reaction = existing?.key ?? key;
-  void backend.toggleReaction(roomId, threadRoot, message.eventId, reaction).catch((e) => notify(errorText(e)));
+  const said = `Réaction ${reaction} ${existing?.mine ? "retirée" : "ajoutée"}.`;
+  void backend.toggleReaction(roomId, threadRoot, message.eventId, reaction).then(
+    () => say && announce(said),
+    (e) => notify(errorText(e)),
+  );
 }
 
 export const savedKey = (m: Message) => m.eventId ?? m.id;
 
+/**
+ * Enregistre un message, ou le retire. Au bureau, le bouton garde le focus et change de nom :
+ * seul le téléphone, dont la feuille se ferme, le dit en plus (#1960).
+ */
 export function toggleSaved(roomId: string, threadRoot: string | null, m: Message) {
   if (!savedReady()) return;
   const key = savedKey(m);
-  if (state.saved.some((x) => x.key === key)) return removeSaved(key);
+  if (state.saved.some((x) => x.key === key)) return removeSaved(key, IS_MOBILE);
   // Les autres appareils ne connaissent que les messages envoyés.
   if (!m.eventId) return notify("Message pas encore envoyé : enregistrez-le dans un instant.");
   const entry: SavedMessage = {
@@ -5469,13 +5515,13 @@ export function toggleSaved(roomId: string, threadRoot: string | null, m: Messag
     ts: m.ts,
   };
   setState({ saved: [entry, ...state.saved] });
-  writeSaved((target) => target.savedAdd(entry));
+  writeSaved((target) => target.savedAdd(entry), IS_MOBILE ? "Message enregistré." : null);
 }
 
-export function removeSaved(key: string) {
+export function removeSaved(key: string, say = true) {
   if (!savedReady()) return;
   setState({ saved: state.saved.filter((x) => x.key !== key) });
-  writeSaved((target) => target.savedRemove(key));
+  writeSaved((target) => target.savedRemove(key), say ? "Message retiré des enregistrés." : null);
 }
 
 /** Le journal des mentions de l’appareil (#629), lu à l’ouverture de la session. */
@@ -5627,8 +5673,9 @@ function resetSaved() {
  * Confie un ajout ou un retrait au moteur, l’un après l’autre. Il rend la liste du
  * compte : celle du dernier envoi remplace la copie affichée. Après un échec, ou
  * une liste venue d’un autre appareil pendant les envois, la liste est relue.
+ * `said` : la phrase des lecteurs d’écran, une fois l’envoi réussi.
  */
-function writeSaved(change: (target: Backend) => Promise<SavedMessage[]>) {
+function writeSaved(change: (target: Backend) => Promise<SavedMessage[]>, said: string | null) {
   const target = backend;
   const turn = savedTurn;
   savedPending += 1;
@@ -5637,6 +5684,7 @@ function writeSaved(change: (target: Backend) => Promise<SavedMessage[]>) {
     try {
       const saved = await change(target);
       if (turn === savedTurn && savedPending === 1) setState({ saved });
+      if (turn === savedTurn && said) announce(said);
     } catch (e) {
       notify(errorText(e));
       savedStale = true;
@@ -5733,6 +5781,7 @@ export async function answerTeamInvite(id: string, accept: boolean): Promise<str
 export async function declineInvite(roomId: string) {
   try {
     await backend.leave(roomId);
+    announce("Invitation refusée.");
     // La liste a pu arriver avant la réponse, et un autre canal s’ouvrir : il reste ouvert.
     if (state.channelId === roomId) setState({ channelId: null });
   } catch (e) {
