@@ -9,6 +9,7 @@ import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plura
 import { filterPeople } from "../lib/mentions";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits, shownText, stoppedLabel, stoppedShort } from "../lib/search";
 import {
+  announce,
   channelById,
   channelTitle,
   closeRhs,
@@ -772,6 +773,8 @@ function ScheduledPanel() {
 const FILTRE_MEMBRES = "Filtrer les membres";
 
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
+/** Le nouveau rôle, dit à un lecteur d’écran (#1918). */
+const ROLE_SAID: Record<MemberRole, string> = { admin: "administrateur", moderator: "modérateur", member: "simple membre" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
   moderator: "Nommer modérateur",
@@ -820,7 +823,11 @@ function MemberRow({
   // Un premier clic ne vaut que pour les rôles d’alors : changés, il se redemande.
   useEffect(() => setConfirm(null), [myRole, m.role]);
 
-  const run = async (action: () => Promise<string | null>) => {
+  const row = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+
+  /** `done` : ce qu’un lecteur d’écran entend une fois fait ; `place` : où va alors le focus. */
+  const run = async (action: () => Promise<string | null>, done: string, place: () => void) => {
     setBusy(true);
     setError(null);
     const failure = await action();
@@ -829,21 +836,39 @@ function MemberRow({
     if (failure && !shownNow.current) notify(failure);
     else if (failure) setError(failure);
     else {
+      // Le bouton pressé part avec la ligne qui se referme (#1918). Un focus parti ailleurs, ou
+      // nulle part, ne bouge pas.
+      if (row.current?.contains(document.activeElement)) place();
       setOpen(false);
       setConfirm(null);
+      announce(done);
     }
   };
   const changeRole = (role: MemberRole) => {
+    if (busy) return;
     if (role === "admin" && confirm !== "admin") setConfirm("admin");
-    else void run(() => setMemberRole(roomId, m.userId, role));
+    else
+      void run(
+        () => setMemberRole(roomId, m.userId, role),
+        `Nouveau rôle de ${m.name}\u00a0: ${ROLE_SAID[role]}.`,
+        () => more.current?.focus(),
+      );
   };
   const remove = () => {
+    if (busy) return;
     if (confirm !== "remove") setConfirm("remove");
-    else void run(() => removeMember(roomId, m.userId));
+    else
+      void run(
+        () => removeMember(roomId, m.userId),
+        m.invited
+          ? `Invitation de ${m.name} annulée.`
+          : `${m.name} ne fait plus partie ${team ? "de l’équipe" : "du canal"}.`,
+        () => row.current && focusBeforeRemoval(row.current),
+      );
   };
 
   return (
-    <div className={`member${open ? " open" : ""}`} role="listitem">
+    <div ref={row} className={`member${open ? " open" : ""}`} role="listitem">
       <div className="member-row" title={m.userId}>
         <Avatar id={m.userId} name={m.name} size={28} avatar={m.avatar} />
         <span className="member-name full-text">
@@ -858,6 +883,7 @@ function MemberRow({
         {m.role !== "member" && <span className="role-tag">{ROLE_LABEL[m.role]}</span>}
         {manageable && (
           <button
+            ref={more}
             type="button"
             className="member-more"
             aria-label={`Gérer ${m.name}`}
@@ -874,6 +900,8 @@ function MemberRow({
         )}
       </div>
       {open && (
+        // Pendant la réponse du serveur, `aria-disabled` et non `disabled` : inactif pour de bon, le
+        // bouton pressé perdrait le focus (#1918).
         <div className="member-actions">
           {m.canChangeRole &&
             !m.invited &&
@@ -882,7 +910,7 @@ function MemberRow({
                 key={role}
                 type="button"
                 className={`btn btn-sm ${role === "admin" && confirm === "admin" ? "btn-primary" : "btn-secondary"}`}
-                disabled={busy}
+                aria-disabled={busy || undefined}
                 onClick={() => changeRole(role)}
               >
                 {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
@@ -892,7 +920,7 @@ function MemberRow({
             <button
               type="button"
               className={`btn btn-sm ${confirm === "remove" ? "btn-danger" : "btn-secondary"}`}
-              disabled={busy}
+              aria-disabled={busy || undefined}
               onClick={remove}
             >
               {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
