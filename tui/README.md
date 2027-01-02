@@ -69,7 +69,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `-` | mettre le canal en basse priorité, ou l'en retirer |
 | `x` | quitter le canal, après une confirmation qui dit comment y revenir |
 | `a` | ce qui notifie dans le canal, et vos mots-clés |
-| `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal |
+| `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal, et n'affiche plus de notification |
 | `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
 | `v` | vérifier cette session |
 | `c` | donner la clé de récupération |
@@ -150,6 +150,12 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 ### Qui a lu
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
+
+### Être prévenu d'une mention
+
+Une mention fait sonner le terminal, et le titre de la fenêtre compte celles que vous n'avez pas lues. iTerm2, WezTerm, Ghostty, kitty et foot affichent aussi une notification du système : qui vous mentionne et dans quel canal, jamais le texte du message. Le terminal doit avoir le droit d'en afficher, dans les réglages du système. Les autres, dont le Terminal du Mac, sonnent seulement ; tmux et screen aussi.
+
+« Ne pas déranger » (`z`) et un canal en sourdine (`a`) coupent la sonnerie et la notification.
 
 ### Un message venu d'un appareil non vérifié
 
