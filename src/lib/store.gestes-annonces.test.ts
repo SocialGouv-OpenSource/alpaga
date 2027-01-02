@@ -30,6 +30,7 @@ vi.mock("./demo", () => ({
         savedImport: async () => [],
         savedAdd: answer([]),
         savedRemove: answer([]),
+        remindersList: async () => [],
         reminderRemove: answer([]),
         toggleReaction: answer(),
         leave: answer(),

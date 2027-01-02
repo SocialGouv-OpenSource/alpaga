@@ -799,6 +799,8 @@ export interface Reminder {
   body: string;
   ts: number;
   at: number;
+  /** Échu (#2004) : sa bannière a été montrée. Il reste dans la liste jusqu’à ce qu’on l’ouvre, le retire ou le reporte. */
+  due?: boolean;
 }
 
 /** Où en est un message programmé. `retrying` : sans réponse claire, un autre essai suit. `missed`, `refused` et `doubtful` attendent une décision de l’agent. */
