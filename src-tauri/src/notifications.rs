@@ -1897,6 +1897,7 @@ mod tests {
             name: kind.to_owned(),
             avatar: None,
             kind,
+            own_server_only: false,
             peer: None,
             external: None,
             encrypted: true,

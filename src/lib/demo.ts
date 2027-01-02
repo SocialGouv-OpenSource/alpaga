@@ -2554,7 +2554,7 @@ export function createDemoBackend(): Backend {
       );
       messages[id] = [];
       later(emitRooms);
-      return { id, filed: true };
+      return { id, filed: true, already: false };
     },
     directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
     groupRoom: async (userIds) => Object.keys(groups).find((id) => groups[id] === groupKey(userIds)) ?? null,
