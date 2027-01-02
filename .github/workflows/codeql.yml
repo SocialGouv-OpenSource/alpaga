@@ -7,7 +7,7 @@
 #   `gh workflow run codeql.yml`), branches comprises.
 # - Plus à chaque commit sur main (#1846) : le suivant annulait l'analyse, et plus de la moitié
 #   ne finissaient pas. Une alerte arrive donc jusqu'à un jour après la fusion. Pour ne pas
-#   attendre, lancer l'analyse à la demande.
+#   attendre, et avant de préparer une version, lancer l'analyse à la demande.
 # - Pas sur les PR, ni dans la file de fusion : la CI de l'organisation est limitée à 20 jobs à
 #   la fois. Seule une PR qui touche ce workflow ou sa configuration l'essaie.
 # - Sur une PR, CodeQL ne signale que ce qui touche les lignes que la PR change (son analyse
