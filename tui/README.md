@@ -100,6 +100,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+J | passer à la ligne ; la saisie grandit jusqu'à un tiers de l'écran, puis défile. Alt+Entrée aussi, sauf dans le Terminal du Mac : sans « Utiliser Option comme touche Méta », **elle y envoie le message** |
 | `@` puis un nom | mentionner quelqu'un : ↑ ↓ choisit, Entrée ou Tab insère, Échap ferme la liste ; la personne citée s'affiche en couleur et sera prévenue |
 | `@room` | prévenir tout le canal ; proposé si vous en avez le droit |
+| `:` puis un nom | insérer un emoji : `:pou` propose 👍 et ceux qui conviennent, avec les mêmes touches que « @ » ; un code entier, comme `:+1:`, devient son emoji. Échap ferme la liste et laisse le code tel quel |
 | `/me` puis un texte | envoyer une action, « Camille arrive » ; elle ne prévient personne |
 | ↑ ↓ | choisir un message ; dans un texte de plusieurs lignes, déplacer le curseur |
 | PgPréc | la page précédente ; les messages plus anciens se chargent s'il le faut |

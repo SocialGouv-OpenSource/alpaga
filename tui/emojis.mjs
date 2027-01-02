@@ -27,13 +27,14 @@ const lignes = json("fr/compact.json")
   .filter((e) => e.group !== undefined && e.group !== 2 && (versions.get(e.hexcode) ?? 0) <= DERNIERE_VERSION)
   .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
   .map((e) => {
-    const cles = [...(e.tags ?? []).flatMap(mots), ...[codes[e.hexcode] ?? []].flat()];
-    return [e.unicode, e.label, versions.get(e.hexcode) ?? 0, [...new Set(cles)].join(" ")].join("\t");
+    const cles = new Set((e.tags ?? []).flatMap(mots));
+    const siens = [codes[e.hexcode] ?? []].flat();
+    return [e.unicode, e.label, versions.get(e.hexcode) ?? 0, [...cles].join(" "), siens.join(" ")].join("\t");
   });
 
 const entete = [
   `Produit par tui/emojis.mjs depuis emojibase-data ${json("package.json").version} : ne pas modifier à la main.`,
-  "Emoji, nom français, version d'Emoji, mots-clés et codes, séparés par des tabulations.",
+  "Emoji, nom français, version d'Emoji, mots-clés, codes, séparés par des tabulations.",
   "",
   ...readFileSync(join(paquet, "LICENSE"), "utf8").trim().split("\n"),
 ].map((ligne) => `# ${ligne}`.trimEnd());

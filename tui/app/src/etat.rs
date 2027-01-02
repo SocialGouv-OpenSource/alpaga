@@ -1375,6 +1375,9 @@ impl Appli {
             self.brouillon = b.texte.clone();
             self.citees = b.citees.clone();
         }
+        if avant == apres && edition_avant == self.edition.is_some() {
+            self.convertir_le_code(&texte_avant);
+        }
         let garder = if avant == apres {
             // Rien d'autre à garder que la fin d'un brouillon déjà gardé.
             self.brouillon_en_cours().filter(|b| b.texte.is_empty())

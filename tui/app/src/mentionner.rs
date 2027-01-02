@@ -1,7 +1,8 @@
 //! Mentionner quelqu'un (#1118) : « @ » dans la saisie propose les membres du
 //! canal, comme sur le bureau (`src/lib/mentions.ts`, `Mentions.tsx`). La
 //! personne choisie rejoint les personnes citées du texte ([`Citee`]), que le
-//! moteur prévient à l'envoi.
+//! moteur prévient à l'envoi. La même liste propose les emojis, après
+//! deux-points (`deux_points.rs`).
 
 use std::collections::HashMap;
 
@@ -17,22 +18,27 @@ use ratatui::{
 use crate::{
     canaux::plier,
     citations::Citee,
+    deux_points,
     etat::{Action, Appli, Personne, Session},
     membres::Membre,
+    reactions,
 };
 
 /// Personnes proposées au plus, comme sur le bureau.
 const PERSONNES: usize = 5;
+/// Emojis proposés au plus : au-delà, mieux vaut préciser le nom.
+const EMOJIS: usize = 6;
 
-/// La mention qui se tape : son « @ », ce qui le suit, et le choix dans la liste.
+/// La mention ou l'emoji qui se tape : son « @ » ou ses deux-points, ce qui suit, et le choix dans la liste.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Proposition {
-    /// Place du « @ » dans la saisie, en octets.
+    /// Place du « @ » ou des deux-points dans la saisie, en octets.
     pub debut: usize,
     pub texte: String,
     pub choisi: usize,
     /// Fermée par Échap : elle ne revient qu'avec une autre mention.
     pub fermee: bool,
+    pub emoji: bool,
 }
 
 /// Les membres du dernier canal lu, et le droit d'y prévenir tout le monde.
@@ -53,6 +59,10 @@ pub enum Choix {
     },
     /// `@room`, et le nombre de membres.
     ToutLeCanal(usize),
+    Emoji {
+        signe: &'static str,
+        nom: &'static str,
+    },
 }
 
 /// La mention en cours à la fin de ce texte, celui d'avant le curseur : un
@@ -134,8 +144,8 @@ pub(crate) fn filtrer<'a>(personnes: &'a [Personne], texte: &str) -> Vec<&'a Per
 }
 
 impl Appli {
-    /// Après un geste : la mention en cours suit la saisie, si elle a `change`
-    /// au même endroit. Une nouvelle mention relit les membres du canal.
+    /// Après un geste : la mention ou l'emoji en cours suit la saisie, si elle a
+    /// `change` au même endroit. Une nouvelle mention relit les membres du canal.
     pub(crate) fn suivre_la_mention(&mut self, change: bool, meme_saisie: bool) -> Option<Action> {
         if !meme_saisie {
             self.proposition = None;
@@ -145,18 +155,21 @@ impl Appli {
         }
         // « /me » part sans mention : rien à proposer.
         let action = self.edition.is_none() && self.brouillon.trim_start().to_lowercase().starts_with("/me ");
-        let Some((debut, texte)) = en_cours(&self.brouillon[..self.curseur()]).filter(|_| !action) else {
+        let tape = &self.brouillon[..self.curseur()];
+        let code = deux_points::en_cours(tape);
+        let emoji = code.is_some();
+        let Some((debut, texte)) = code.or_else(|| en_cours(tape).filter(|_| !action)) else {
             self.proposition = None;
             return None;
         };
         let texte = texte.to_owned();
-        if let Some(p) = self.proposition.as_mut().filter(|p| p.debut == debut) {
+        if let Some(p) = self.proposition.as_mut().filter(|p| p.debut == debut && p.emoji == emoji) {
             p.choisi = 0;
             p.texte = texte;
             return None;
         }
-        self.proposition = Some(Proposition { debut, texte, ..Default::default() });
-        self.vue_active().map(|vue| Action::LireLesMembres(vue.room_id.clone()))
+        self.proposition = Some(Proposition { debut, texte, emoji, ..Default::default() });
+        self.vue_active().filter(|_| !emoji).map(|vue| Action::LireLesMembres(vue.room_id.clone()))
     }
 
     /// Ce que la liste propose ; vide, elle n'est pas affichée. Ceux qui ont
@@ -166,6 +179,10 @@ impl Appli {
         let (Some(p), Some(vue)) = (self.proposition.as_ref().filter(|p| !p.fermee), self.vue_active()) else {
             return Vec::new();
         };
+        if p.emoji {
+            let trouves = reactions::trouver(&p.texte).into_iter().take(EMOJIS);
+            return trouves.map(|e| Choix::Emoji { signe: e.signe, nom: e.nom }).collect();
+        }
         let moi = match &self.session {
             Session::Ready { user_id, .. } => user_id.as_str(),
             _ => return Vec::new(),
@@ -234,15 +251,25 @@ impl Appli {
         true
     }
 
-    /// Remplace ce qui est tapé de « @ » au curseur par la mention, suivie d'une
-    /// espace ; le curseur se place après elle.
+    /// Remplace ce qui est tapé, de « @ » ou des deux-points au curseur, par le
+    /// choix suivi d'une espace ; le curseur se place après elle.
     fn inserer(&mut self, debut: usize, choix: Choix) {
-        self.retirer(debut..self.curseur().max(debut));
-        let Choix::Personne { user_id, nom } = choix else {
-            self.ecrire_au_curseur("@room");
-            self.espacer();
-            return;
+        let curseur = self.curseur().max(debut);
+        let (user_id, nom) = match choix {
+            Choix::Personne { user_id, nom } => (user_id, nom),
+            Choix::ToutLeCanal(_) => {
+                self.retirer(debut..curseur);
+                self.ecrire_au_curseur("@room");
+                return self.espacer();
+            }
+            Choix::Emoji { signe, .. } => {
+                // Le curseur était au milieu du code : sa fin part aussi.
+                self.retirer(debut..curseur + deux_points::fin_du_code(&self.brouillon[curseur..]));
+                self.ecrire_au_curseur(signe);
+                return self.espacer();
+            }
         };
+        self.retirer(debut..curseur);
         let citee = Citee { label: etiquette(&nom), user_id };
         self.ecrire_au_curseur(&citee.label);
         self.espacer();
@@ -281,6 +308,7 @@ pub(crate) fn dessiner(frame: &mut Frame, zone: Rect, appli: &Appli) {
             let (nom, detail) = match choix {
                 Choix::Personne { user_id, nom } => (nom.clone(), user_id.clone()),
                 Choix::ToutLeCanal(membres) => ("@room".to_owned(), format!("prévenir les {membres} membres du canal")),
+                Choix::Emoji { signe, nom } => ((*signe).to_owned(), (*nom).to_owned()),
             };
             let nom = Span::raw(format!("{} {nom}", if i == choisi { "›" } else { " " }));
             let ligne = Line::from(vec![nom, Span::raw(format!("  {detail}")).dim()]);
@@ -293,7 +321,7 @@ pub(crate) fn dessiner(frame: &mut Frame, zone: Rect, appli: &Appli) {
     let depart = (choisi + 2).saturating_sub(usize::from(hauteur));
     let lignes: Vec<Line<'static>> = lignes.into_iter().skip(depart).collect();
     frame.render_widget(Clear, place);
-    let cadre = Block::default().borders(Borders::TOP).title(" Mentionner ");
+    let cadre = Block::default().borders(Borders::TOP).title(if p.emoji { " Emoji " } else { " Mentionner " });
     frame.render_widget(Paragraph::new(Text::from(lignes)).block(cadre), place);
 }
 
@@ -351,6 +379,7 @@ mod tests {
         let nom = |c| match c {
             Choix::Personne { nom, .. } => nom,
             Choix::ToutLeCanal(n) => format!("@room {n}"),
+            Choix::Emoji { signe, .. } => signe.to_owned(),
         };
         appli.propositions().into_iter().map(nom).collect()
     }

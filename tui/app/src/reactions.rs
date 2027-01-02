@@ -20,14 +20,16 @@ use crate::{
 };
 
 /// Un emoji de `emojis.txt`.
-struct Emoji {
-    signe: &'static str,
-    nom: &'static str,
+pub(crate) struct Emoji {
+    pub(crate) signe: &'static str,
+    pub(crate) nom: &'static str,
     version: f32,
     /// Les mots du nom, pliés.
     mots: Vec<String>,
-    /// Mots-clés et codes à la Mattermost (« +1 »), pliés.
+    /// Mots-clés, pliés.
     cles: Vec<String>,
+    /// Codes à la Mattermost (« +1 »), en minuscules.
+    codes: Vec<&'static str>,
 }
 
 /// Lus à la première ouverture du choix.
@@ -40,8 +42,9 @@ static EMOJIS: LazyLock<Vec<Emoji>> = LazyLock::new(|| {
             let version = champs.next()?.parse().ok()?;
             let nom_plie = plier(nom);
             let mots = nom_plie.split(|c: char| !c.is_alphanumeric()).filter(|m| !m.is_empty());
-            let cles = champs.next()?.split(' ').map(plier).collect();
-            Some(Emoji { signe, nom, version, mots: mots.map(str::to_owned).collect(), cles })
+            let cles = champs.next()?.split(' ').filter(|c| !c.is_empty()).map(plier).collect();
+            let codes = champs.next()?.split(' ').filter(|c| !c.is_empty()).collect();
+            Some(Emoji { signe, nom, version, mots: mots.map(str::to_owned).collect(), cles, codes })
         })
         .collect()
 });
@@ -62,7 +65,10 @@ impl Emoji {
         match self.mots.iter().position(|m| m.starts_with(mot)) {
             Some(0) => Some(3),
             Some(_) => Some(2),
-            None => self.cles.iter().any(|c| c.starts_with(mot)).then_some(1),
+            None => {
+                let cle = self.cles.iter().any(|c| c.starts_with(mot));
+                (cle || self.codes.iter().any(|c| c.starts_with(mot))).then_some(1)
+            }
         }
     }
 }
@@ -128,7 +134,7 @@ impl ChoixDeReaction {
 
 /// Les emojis dont chaque mot cherché commence un mot du nom, un mot-clé ou un
 /// code, les meilleurs d'abord. Un emoji tapé ou collé se trouve lui-même.
-fn trouver(texte: &str) -> Vec<&'static Emoji> {
+pub(crate) fn trouver(texte: &str) -> Vec<&'static Emoji> {
     let texte = texte.trim();
     if let Some(emoji) = EMOJIS.iter().find(|e| meme(e.signe, texte)) {
         return vec![emoji];
@@ -146,6 +152,12 @@ fn trouver(texte: &str) -> Vec<&'static Emoji> {
     // À égalité, les plus anciens, souvent les plus connus. Le tri garde l'ordre d'Unicode.
     trouves.sort_by(|(a, x), (b, y)| b.cmp(a).then(rang(x).cmp(&rang(y))).then(x.version.total_cmp(&y.version)));
     trouves.into_iter().take(TROUVES).map(|(_, e)| e).collect()
+}
+
+/// L'emoji de ce code, écrit en entier : « +1 », « thumbsup ».
+pub(crate) fn du_code(code: &str) -> Option<&'static str> {
+    let code = code.to_lowercase();
+    EMOJIS.iter().find(|e| e.codes.contains(&code.as_str())).map(|e| e.signe)
 }
 
 impl Appli {
