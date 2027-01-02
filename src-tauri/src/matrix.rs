@@ -77,7 +77,7 @@ use matrix_sdk::{
                 MediaSource,
                 encryption::RoomEncryptionEventContent,
                 history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
-                join_rules::{AllowRule, JoinRule, RoomJoinRulesEventContent},
+                join_rules::JoinRule,
                 member::MembershipState,
                 message::{
                     AddMentions, EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
@@ -86,7 +86,7 @@ use matrix_sdk::{
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
             },
-            space::{child::SpaceChildEventContent, parent::SpaceParentEventContent},
+            space::child::SpaceChildEventContent,
             tag::{TagInfo, TagName},
         },
         room::{JoinRuleSummary, RoomType},
@@ -140,6 +140,7 @@ mod calls_tests;
 #[cfg(test)]
 mod channel_events_tests;
 pub(crate) mod compose;
+mod creation;
 mod dates;
 pub(crate) mod digest;
 pub(crate) mod drafts;
@@ -150,6 +151,9 @@ pub(crate) mod edits;
 mod expired_calls_tests;
 #[cfg(test)]
 mod files_tests;
+pub(crate) mod followed;
+#[cfg(test)]
+mod followed_tests;
 #[cfg(test)]
 mod formatting_tests;
 #[cfg(test)]
@@ -494,6 +498,11 @@ pub struct MatrixService {
     /// Une modification des sections à la fois : chacune relit les réglages
     /// que la précédente a écrits.
     section_writes: AsyncMutex<()>,
+    /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
+    follow_writes: AsyncMutex<()>,
+    /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
+    /// s'il ne les suivait plus (#1773).
+    written_threads: StdMutex<HashMap<String, String>>,
     /// Clé des messages enregistrés de la session, ouverte au premier usage ;
     /// son verrou fait passer les opérations sur la liste une à une.
     saved_cipher: AsyncMutex<Option<saved::Cipher>>,
@@ -586,6 +595,8 @@ pub struct MatrixService {
     fetched_targets: receipts::Fetched,
     /// Fils où l'utilisateur a participé, dans tous les salons (« Mes fils »).
     participated: threads::Participated,
+    /// « Tous les fils » des équipes ouvertes dans cette vue (#1644).
+    team_threads: threads::Participated,
     /// Pièces jointes des messages affichés et verdicts de l'antivirus.
     antivirus: antivirus::Antivirus,
     /// Essais seulement (#1604) : l'étape de la fermeture en cours et depuis
@@ -622,6 +633,8 @@ impl MatrixService {
             rooms_refresh: Arc::new(room_rows::RoomsRefresh::default()),
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
+            follow_writes: AsyncMutex::new(()),
+            written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
             digest_handle: StdMutex::new(None),
@@ -658,6 +671,7 @@ impl MatrixService {
             focused: StdMutex::new(HashMap::new()),
             fetched_targets: StdMutex::new(HashMap::new()),
             participated: threads::Participated::default(),
+            team_threads: threads::Participated::default(),
             antivirus: antivirus::Antivirus::default(),
             #[cfg(test)]
             fermeture_etape: Arc::new(StdMutex::new(("inactif", Instant::now()))),
@@ -1116,6 +1130,11 @@ impl MatrixService {
                         // Hors du traitement de la synchronisation, qui attend les gestionnaires.
                         if let Some(service) = service.upgrade() {
                             tasks.spawn(service.saved_changed());
+                        }
+                    }
+                    Some(followed::FOLLOWS_EVENT) => {
+                        if let Some(service) = service.upgrade() {
+                            tasks.spawn(service.follows_changed());
                         }
                     }
                     _ => {}
@@ -2039,6 +2058,8 @@ impl MatrixService {
         self.focused.lock().unwrap().clear();
         self.fetched_targets.lock().unwrap().clear();
         self.participated.clear();
+        self.written_threads.lock().unwrap().clear();
+        self.team_threads.clear();
         self.antivirus.clear();
         self.forget(|service| &service.identity);
         self.stop_asking_recovery.store(false, Ordering::Relaxed);
@@ -3000,11 +3021,9 @@ impl MatrixService {
         Ok(())
     }
 
-    /// Crée un canal avec les réglages du client officiel Tchap (tchap-web-v4,
-    /// `createTchapRoom.ts`) : chiffré, historique visible à partir de l'arrivée,
-    /// règle d'accès Tchap (externes ou non), rangé dans l'équipe et ouvert à ses
-    /// membres, ou sur invitation.
-    pub async fn create_channel(&self, input: NewChannel) -> Result<String> {
+    /// Crée un canal ou un forum, avec les réglages du client officiel Tchap
+    /// (`creation.rs`), et le range dans l'équipe.
+    pub async fn create_channel(&self, input: NewChannel) -> Result<CreatedChannel> {
         let client = self.client().await?;
         let name = input.name.trim();
         if name.is_empty() {
@@ -3022,62 +3041,23 @@ impl MatrixService {
             }
             None => None,
         };
-        let team_only = space.is_some() && input.access == "team";
-
-        // Règle d'accès Tchap : « restricted » ferme le canal aux externes,
-        // « unrestricted » le leur ouvre (le serveur interdit ensuite de revenir en arrière).
-        let rule = if input.external { "unrestricted" } else { "restricted" };
-        let mut initial_state = vec![
-            InitialStateEvent::with_empty_state_key(RoomEncryptionEventContent::new(
-                EventEncryptionAlgorithm::MegolmV1AesSha2,
-            ))
-            .to_raw_any(),
-            InitialStateEvent::with_empty_state_key(RoomHistoryVisibilityEventContent::new(HistoryVisibility::Invited))
-                .to_raw_any(),
-        ];
-        if !self.on_other_server() {
-            initial_state.push(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({
-                "type": ACCESS_RULES_EVENT,
-                "state_key": "",
-                "content": { "rule": rule },
-            }))?));
+        let team = space.as_ref().map(|space| space.room_id());
+        let mut request = creation::request(&input, name, team, &server, !self.on_other_server())?;
+        if creation::team_only(&input) {
+            request.room_version = restricted_room_version(&client).await?;
         }
-        let mut room_version = None;
-        if let Some(space) = &space {
-            let mut parent = SpaceParentEventContent::new(vec![server.clone()]);
-            parent.canonical = true;
-            initial_state.push(InitialStateEvent::new(space.room_id().to_owned(), parent).to_raw_any());
-            if team_only {
-                let allow = vec![AllowRule::room_membership(space.room_id().to_owned())];
-                initial_state.push(
-                    InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::restricted(allow)).to_raw_any(),
-                );
-                room_version = restricted_room_version(&client).await?;
-            }
-        }
-        if !team_only {
-            initial_state.push(
-                InitialStateEvent::with_empty_state_key(RoomJoinRulesEventContent::new(JoinRule::Invite)).to_raw_any(),
-            );
-        }
-
-        let mut request = create_room::v3::Request::new();
-        request.name = Some(name.to_owned());
-        request.topic = Some(input.topic.trim().to_owned()).filter(|t| !t.is_empty());
-        request.preset = Some(RoomPreset::PrivateChat);
-        request.creation_content =
-            Some(Raw::from_json(serde_json::value::to_raw_value(&serde_json::json!({ "m.federate": true }))?));
-        request.initial_state = initial_state;
-        request.room_version = room_version;
         let room = client.create_room(request).await.context("le serveur a refusé la création du canal")?;
         let room_id = room.room_id().to_owned();
 
+        let mut filed = true;
         if let Some(space) = space {
-            space.send_state_event_for_key(&room_id, SpaceChildEventContent::new(vec![server])).await.with_context(
-                || format!("le canal «\u{a0}{name}\u{a0}» a été créé, mais n'a pas pu être rangé dans l'équipe"),
-            )?;
+            let child = SpaceChildEventContent::new(vec![server]);
+            if let Err(e) = space.send_state_event_for_key(&room_id, child).await {
+                tracing::warn!("canal créé, mais pas rangé dans son équipe : {e}");
+                filed = false;
+            }
         }
-        Ok(room_id.to_string())
+        Ok(CreatedChannel { id: room_id.to_string(), filed })
     }
 
     // ------------------------------------------------- conversations directes
@@ -4514,6 +4494,7 @@ impl MatrixService {
         let (this, to) = (self.clone(), room_id.clone());
         self.in_turn(&to, async move {
             let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
+            let thread = thread_root.clone();
             // Aperçus préparés par la zone de saisie (#16), au premier niveau du contenu.
             let mut extra = previews::outgoing(&link_previews, &body);
             if let Some(extra) = extra.as_mut() {
@@ -4546,6 +4527,9 @@ impl MatrixService {
             };
             sending::wake(timeline.room());
             timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
+            if let Some(root) = thread {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }
@@ -4564,6 +4548,9 @@ impl MatrixService {
             let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
             sending::wake(timeline.room());
             timeline.send(content.into()).await.context("envoi du message")?;
+            if let Some(root) = thread_root {
+                this.wrote_in_thread(&room_id, &root);
+            }
             Ok(())
         })
     }

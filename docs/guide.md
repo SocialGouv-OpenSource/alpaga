@@ -198,6 +198,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 
 - **Répondre dans un fil.** Passez sur un message et cliquez sur « Répondre dans le fil » : le fil s’ouvre à droite, sans quitter le canal.
 - **Retrouver le message d’origine.** Sur l’ordinateur, « Voir dans le canal », en haut du fil, montre dans le canal le message qui l’a lancé, parmi ceux qui l’entourent. Le fil reste ouvert à côté.
+- **Suivre un fil sans y écrire.** « Suivre ce fil », en haut du fil ou dans « Plus d’actions » du message qui l’a lancé, le met dans « Mes fils ». Sur le téléphone, touchez « Suivre » en haut du fil, ou appuyez longuement sur le message qui l’a lancé : le fil entre dans l’onglet « Fils ». Sa pastille compte alors ses nouvelles réponses. « Ne plus suivre ce fil » l’en retire, même si vous y avez écrit : ses réponses ne vous signalent plus rien, sauf une mention. Si vous y écrivez de nouveau depuis Alpaga, vous le suivez de nouveau. Ce choix vaut sur tous vos appareils.
 - **Garder un fil sous les yeux.** Sur l’ordinateur, le fil ouvert à droite reste affiché quand vous changez de canal, d’équipe ou de conversation. Le haut du fil dit de quel canal il vient, et de quelle équipe si ce n’est pas celle affichée. Votre réponse part dans ce fil, pas dans le canal affiché au centre. Il se ferme avec la croix, ou quand vous ouvrez un autre fil ou un autre panneau. Dans une fenêtre de 600 px de large ou moins, il se ferme quand vous choisissez un canal, pour ne pas le cacher.
 - **Nouvelles réponses.** Quand un fil reçoit une réponse, le message qui ouvre le fil affiche « Nouvelles réponses ». Son canal ne passe pas en gras.
   - Si vous avez participé au fil, la pastille de « Fils de discussion » le compte.
@@ -208,7 +209,7 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
   - « Mes fils » montre ceux auxquels vous avez participé, dans l’équipe ouverte et dans vos conversations privées, ceux qui ont de nouvelles réponses en tête ;
   - « Tous les fils » montre les autres aussi.
 
-  Pour « Mes fils », Alpaga cherche parmi les 100 fils les plus récemment actifs de chaque canal, sans que vous ayez à l’ouvrir. Un fil plus ancien s’ajoute quand vous ouvrez son canal et remontez jusqu’à lui.
+  Pour « Mes fils », Alpaga cherche parmi les 100 fils les plus récemment actifs de chaque canal, sans que vous ayez à l’ouvrir. Pour « Tous les fils », il demande au serveur les 20 plus récents de chaque canal de l’équipe ouverte. Un fil plus ancien s’ajoute quand vous ouvrez son canal et remontez jusqu’à lui. Si le serveur ne répond pas pour certains canaux, une phrase dit combien.
 
   Alpaga retient votre choix. La pastille de « Fils de discussion » compte ceux de vos fils qui ont de nouvelles réponses, quel que soit l’affichage choisi.
 
@@ -225,9 +226,9 @@ Sur Mac, la barre du haut d’Alpaga a des boutons Précédent et Suivant, pour 
 ## Canaux
 
 - **Rejoindre un canal.** « Parcourir les canaux » liste les canaux de l’équipe que vous pouvez rejoindre.
-- **Créer un canal.** Choisissez « Nouveau canal », dans la section Canaux. Un canal créé dans Alpaga est toujours chiffré. Vous choisissez :
-  - ouvert à toute l’équipe, ou sur invitation ;
-  - ouvert ou non aux externes. Ce dernier choix est définitif.
+- **Créer un canal.** Choisissez « Nouveau canal », dans la section Canaux. Vous choisissez :
+  - « Toute l’équipe » ou « Sur invitation » : le canal est chiffré. Vous choisissez aussi de l’ouvrir ou non aux externes ; ce choix est définitif ;
+  - « Forum » : tous les agents de Tchap peuvent le trouver, le rejoindre sans invitation et lire tous ses messages, même anciens. Un forum n’est pas chiffré : n’y écrivez rien de confidentiel. Son nom et son objet sont publics dès la création. Les externes n’y ont pas accès. Sur le serveur Intradef, le forum reste réservé aux agents de ce serveur, pour toujours ; la fenêtre le dit. Créé depuis une équipe, il est rangé avec ses canaux. Ce choix n’existe que sur Tchap.
 - **Gérer un canal.** Le menu du canal permet, selon vos droits :
   - d’inviter des personnes, par leur nom ou par adresse e-mail. Sans rien taper, la fenêtre propose déjà des personnes que vous connaissez et qui ne sont pas dans le canal ;
   - de voir les membres, de changer leur rôle ou de les retirer. « Filtrer les membres » montre d’abord les personnes dont le nom correspond, puis celles de l’organisation cherchée ;

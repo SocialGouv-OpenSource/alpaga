@@ -50,6 +50,8 @@ rc_registration: {per_second: 1000, burst_count: 1000}
 rc_room_creation: {per_second: 1000, burst_count: 1000}
 rc_joins:
   local: {per_second: 1000, burst_count: 1000}
+# Synapse ne publie aucun salon dans l annuaire sans cette règle ; un forum y va (#1750).
+room_list_publication_rules: [{action: allow}]
 experimental_features:
   msc3575_enabled: true
   msc4186_enabled: true
