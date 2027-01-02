@@ -493,6 +493,14 @@ export interface Member {
   canRemove: boolean;
 }
 
+/** Canaux en commun avec une personne (#1815), parmi ceux demandés. */
+export interface SharedRooms {
+  /** La personne y est. */
+  roomIds: string[];
+  /** L’appareil ne connaît pas tous leurs membres : elle y est peut-être. */
+  unsure: string[];
+}
+
 /** Membres d’un canal ou d’une équipe et ce que l’utilisateur peut y faire. */
 export interface Members {
   members: Member[];
@@ -650,6 +658,8 @@ export interface BackendEvents {
   searchIndex(index: SearchIndex): void;
   /** Rappels (#661) : la liste a changé (un rappel ajouté, annulé ou échu). */
   reminders(list: Reminder[]): void;
+  /** Messages programmés (#1776) : l’un d’eux est parti, ou n’a pas pu partir. */
+  scheduledMessages(list: Scheduled[]): void;
   /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
   reminderDue(reminder: Reminder): void;
   /** Linux (#993) : une bannière vient d’être montrée, sans son ; la page joue son son. */
@@ -789,6 +799,33 @@ export interface Reminder {
   body: string;
   ts: number;
   at: number;
+}
+
+/** Où en est un message programmé. `retrying` : sans réponse claire, un autre essai suit. `missed`, `refused` et `doubtful` attendent une décision de l’agent. */
+export type ScheduledFate = "waiting" | "sending" | "retrying" | "missed" | "refused" | "doubtful";
+
+/** Un message à envoyer plus tard (#1776). */
+export interface Scheduled {
+  key: string;
+  roomId: string;
+  roomName: string;
+  threadRoot: string | null;
+  /** Le texte tapé et ses mentions, comme un brouillon, pour le modifier. */
+  text: string;
+  html: string | null;
+  /** Ce qui part. */
+  markdown: string;
+  mentions: OutgoingMentions | null;
+  /** Message cité. */
+  reply: { eventId: string; senderName: string; excerpt: string } | null;
+  at: number;
+  fate: ScheduledFate;
+  /** Pourquoi il a été refusé. */
+  reason: string | null;
+  /** L’agent a confirmé que « @room » préviendrait tout un grand canal ; sinon, l’envoi le revérifie. */
+  roomConfirmed: boolean;
+  /** « @room » préviendrait un grand canal sans que l’agent l’ait confirmé : à demander avant l’envoi. Dit par le moteur. */
+  asksRoom: boolean;
 }
 
 /** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
@@ -1062,6 +1099,10 @@ export interface Backend {
   ): Promise<void>;
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  /** Renvoie un message refusé par le serveur (#1940) ; `id` : celui de sa ligne, il n’a pas d’`eventId`. */
+  resendMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
+  /** Supprime un message refusé, resté sur l’appareil. */
+  discardMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
   /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
   /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
@@ -1108,6 +1149,17 @@ export interface Backend {
   /** Ajoute un rappel (un par message, le dernier choisi) ; rend la liste. */
   reminderAdd(reminder: Reminder): Promise<Reminder[]>;
   reminderRemove(key: string): Promise<Reminder[]>;
+  /** Messages à envoyer plus tard (#1776), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
+  scheduledList(): Promise<Scheduled[]>;
+  /** Programme un message ; rend la liste. */
+  scheduledAdd(message: Omit<Scheduled, "key" | "fate" | "reason" | "asksRoom">): Promise<Scheduled[]>;
+  /** L’annule, ou le reprend pour le modifier. Refusé s’il part ou s’il est parti. */
+  scheduledRemove(key: string): Promise<Scheduled[]>;
+  /**
+   * L’envoie sans attendre ; une erreur dit pourquoi il n’est pas parti. `resend` : l’agent sait qu’il est
+   * peut-être déjà parti. `notifyRoom` : il confirme « @room ».
+   */
+  scheduledSendNow(key: string, resend: boolean, notifyRoom: boolean): Promise<Scheduled[]>;
   /** Synthèse (#1018) : réglages, synthèses gardées et dernière exécution. */
   digestState(): Promise<DigestState>;
   /** L’agent a vu les synthèses jusqu’à `ts` (ms) ; rend l’état. */
@@ -1179,6 +1231,11 @@ export interface Backend {
    * souvent que ceux qui y ont écrit récemment.
    */
   knownPeople(roomIds: string[]): Promise<Person[]>;
+  /**
+   * Canaux en commun avec une personne (#1815), parmi ceux-ci, d’après l’appareil. `ask` demande
+   * au serveur les membres de ceux qu’il ne connaît pas tous : une requête par canal.
+   */
+  sharedRooms(userId: string, roomIds: string[], ask: boolean): Promise<SharedRooms>;
   /** Personnes ignorées, telles que l’appareil les connaît : sans requête au serveur (#1582). */
   knownIgnored(): Promise<string[]>;
   /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */

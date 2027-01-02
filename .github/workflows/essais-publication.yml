@@ -13,6 +13,8 @@ on:
       - outils/verifier-latest-json.sh
       - outils/retirer-version*
       - outils/commit-de-version*
+      - outils/version-seule*
+      - outils/ranger-ajouts*
       - outils/version-precedente.sh
       - outils/version-du-profil*
       - outils/veille-mac*
@@ -102,6 +104,12 @@ jobs:
       # Dans un petit dépôt fabriqué : des poussées de plusieurs commits (version.yml, #1833).
       - name: Commit de version, cas fabriqués
         run: outils/commit-de-version.essai.sh
+
+      # Ce qu'une PR de version peut changer, et le rangement des ajouts qu'elle porte (#1933).
+      - name: PR de version et ajouts au guide, cas fabriqués
+        run: |
+          outils/version-seule.essai.sh
+          outils/ranger-ajouts.essai.sh
 
       # Dans un petit dépôt fabriqué, avec un faux gh.
       - name: Version du profil relu, cas fabriqués

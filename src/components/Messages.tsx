@@ -28,7 +28,7 @@ import {
   stripBidiControls,
   stripReplyFallback,
 } from "../lib/format";
-import { focusIsLost, returnFocusTo } from "../lib/focus";
+import { backToComposer, focusIsLost, returnFocusTo } from "../lib/focus";
 import { RichBody, type MessageLink, type MessageTarget } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import { reducedMotion } from "../lib/motion";
@@ -47,10 +47,12 @@ import {
   canReply,
   copyMessageLink,
   copyMessageText,
+  discardMessage,
   getState,
   goToMessage,
   markUnreadFrom,
   openModal,
+  resendMessage,
   savedKey,
   setPinned,
   setState,
@@ -578,6 +580,38 @@ interface ItemProps {
   threadSince?: string;
 }
 
+/** Refusé par le serveur, un message reste sur l’appareil (#1940) : on le renvoie, ou on le supprime. */
+function Unsent({ roomId, threadRoot, id, text }: { roomId: string; threadRoot: string | null; id: string; text: string }) {
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const act = async (action: typeof resendMessage) => {
+    if (busy) return;
+    setBusy(true);
+    // Les boutons partent avec l’échec : le focus doit aller ailleurs. Au téléphone, la zone de
+    // saisie ouvrirait le clavier : il va à « Plus d’actions », du message renvoyé ou, supprimé,
+    // du précédent. Choisi avant : la ligne peut partir la première.
+    const mores = [...(box.current?.closest(".day-group")?.parentElement?.querySelectorAll<HTMLElement>(".m-msg-more") ?? [])];
+    const here = mores.findIndex((more) => more.closest(".msg")?.contains(box.current));
+    const more = action === discardMessage ? (mores[here - 1] ?? mores[here + 1]) : mores[here];
+    const done = await action(roomId, threadRoot, id);
+    setBusy(false);
+    if (!done) return;
+    if (!IS_MOBILE) backToComposer(tlKey(roomId, threadRoot));
+    else if (focusIsLost() || box.current?.contains(document.activeElement)) more?.focus({ preventScroll: true });
+  };
+  return (
+    <div ref={box} className="msg-state failed">
+      Échec de l’envoi
+      <button type="button" className="btn-link" aria-describedby={text} onClick={() => void act(resendMessage)}>
+        Renvoyer
+      </button>
+      <button type="button" className="btn-link" aria-describedby={text} onClick={() => void act(discardMessage)}>
+        Supprimer
+      </button>
+    </div>
+  );
+}
+
 /** L’appareil qui a chiffré le message (#1730), avec les mots d’Element. */
 const DEVICE_WARNINGS: Record<DeviceWarning, string> = {
   unsignedDevice: "Chiffré par un appareil non vérifié par son propriétaire.",
@@ -798,7 +832,7 @@ export const MessageItem = memo(function MessageItem({
             {DEVICE_WARNINGS[m.deviceWarning]}
           </div>
         )}
-        {m.sendState === "failed" && <div className="msg-state failed">Échec de l’envoi</div>}
+        {m.sendState === "failed" && <Unsent roomId={roomId} threadRoot={threadRoot} id={m.id} text={`${id}-text`} />}
         {threadLink && reactions}
         {(threadLink || reactions || readers) && (
           <div className="msg-foot">

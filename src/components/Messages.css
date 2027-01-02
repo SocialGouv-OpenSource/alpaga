@@ -242,6 +242,26 @@
 .msg-state.mismatched {
   color: var(--danger-text);
 }
+/* Refusé (#1940) : « Renvoyer » et « Supprimer » à la suite. */
+.msg-state.failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+.msg-state.failed .btn-link {
+  min-height: 24px;
+  font-size: inherit;
+  /* L’anneau ne mord pas sur la ligne du dessus. */
+  outline-offset: 0;
+}
+/* Au doigt : « Supprimer » ne se confirme pas, il s’écarte de « Renvoyer ». */
+html.mobile .msg-state.failed {
+  column-gap: 24px;
+}
+html.mobile .msg-state.failed .btn-link {
+  min-height: 44px;
+}
 /* L’appareil du message (#1730) : en gris, sauf s’il est à un autre compte que l’auteur. */
 .msg-state.device svg {
   margin-right: 4px;

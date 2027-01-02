@@ -1,8 +1,6 @@
 //! Essais de `trust.rs` (#1730) : un vrai message chiffré, d'un autre client du SDK à
 //! Alpaga, par le faux serveur ; l'appareil de son auteur n'est signé qu'ensuite.
 
-use std::time::{Duration, Instant};
-
 use matrix_sdk::{
     Client,
     deserialized_responses::AlgorithmInfo,
@@ -135,16 +133,14 @@ async fn write(server: &MatrixMockServer, peer: &Client, alpaga: &Client, id: &s
 
 /// L'avertissement du message affiché, dès qu'il est celui-là.
 async fn warned(bench: &Bench, text: &str, expected: Option<&str>) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let last = bench.emitted("timeline").pop().unwrap_or_default();
-        let shown = last["items"].as_array().and_then(|items| items.iter().find(|m| m["body"] == text).cloned());
-        if shown.as_ref().is_some_and(|message| message["deviceWarning"].as_str() == expected) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "« {text} », attendu {expected:?} : {shown:#?}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    bench
+        .until_emitted(|| {
+            let last = bench.emitted("timeline").pop().unwrap_or_default();
+            let shown = last["items"].as_array().and_then(|items| items.iter().find(|m| m["body"] == text).cloned());
+            let warned = shown.as_ref().is_some_and(|message| message["deviceWarning"].as_str() == expected);
+            warned.then_some(()).ok_or_else(|| format!("« {text} », attendu {expected:?} : {shown:#?}"))
+        })
+        .await;
 }
 
 /// Un faux serveur, et Alpaga sur une session que son agent n'a pas vérifiée.

@@ -7,7 +7,7 @@
 // y est donc un simple champ de texte, comme celui de « Mentions », où la saisie marche, et le
 // résultat choisi est dit par la région d’annonce de l’app.
 
-import { useEffect, useRef, type AriaAttributes, type AriaRole } from "react";
+import { useEffect, useRef, type AriaAttributes, type AriaRole, type FocusEvent } from "react";
 import { announce } from "../lib/store";
 
 /** Sous Windows, le résultat choisi est dit par une annonce, et non désigné par le champ. */
@@ -62,7 +62,8 @@ export function useListField({ list, chosen, index, count }: ListField): AriaAtt
       const text = `${spokenText(option)}, ${index + 1} sur ${count}`;
       if (text === said.current) return;
       said.current = text;
-      announce(text);
+      // Le lecteur d’écran a porté le focus sur le résultat : il le lit déjà.
+      if (!option.contains(document.activeElement)) announce(text);
     }, SAY_AFTER_MS);
     return () => window.clearTimeout(timer);
   });
@@ -75,3 +76,12 @@ export function useListField({ list, chosen, index, count }: ListField): AriaAtt
     "aria-activedescendant": chosen,
   };
 }
+
+/**
+ * Le choix suit le focus qu’un lecteur d’écran porte sur un résultat : en mode balayage, le
+ * Narrateur y va lui-même avec ses flèches, et le choix d’Alpaga restait sur un autre (#1744).
+ */
+export const followFocus = (choose: (index: number) => void) => (e: FocusEvent<HTMLElement>) => {
+  const index = e.target.closest("[data-index]")?.getAttribute("data-index");
+  if (index) choose(Number(index));
+};

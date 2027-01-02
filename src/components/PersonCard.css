@@ -28,6 +28,9 @@
   position: fixed;
   z-index: 40;
   width: 300px;
+  /* Fenêtre basse ou texte agrandi : la fiche y tient, et défile (#1815). */
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -93,6 +96,8 @@
 .person-card.m-person {
   position: static;
   width: auto;
+  max-height: none;
+  overflow-y: visible;
   padding: 8px 8px 16px;
   border: none;
   box-shadow: none;
@@ -105,4 +110,72 @@
 }
 .m-person .person-card-write {
   height: 44px;
+}
+
+/* Canaux en commun (#1815) : une longue liste défile dans la fiche, qui reste à l'écran. */
+.person-card-shared-title {
+  margin: 0;
+}
+.person-card-shared-title:focus {
+  outline: none;
+}
+.person-card-shared-title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.person-card-channels {
+  margin: 2px -8px 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+  list-style: none;
+}
+.person-card-channel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.person-card-channel:hover {
+  background: var(--hover);
+}
+.person-card-channel:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.person-card-channel-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.person-card-channel-team {
+  max-width: 40%;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.person-card-unsure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+/* Au téléphone, la feuille défile elle-même. */
+.m-person .person-card-channels {
+  max-height: none;
+}
+.m-person .person-card-channel {
+  min-height: 44px;
+}
+.m-person .person-card-unsure .btn-link {
+  min-height: 44px;
 }

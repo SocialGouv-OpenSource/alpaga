@@ -323,3 +323,24 @@ describe("brouillon en HTML", () => {
     );
   });
 });
+
+describe("canal cité avec « # » (#1812)", () => {
+  const href = "https://matrix.to/#/!salon:exemple.fr?via=exemple.fr&via=exemple.org";
+  const general = { label: "#général", href };
+  const marie = { label: "@Marie", userId: "@marie:exemple.fr" };
+
+  it("se retrouve dans un brouillon repris et un message modifié, avec son lien", () => {
+    const text = "@Marie : #général puis #général";
+    const back = editableMentions(text, draftHtml(text, [general, marie]));
+    expect(back.text).toBe(text);
+    expect(back.refs).toEqual([marie, general, general]);
+  });
+
+  it("un lien tapé en Markdown vers un canal reste comme il est écrit", () => {
+    for (const shown of ["le canal", "#général"]) {
+      const text = `Voir [${shown}](${href})`;
+      const html = `Voir <a href="${href.replace("&", "&amp;")}">${shown}</a>`;
+      expect(editableMentions(text, html)).toEqual({ text, refs: [] });
+    }
+  });
+});

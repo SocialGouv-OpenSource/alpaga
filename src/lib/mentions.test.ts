@@ -1,7 +1,7 @@
 // Mention en cours de saisie dans la zone de saisie (#22, #504).
 
 import { describe, expect, it } from "vitest";
-import { filterPeople, mentionQuery, mentionRanges } from "./mentions";
+import { channelQuery, filterPeople, mentionQuery, mentionRanges, withMentions } from "./mentions";
 
 const at = (text: string) => mentionQuery(text, text.length);
 
@@ -25,6 +25,44 @@ describe("mentionQuery", () => {
     expect(at("@Marie Dupont !")).toBeNull();
     expect(at("@Marie Dupont :")).toBeNull();
     expect(at("@Marie, tu")).toBeNull();
+  });
+});
+
+describe("channelQuery (#1812)", () => {
+  const channelAt = (text: string) => channelQuery(text, text.length);
+
+  it("suit ce qui est tapé depuis « # », dès une lettre", () => {
+    expect(channelAt("Voir #gen")).toEqual({ start: 5, query: "gen" });
+    expect(channelAt("#équipe-pro")).toEqual({ start: 0, query: "équipe-pro" });
+    expect(channelAt("(#veille num")).toEqual({ start: 1, query: "veille num" });
+  });
+
+  it("laisse les titres, les numéros et les adresses", () => {
+    for (const text of ["#", "# ", "# Titre", "## Titre", "##titre", "ticket #12", "page#accueil", "https://exemple.fr/#accueil"])
+      expect(channelAt(text), text).toBeNull();
+  });
+
+  it("s’arrête à une espace finale, une ponctuation ou un retour à la ligne", () => {
+    for (const text of ["#gen ", "#gen, voir", "#gen\nsuite"]) expect(channelAt(text), text).toBeNull();
+  });
+});
+
+describe("canal cité (#1812)", () => {
+  const href = "https://matrix.to/#/!salon:exemple.fr?via=exemple.fr&via=exemple.org";
+  const general = { label: "#général", href };
+  const marie = { label: "@Marie", userId: "@marie:exemple.fr" };
+
+  it("part en lien, avec « #nom » dans le texte, et ne notifie personne", () => {
+    expect(withMentions("Voir #général.", [general])).toEqual({
+      markdown: `Voir [\\#général](<${href}>).`,
+      mentions: { plain: "Voir #général.", userIds: [], room: false },
+    });
+    expect(withMentions("@Marie, voir #général", [general, marie]).mentions?.userIds).toEqual(["@marie:exemple.fr"]);
+  });
+
+  it("ni dans le code, ni sans avoir été choisi", () => {
+    expect(withMentions("`#général`", [general]).mentions).toBeNull();
+    expect(withMentions("#général", []).mentions).toBeNull();
   });
 });
 
