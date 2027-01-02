@@ -397,16 +397,37 @@ function EditedMark({ roomId, m }: { roomId: string; m: Message }) {
   );
 }
 
+/** Là où le menu du système sert mieux que le nôtre (#2009) : copier un lien ou une image, corriger un mot. */
+const SYSTEM_MENU = 'a[href], img:not(.avatar-img), video, audio, input, textarea, select, [contenteditable="true"], [role="dialog"]';
+
+/** Ce point est sur du texte sélectionné. */
+function onSelection(x: number, y: number): boolean {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+  const boxes = [...selection.getRangeAt(0).getClientRects()];
+  return boxes.some((box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom);
+}
+
+/** Menu ouvert par un clic droit ou au clavier sur le message (#2009) : à cet endroit. Null : par son bouton. */
+type MenuSpot = { x: number; y: number } | null;
+
 function MessageMenu({
   m,
   roomId,
   threadRoot,
   menu,
+  spot,
+  onSpot,
+  row,
 }: {
   m: Message;
   roomId: string;
   threadRoot: string | null;
   menu: ReturnType<typeof useMenu>;
+  spot: MenuSpot;
+  onSpot: (spot: MenuSpot) => void;
+  /** Le message : ouvert sur lui, le menu lui rend le focus. */
+  row: RefObject<HTMLElement | null>;
 }) {
   const { open, setOpen, ref } = menu;
   const deletable = useStore((s) => canDelete(s, roomId, m));
@@ -433,24 +454,37 @@ function MessageMenu({
     (reportable ? 1 : 0) +
     (deletable ? 1 : 0);
   const height = items * 36 + (deletable ? 9 : 0) + 14;
+  const box = useRef<HTMLDivElement>(null);
+
+  // À l’endroit du clic, sans sortir de la fenêtre.
+  useLayoutEffect(() => {
+    if (!open || !spot || !box.current) return;
+    const { width, height } = box.current.getBoundingClientRect();
+    setPos({
+      left: Math.max(8, Math.min(spot.x, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(spot.y, window.innerHeight - height - 8)),
+    });
+  }, [open, spot]);
 
   useEffect(() => {
     if (!open) return;
-    if (byKeyboard.current) ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    if (spot || byKeyboard.current) ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     // Échap ferme le menu, et seulement lui : ni le fil (raccourci global de App) ni une modification.
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      if (ref.current?.contains(document.activeElement)) button.current?.focus();
+      if (ref.current?.contains(document.activeElement)) (spot ? row : button).current?.focus({ preventScroll: true });
       setOpen(false);
     };
     window.addEventListener("keydown", esc, true);
     return () => window.removeEventListener("keydown", esc, true);
-  }, [open, ref, setOpen]);
+  }, [open, ref, setOpen, spot, row]);
 
   const pick = (action: () => void) => () => {
     setOpen(false);
+    // Avant le choix : la fenêtre qu’il ouvre rendra le focus au message en se fermant.
+    if (spot) row.current?.focus({ preventScroll: true });
     action();
   };
   const eventId = m.eventId;
@@ -472,13 +506,14 @@ function MessageMenu({
             top: below ? box.bottom + 4 : Math.max(8, box.top - 4 - height),
           });
           byKeyboard.current = e.detail === 0;
+          onSpot(null);
           setOpen(!open);
         }}
       >
         <IconMore />
       </button>
       {open && (
-        <div className="menu menu-pop msg-menu" role="menu" aria-label="Actions du message" style={pos}>
+        <div ref={box} className="menu menu-pop msg-menu" role="menu" aria-label="Actions du message" style={pos}>
           {editable && (
             <button type="button" role="menuitem" className="menu-item" onClick={pick(() => startEdit(roomId, threadRoot, m))}>
               <IconPen />
@@ -644,6 +679,9 @@ export const MessageItem = memo(function MessageItem({
   const canAct = !!m.eventId && !redacted;
   const editingThis = useStore((s) => !!m.eventId && s.editing[tlKey(roomId, threadRoot)]?.eventId === m.eventId);
   const menu = useMenu();
+  const [spot, setSpot] = useState<MenuSpot>(null);
+  /** Le bouton droit s’est abaissé sur du texte déjà sélectionné. */
+  const onSelected = useRef(false);
   // Fiche de l’auteur (#503, #531) : son nom et son avatar l’ouvrent.
   const author = usePersonCard({ userId: m.sender, name: m.senderName, avatar: m.senderAvatar });
   /** Sélecteur d’emoji ouvert pour réagir (#299) : la barre reste visible, comme pour le menu. */
@@ -730,6 +768,12 @@ export const MessageItem = memo(function MessageItem({
       ? `${id}-meta ${id}-when ${id}-text`
       : `${id}-meta ${id}-text`;
   const label = m.deviceWarning ? `${head} ${id}-device` : head;
+  // Le menu du message, par un clic droit ou au clavier (#2009). Au téléphone, l’appui long.
+  const hasMenu = keyboard && canAct && !editingThis;
+  const openMenuAt = (x: number, y: number) => {
+    setSpot({ x, y });
+    menu.setOpen(true);
+  };
   return (
     <div
       ref={row}
@@ -745,6 +789,32 @@ export const MessageItem = memo(function MessageItem({
         if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || threadRoot || !m.eventId || m.sendState) return;
         e.preventDefault();
         void markUnreadFrom(roomId, m);
+      }}
+      onMouseDownCapture={(e) => {
+        // Lu dès l’appui : sur Mac, le clic droit sélectionne ensuite de lui-même le mot visé.
+        onSelected.current = (e.button === 2 || e.ctrlKey) && onSelection(e.clientX, e.clientY);
+      }}
+      onContextMenu={(e) => {
+        const selected = onSelected.current;
+        onSelected.current = false;
+        const target = e.target as Element;
+        // La fiche d’une personne est dans le message pour React, pas dans la page.
+        if (!hasMenu || !e.currentTarget.contains(target)) return;
+        // Sur notre menu, ou juste après la touche Menu, qui l’a déjà ouvert : rien de plus.
+        if (target.closest('[role="menu"]')) return e.preventDefault();
+        const own = target.closest(SYSTEM_MENU);
+        if (selected || (own && e.currentTarget.contains(own))) return;
+        e.preventDefault();
+        if (onSelection(e.clientX, e.clientY)) window.getSelection()?.removeAllRanges();
+        openMenuAt(e.clientX, e.clientY);
+      }}
+      onKeyDown={(e) => {
+        // Touche Menu et Maj F10, sur le message choisi au clavier. Sur Mac, rien d’autre n’y répond.
+        const asked = e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey);
+        if (!asked || !hasMenu || e.target !== e.currentTarget) return;
+        e.preventDefault();
+        const line = e.currentTarget.getBoundingClientRect();
+        openMenuAt(line.left + 24, line.bottom);
       }}
     >
       <div className="msg-gutter" style={compact ? undefined : { width: avatarSize }}>
@@ -908,7 +978,7 @@ export const MessageItem = memo(function MessageItem({
           >
             <IconBookmark />
           </button>
-          <MessageMenu m={m} roomId={roomId} threadRoot={threadRoot} menu={menu} />
+          <MessageMenu m={m} roomId={roomId} threadRoot={threadRoot} menu={menu} spot={spot} onSpot={setSpot} row={row} />
         </div>
       )}
     </div>

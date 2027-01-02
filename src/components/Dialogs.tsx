@@ -4595,6 +4595,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [["Maj Tab"], "Depuis la zone de saisie : aller au dernier message"],
       [["↑", "↓"], "Passer d’un message à l’autre"],
       [["Tab"], "Entrer dans les actions du message"],
+      [["Maj F10"], "Ouvrir le menu du message choisi, comme un clic droit"],
       [["Échap"], "Revenir à la zone de saisie"],
       [[key("⌥ clic", "Alt clic")], "Sur un message : marquer comme non lu à partir de lui"],
     ],
