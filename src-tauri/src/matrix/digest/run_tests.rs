@@ -1350,21 +1350,15 @@ async fn in_line<F: Future>(bench: &Bench, command: F) -> Pin<Box<F>> {
     }
 }
 
-/// Mène une commande jusqu'à ce qu'elle prenne la base, et l'arrête là : elle la tient
-/// tant que l'essai ne la relance pas.
-async fn holding_store<F: Future>(bench: &Bench, command: F) -> Pin<Box<F>> {
-    /// Une tâche de fond rend la base d'elle-même, en quelques millisecondes.
-    const RETURNED: Duration = Duration::from_secs(2);
-    let mut command = Box::pin(command);
-    let started = Instant::now();
-    loop {
-        assert!(futures_util::poll!(command.as_mut()).is_pending(), "finie sans prendre la base");
-        if tokio::time::timeout(RETURNED, bench.service.saved_cipher.lock()).await.is_err() {
-            return command;
-        }
-        assert!(started.elapsed() < WAIT, "la commande n'a jamais pris la base");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+/// Lance un aperçu, et l'arrête au moment où il lit la clé : il tient la base, pas la session,
+/// jusqu'à ce que l'essai le relâche.
+async fn preview_reading_key(
+    bench: &Bench,
+) -> (JoinHandle<anyhow::Result<Option<DigestEntry>>>, tokio::sync::oneshot::Sender<()>) {
+    let (reading, release) = crate::matrix::saved::pause::on_read(&bench.service, b"alpaga.digest.key");
+    let preview = tokio::spawn(bench.service.clone().digest_preview(config()));
+    tokio::time::timeout(WAIT, reading).await.expect("l'aperçu n'a jamais lu la clé").expect("arrêt retiré");
+    (preview, release)
 }
 
 /// Une liste des modèles s'abonne au signal avant de lire la clé : abonnée,
@@ -3763,10 +3757,11 @@ async fn un_apercu_ne_part_pas_avec_une_cle_effacee_entre_temps() {
     install(&bench, &dir, &format!("env > {}\n{}", quoted(&env), finishing(recipe::NODE, &summary_output())));
 
     // L'aperçu s'arrête en lisant la clé, la base prise ; la désactivation l'attend derrière lui.
-    let preview = holding_store(&bench, bench.service.clone().digest_preview(config())).await;
+    let (preview, release) = preview_reading_key(&bench).await;
     let disable = in_line(&bench, bench.service.clone().digest_disable()).await;
     let before = bench.emitted("digest").len();
-    let (preview, disable) = (tokio::spawn(preview), tokio::spawn(disable));
+    let disable = tokio::spawn(disable);
+    release.send(()).expect("l'aperçu n'attendait plus");
     ended(disable).await.expect("désactivation");
     assert_eq!(raw(&bench, b"alpaga.digest.key").await, None);
     let previewed = ended(preview).await;
@@ -3891,11 +3886,12 @@ async fn un_apercu_dont_la_cle_change_avant_la_place_la_libere() {
     let token = bench.service.clone().digest_pending().await.unwrap().expect("autre adresse en attente").token;
 
     // L'aperçu s'arrête en lisant la clé, la base prise ; la décision l'attend derrière lui.
-    let preview = holding_store(&bench, bench.service.clone().digest_preview(config())).await;
+    let (preview, release) = preview_reading_key(&bench).await;
     let key = Some("sk-FACTICE-autre-adresse-0099".to_owned());
     let decide = in_line(&bench, bench.service.clone().digest_decide(token, true, key)).await;
     let before = bench.emitted("digest").len();
-    let (preview, decide) = (tokio::spawn(preview), tokio::spawn(decide));
+    let decide = tokio::spawn(decide);
+    release.send(()).expect("l'aperçu n'attendait plus");
     ended(decide).await.expect("décision");
     let previewed = ended(preview).await;
     let runnings: Vec<Value> = bench.emitted("digest")[before..].iter().map(|state| state["running"].clone()).collect();

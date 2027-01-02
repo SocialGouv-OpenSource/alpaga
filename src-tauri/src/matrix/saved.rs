@@ -348,6 +348,8 @@ impl SavedStore<'_> {
     /// Une autre liste gardée sur l'appareil, chiffrée avec la même clé : le
     /// journal des mentions (#629). Rien d'écrit : la valeur par défaut.
     pub(super) async fn read_value<T: serde::de::DeserializeOwned + Default>(&self, key: &[u8]) -> Result<T> {
+        #[cfg(test)]
+        pause::check(self.service, key).await;
         match self.client.state_store().get_custom_value(key).await.context("lecture de la base")? {
             Some(data) => self.cipher.decrypt_value(&data).context("déchiffrement"),
             None => Ok(T::default()),
@@ -541,6 +543,48 @@ fn merge_legacy(
         }
     }
     list
+}
+
+/// Essais : une lecture arrêtée au moment de lire une valeur, la base prise. Les autres commandes
+/// passent alors derrière elle, dans un ordre que l'essai connaît.
+#[cfg(test)]
+pub(super) mod pause {
+    use std::sync::Mutex;
+
+    use tokio::sync::oneshot;
+
+    use super::MatrixService;
+
+    /// Un arrêt posé : le moteur (son adresse), la valeur, de quoi dire que la lecture y est, et
+    /// de quoi attendre qu'on la relâche.
+    type Stop = (usize, &'static [u8], oneshot::Sender<()>, oneshot::Receiver<()>);
+
+    static STOPS: Mutex<Vec<Stop>> = Mutex::new(Vec::new());
+
+    /// L'arrêt de la prochaine lecture (`read_value`) de `key`. Le premier canal dit qu'elle y est ;
+    /// le second la relâche, comme son abandon.
+    pub(in crate::matrix) fn on_read(
+        service: &MatrixService,
+        key: &'static [u8],
+    ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, reading) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        STOPS.lock().unwrap().push((std::ptr::from_ref(service) as usize, key, reached, released));
+        (reading, release)
+    }
+
+    pub(super) async fn check(service: &MatrixService, key: &[u8]) {
+        let at = std::ptr::from_ref(service) as usize;
+        let stop = {
+            let mut stops = STOPS.lock().unwrap();
+            let found = stops.iter().position(|&(stop_at, stop, ..)| stop_at == at && stop == key);
+            found.map(|index| stops.remove(index))
+        };
+        if let Some((_, _, reached, released)) = stop {
+            let _ = reached.send(());
+            let _ = released.await;
+        }
+    }
 }
 
 /// Essais : une panne de la base sur une valeur. Une écriture ou un effacement
