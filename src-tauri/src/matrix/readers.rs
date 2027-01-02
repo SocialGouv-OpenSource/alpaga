@@ -24,7 +24,8 @@ pub struct MessageReader {
 }
 
 /// Lecteurs arrêtés à ce message, les plus récents d'abord. L'auteur a forcément lu son
-/// message : il n'y est pas, ni soi-même.
+/// message : il n'y est pas, ni soi-même. Le SDK ne range déjà pas notre propre lecture sur les
+/// messages : l'écarter ici aussi garde la règle s'il changeait.
 pub(super) fn readers_of<'a>(event: &'a EventTimelineItem, own: &UserId) -> Vec<(&'a UserId, &'a Receipt)> {
     let mut readers: Vec<_> = event
         .read_receipts()
@@ -100,7 +101,8 @@ mod tests {
     }
 
     /// Vingt personnes arrêtées au premier message, une au second : plus que ce qu'un message
-    /// porte. L'auteur et vous avez lu aussi, et n'y êtes pas.
+    /// porte. L'auteur et vous avez lu aussi, et n'y êtes pas : l'auteur par `readers_of`, vous
+    /// déjà par le SDK.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn tous_les_lecteurs_du_plus_recent_au_plus_ancien() {
         let server = mock_server().await;

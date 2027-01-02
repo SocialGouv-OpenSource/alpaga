@@ -202,8 +202,9 @@ function useLongPress() {
         };
         return () => openSheet(sheet);
       }
-      // Le nom et l’avatar de l’auteur sont des boutons (fiche, #531) : l’appui long y garde les actions du message.
-      if (!msg || target.closest("button:not([data-person-card]), a, input, textarea, .spoiler")) return null;
+      // Le nom et l’avatar de l’auteur (fiche, #531) et les pastilles « Lu par » (#2010) sont des
+      // boutons : l’appui long y garde les actions du message.
+      if (!msg || target.closest("button:not([data-person-card], .readers), a, input, textarea, .spoiler")) return null;
       if (!layer?.dataset.room || !msg.dataset.id) return null;
       const sheet = {
         kind: "message" as const,

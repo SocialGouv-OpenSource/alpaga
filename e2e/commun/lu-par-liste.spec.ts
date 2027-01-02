@@ -1,7 +1,7 @@
 // « Lu par » (#2010) : toutes les personnes dont la lecture s'arrête à un message, au bureau et au
 // téléphone, en mode démo.
 import type { Locator, Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { appuiLong, expect, ouvrirDemo, test } from "../outils";
 
 const toucher = (cible: Locator, mobile: boolean) => (mobile ? cible.tap() : cible.click());
 const fenetre = (page: Page) => page.getByRole("dialog", { name: "Lu par", exact: true });
@@ -61,4 +61,17 @@ test("au clavier, les actions du message ouvrent la liste", async ({ page, depar
   await fermer(page, isMobile);
   // Le focus revient au message, ou à son bouton.
   await expect.poll(() => ligne.evaluate((l) => l.contains(document.activeElement))).toBe(true);
+});
+
+test("téléphone : l'appui long sur les pastilles ouvre les actions du message, pas la liste", async ({ page, depart, isMobile }) => {
+  test.skip(!isMobile, "au bureau, pas d'appui long");
+  const { pastilles } = await ouvrirMessageLu(page, depart, isMobile);
+  await appuiLong(page, pastilles);
+  const actions = page.getByRole("dialog", { name: "Actions du message" });
+  await expect(actions).toBeVisible();
+  // Le doigt levé n'ouvre pas la liste en plus.
+  await page.mouse.up();
+  await actions.getByRole("button", { name: "Annuler" }).tap();
+  await expect(actions).toBeHidden();
+  await expect(fenetre(page)).toBeHidden();
 });
