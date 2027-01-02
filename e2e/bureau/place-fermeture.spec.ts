@@ -1,6 +1,6 @@
 // Fermer un volet ou une fenêtre rend le focus au bouton qui l'a ouvert, sans faire défiler
 // ce qui l'entoure : la liste des canaux garde sa place, même si ce bouton n'est plus à
-// l'écran (#1417). Tab repart de lui, et le navigateur ramène alors le focus à l'écran.
+// l'écran (#1417). ↓ repart de lui (#1920), et le navigateur ramène alors le focus à l'écran.
 // Les volets s'ouvrent ici au clavier : sur Mac, un clic ne donne pas le focus à un bouton.
 import type { Locator, Page } from "@playwright/test";
 import { expect, immobile, ouvrirDemo, test } from "../outils";
@@ -28,7 +28,7 @@ async function descendre(page: Page, bouton: Locator) {
 }
 
 for (const nom of ["Mentions", "Enregistrés", "Brouillons", "Rappels"]) {
-  test(`fermer « ${nom} » laisse la liste des canaux à sa place`, async ({ page, depart, suivant }) => {
+  test(`fermer « ${nom} » laisse la liste des canaux à sa place`, async ({ page, depart }) => {
     await ouvrirDemo(page, depart);
     const bouton = entree(page, nom);
     const volet = page.getByRole("complementary", { name: nom });
@@ -43,7 +43,7 @@ for (const nom of ["Mentions", "Enregistrés", "Brouillons", "Rappels"]) {
       await immobile(page);
       expect(await haut(liste(page)), fermer).toBe(place);
     }
-    await page.keyboard.press(suivant);
+    await page.keyboard.press("ArrowDown");
     await expect(bouton).not.toBeFocused();
     await expect(liste(page).locator(":focus")).toBeInViewport();
   });

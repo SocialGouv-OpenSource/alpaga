@@ -6,6 +6,7 @@
 # vivre et ouvrir une fenêtre. Puis elle est fermée.
 #
 # Usage : outils/essai-demarrage-mac.sh dossier-de-sortie Alpaga.dmg [Alpaga.app.tar.gz]
+# ARCHITECTURE=arm64 ou x86_64 : l'app, universelle, doit tourner dans cette moitié-là (#1648).
 # Sortie : journal de l'app et capture de l'écran, pour chaque forme.
 set -uo pipefail
 
@@ -54,6 +55,13 @@ essayer() { # essayer <forme> <Alpaga.app copiée>
   if [ -z "$pid" ]; then echo "ÉCHEC ($forme) : aucun processus"; tail -n 40 "$journal"; return 1; fi
   if [ "$fenetres" -eq 0 ]; then echo "ÉCHEC ($forme) : aucune fenêtre en 60 s"; screencapture -x "$SORTIE/$forme-echec.png"; tail -n 40 "$journal"; kill "$pid"; return 1; fi
   echo "Fenêtre ouverte (pid $pid, $fenetres fenêtre(s))."
+  # « Arch=ARM64 » ou « Arch=x86_64 », sur la ligne du processus.
+  local moitie
+  moitie=$(lsappinfo list | sed -n "s/^ *pid = $pid .*Arch=\([A-Za-z0-9_]*\).*/\1/p" | tr '[:upper:]' '[:lower:]')
+  echo "Moitié de l'app en marche : ${moitie:-illisible}"
+  if [ -n "${ARCHITECTURE:-}" ] && [ "$moitie" != "$ARCHITECTURE" ]; then
+    echo "ÉCHEC ($forme) : l'app tourne en « ${moitie:-illisible} », attendu « $ARCHITECTURE »"; kill "$pid"; return 1
+  fi
 
   # L'interface a le temps de se charger, puis l'app doit vivre encore.
   sleep 10

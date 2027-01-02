@@ -4,10 +4,7 @@
 //! partent de la liste du serveur, et un changement venu d'un autre appareil
 //! arrive à l'interface, ses messages relus dans leur salon.
 
-use std::{
-    future::Future,
-    time::{Duration, Instant},
-};
+use std::{future::Future, time::Duration};
 
 use crate::matrix::session_tests::mock_server;
 use matrix_sdk::{
@@ -181,18 +178,13 @@ async fn details(bench: &Bench) -> Vec<SavedMessage> {
 
 /// La dernière liste envoyée à l'interface, dès que `ready` la juge à jour.
 async fn sent_when(bench: &Bench, what: &str, ready: impl Fn(&[SavedMessage]) -> bool) -> Vec<SavedMessage> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let sent = bench.emitted(SAVED_CHANGED);
-        if let Some(last) = sent.last() {
-            let list: Vec<SavedMessage> = serde_json::from_value(last.clone()).unwrap();
-            if ready(&list) {
-                return list;
-            }
-        }
-        assert!(Instant::now() < deadline, "{what} : {sent:#?}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    bench
+        .until_emitted(|| {
+            let sent = bench.emitted(SAVED_CHANGED);
+            let last = sent.last().map(|last| serde_json::from_value::<Vec<SavedMessage>>(last.clone()).unwrap());
+            last.filter(|list| ready(list)).ok_or_else(|| format!("{what} : {sent:#?}"))
+        })
+        .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

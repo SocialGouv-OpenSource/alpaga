@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use super::{
     rooms_tests::{channel, rooms_when, state},
-    session_tests::{Bench, FauxServeur, mock_server, sans_reponse_commune, user_id},
+    session_tests::{Bench, FauxServeur, PATIENCE, mock_server, sans_reponse_commune, user_id},
 };
 
 pub(super) const ROOM: &str = "!reunion:localhost";
@@ -142,7 +142,7 @@ pub(super) async fn listed(bench: &Bench, when: &str) -> (Client, Room) {
 /// Attend que l'app ait reçu et traité le salon : elle ne demande la suite
 /// qu'après.
 pub(super) async fn synced(server: &MatrixMockServer, send: &AtomicBool, when: &str) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while send.load(Ordering::SeqCst) {
         assert!(Instant::now() < deadline, "salon pas reçu, {when}, après {} demandes", asked(server).await);
         tokio::time::sleep(Duration::from_millis(20)).await;

@@ -2,7 +2,7 @@
 // messages (par le menu, ou par ↑ dans la zone de saisie vide), le supprimer après
 // confirmation, copier son texte, copier son lien. En mode démo, où chacun de ces gestes
 // passe par le moteur de démonstration comme par le vrai.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, ouvrirDemo, test } from "../outils";
 
 const saisie = (page: Page) => page.getByRole("textbox", { name: /^Message dans / });
@@ -200,6 +200,47 @@ test("« Supprimer » : la confirmation cite le message ; « Annuler » le garde
   // Un message supprimé n'a plus d'actions.
   await supprime.hover();
   await expect(supprime.getByRole("button", { name: "Plus d’actions" })).toHaveCount(0);
+});
+
+test("« Supprimer » au clavier : le focus reste sur le message, lu « Message supprimé », dans un canal comme dans un fil (#1917)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  const supprimer = async (ligne: Locator) => {
+    await ligne.focus();
+    await ligne.getByRole("button", { name: "Plus d’actions" }).focus();
+    await page.keyboard.press("Enter");
+    await actions(page).getByRole("menuitem", { name: "Supprimer" }).focus();
+    await page.keyboard.press("Enter");
+    const confirmation = page.getByRole("alertdialog", { name: "Supprimer le message ?" });
+    await confirmation.getByRole("button", { name: "Supprimer", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(confirmation).toBeHidden();
+  };
+
+  await envoyer(page, "Parti trop vite.");
+  await supprimer(message(page, "Parti trop vite."));
+  const dernier = page.getByRole("main").locator(".msg[data-id]").last();
+  await expect(dernier).toBeFocused();
+  // Ce que le lecteur d'écran lit en y arrivant.
+  await expect(dernier).toHaveAccessibleName(/Message supprimé/);
+  // On repart de là : ↑ va au message d'avant.
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("main").locator(".msg[data-id]").nth(-2)).toBeFocused();
+
+  const voisin = message(page, "tu nous fais le point");
+  await voisin.hover();
+  await voisin.getByRole("button", { name: "Répondre dans le fil" }).click();
+  const fil = page.getByRole("complementary", { name: "Fil de discussion" });
+  const reponse = fil.getByRole("textbox", { name: "Répondre dans le fil" });
+  await reponse.fill("Réponse partie trop vite.");
+  await reponse.press("Enter");
+  const envoyee = fil.locator(".msg[data-id]").filter({ hasText: "Réponse partie trop vite." });
+  await expect(envoyee).toBeVisible();
+  await supprimer(envoyee);
+  await expect(fil.locator(".msg[data-id]").last()).toBeFocused();
+  await expect(fil.locator(".msg[data-id]").last()).toHaveAccessibleName(/Message supprimé/);
 });
 
 test("administrateur du canal : supprimer le message d'un autre, la confirmation dit de qui (#938)", async ({
