@@ -15,9 +15,12 @@ cd "$(dirname "$0")/../src-tauri/gen/android"
 empreintes=gradle/verification-metadata.xml
 [ -f tauri.settings.gradle ] || { echo "Construire d'abord l'APK de débogage : voir l'en-tête de ce script." >&2; exit 1; }
 
-# De zéro : Gradle garderait sinon les paquets qui ne servent plus.
-rm -f "$empreintes"
-ALPAGA_RUST_DEJA_COMPILE=1 ./gradlew --write-verification-metadata sha256 \
+# De zéro, sinon Gradle garderait les paquets qui ne servent plus. Cache neuf aussi : il n'écrit pas
+# l'empreinte de certains fichiers .pom qu'il a déjà lus, et un poste au cache vide les refuserait.
+neuf=$(mktemp -d)
+trap 'GRADLE_USER_HOME="$neuf" ./gradlew --stop > /dev/null 2>&1 || true; rm -rf "$neuf" || true' EXIT
+rm -rf "$empreintes" .gradle buildSrc/.gradle buildSrc/build
+GRADLE_USER_HOME="$neuf" ALPAGA_RUST_DEJA_COMPILE=1 ./gradlew --write-verification-metadata sha256 \
   :app:assembleUniversalDebug :app:assembleUniversalRelease -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64
 
 # aapt2 a un fichier par système, et Gradle n'écrit que celui de cette machine : la CI est sous Linux,
