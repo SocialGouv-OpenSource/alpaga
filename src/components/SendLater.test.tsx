@@ -7,7 +7,20 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mondayAtNine, tomorrowAtNine } from "../lib/format";
-import { askLogout, askSendLater, canSendLater, editScheduled, enterDemo, getState, openPanel, send, setDraft, setState, tlKey } from "../lib/store";
+import {
+  askLogout,
+  askSendLater,
+  canSendLater,
+  editScheduled,
+  enterDemo,
+  getState,
+  openPanel,
+  reminderWhen,
+  send,
+  setDraft,
+  setState,
+  tlKey,
+} from "../lib/store";
 import type { BackendEvents, Scheduled, ScheduledFate } from "../lib/types";
 import { Composer } from "./Composer";
 import { Modals } from "./Dialogs";
@@ -141,6 +154,18 @@ it("ni un texte vide ni une commande ne se programment", async () => {
   expect(await possible("/inconnue")).toBe(false);
   expect(await possible("//leave")).toBe(true);
   expect(await possible("Bonjour")).toBe(true);
+});
+
+it("l’heure dit l’année quand ce n’est pas celle en cours (#1987)", () => {
+  const quand = (...date: [number, number, number]) => reminderWhen(new Date(...date, 10, 30).getTime());
+  expect(quand(2027, 0, 1)).toBe("à 10:30");
+  expect(quand(2027, 11, 31)).toBe("le 31 décembre à 10:30");
+  expect(quand(2096, 0, 2)).toBe("le 2 janvier 2096 à 10:30");
+  // Un rappel manqué l’an dernier.
+  expect(quand(2026, 11, 30)).toBe("le 30 décembre 2026 à 10:30");
+  // Demain reste demain, même l’an prochain.
+  const [saintSylvestre, jourDeLAn] = [new Date(2027, 11, 31, 9), new Date(2028, 0, 1, 10, 30)];
+  expect(reminderWhen(jourDeLAn.getTime(), saintSylvestre.getTime())).toBe("demain à 10:30");
 });
 
 const programme = (fate: ScheduledFate, reason: string | null = null): Scheduled => ({
