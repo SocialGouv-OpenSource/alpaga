@@ -52,6 +52,7 @@ vi.mock("./demo", () => ({
         roomsSnapshot: async () => ({ teams: [], channels: [channel()], sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
         savedMessages: async () => [],
+        remindersList: async () => [],
         timelineOpen: async (roomId: string, threadRoot: string | null) => {
           const items = [message(1), message(2)];
           setTimeout(() => events?.timeline({ roomId, threadRoot, items, atStart: true }), 10);

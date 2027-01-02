@@ -160,8 +160,20 @@ describe("commandes « / » (#742)", () => {
 
   it("/me : une action, pas un message", async () => {
     await type("/me arrive dans 5 minutes");
-    expect(calls).toEqual([["sendEmote", ROOM, null, "arrive dans 5 minutes"]]);
+    expect(calls).toEqual([["sendEmote", ROOM, null, "arrive dans 5 minutes", null]]);
     expect(getState().drafts[ROOM]).toBe("");
+  });
+
+  it("/me : une personne choisie et « @room » partent comme des mentions, pas dans du code (#1843)", async () => {
+    store.setState({ mentionRefs: { [ROOM]: [{ label: "@Marie Lefèvre", userId: "@marie:exemple.fr" }] } });
+    await type("/me salue @Marie Lefèvre et @room");
+    await type("/me explique `@room`");
+    const link = "[Marie Lefèvre](<https://matrix.to/#/@marie:exemple.fr>)";
+    const mentions = { plain: "salue @Marie Lefèvre et @room", userIds: ["@marie:exemple.fr"], room: true };
+    expect(calls).toEqual([
+      ["sendEmote", ROOM, null, `salue ${link} et @room`, mentions],
+      ["sendEmote", ROOM, null, "explique `@room`", null],
+    ]);
   });
 
   it("/me sans action : rien ne part, le texte reste, et la raison s'affiche", async () => {
@@ -485,6 +497,16 @@ describe("commandes « / » (#742)", () => {
   it("/invite d'une personne nommée par son identifiant", async () => {
     await type(`/invite ${PERSON}`);
     expect(names()).toEqual(["invite"]);
+    expect((calls[0][2] as { userId: string }).userId).toBe(PERSON);
+  });
+
+  it("/invite distingue deux personnes du même nom déjà choisies (#1981)", async () => {
+    const text = "/invite @Marie Dupont (Atlas)";
+    setDraft(ROOM, text);
+    store.addMention(ROOM, { label: "@Marie Dupont", userId: "@autre:exemple.org" }, false);
+    store.addMention(ROOM, { label: "@Marie Dupont (Atlas)", userId: PERSON }, false);
+    await send(ROOM, null, text);
+    await vi.advanceTimersByTimeAsync(10);
     expect((calls[0][2] as { userId: string }).userId).toBe(PERSON);
   });
 

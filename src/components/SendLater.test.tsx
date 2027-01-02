@@ -7,7 +7,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mondayAtNine, tomorrowAtNine } from "../lib/format";
-import { askSendLater, canSendLater, editScheduled, enterDemo, getState, openPanel, send, setDraft, setState, tlKey } from "../lib/store";
+import { askLogout, askSendLater, canSendLater, editScheduled, enterDemo, getState, openPanel, send, setDraft, setState, tlKey } from "../lib/store";
 import type { BackendEvents, Scheduled, ScheduledFate } from "../lib/types";
 import { Composer } from "./Composer";
 import { Modals } from "./Dialogs";
@@ -371,4 +371,52 @@ it("« @room » dans un grand canal : la question se pose en programmant, et « 
   expect(faux.envoyes).toEqual([]);
   expect(getState()).toMatchObject({ modal: null, roomNotice: null });
   expect(getState().drafts[ZONE] ?? "").toBe("");
+});
+
+it("se déconnecter demande d’abord s’il reste un message programmé (#1912)", async () => {
+  await montrer(programme("waiting"));
+  await ecrire("Brouillon");
+  await act(async () => askLogout());
+  const question = () => container.querySelector("[role=alertdialog]")?.textContent ?? "";
+  expect(question()).toMatch(/1 message programmé ne partira pas\. La déconnexion l’efface de cet appareil, avec 1 brouillon\./);
+
+  await cliquer("Annuler");
+  expect(getState()).toMatchObject({ modal: null, session: { kind: "ready" } });
+
+  // Son panneau est déjà ouvert : il le reste.
+  await act(async () => askLogout());
+  await cliquer("Voir le message");
+  expect(getState()).toMatchObject({ modal: null, rhs: { kind: "scheduled" }, session: { kind: "ready" } });
+
+  // Il part pendant que la question est ouverte.
+  await act(async () => askLogout());
+  await act(async () => setState({ scheduled: [] }));
+  expect(question()).toContain("Vos messages programmés sont partis.");
+  expect(bouton("Voir le message")).toBeUndefined();
+  await cliquer("Quitter la démo");
+  expect(getState().session.kind).toBe("loggedOut");
+});
+
+it("la question ne dit pas perdu un message peut-être déjà parti (#1912)", async () => {
+  const question = async (...fates: ScheduledFate[]) => {
+    await act(async () => setState({ scheduled: fates.map((fate, i) => ({ ...programme(fate), key: `p${i}` })) }));
+    return container.querySelector("[role=alertdialog] p")?.textContent ?? "";
+  };
+  await montrer(programme("doubtful"));
+  await act(async () => askLogout());
+  for (const fate of ["doubtful", "sending", "retrying"] as const)
+    expect(await question(fate), fate).toBe(
+      "1 message programmé est peut-être déjà parti : vérifiez dans la conversation avant de le renvoyer. La déconnexion l’efface de cet appareil.",
+    );
+  for (const fate of ["waiting", "missed", "refused"] as const)
+    expect(await question(fate), fate).toBe("1 message programmé ne partira pas. La déconnexion l’efface de cet appareil.");
+  expect(await question("waiting", "doubtful", "missed", "sending")).toBe(
+    "2 messages programmés ne partiront pas. 2 autres sont peut-être déjà partis : vérifiez dans la conversation avant de les renvoyer. La déconnexion les efface de cet appareil.",
+  );
+});
+
+it("sans message programmé, se déconnecter ne demande rien, même avec un brouillon (#1912)", async () => {
+  await ecrire("Brouillon");
+  await act(async () => askLogout());
+  expect(getState()).toMatchObject({ modal: null, session: { kind: "loggedOut" } });
 });

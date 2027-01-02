@@ -23,6 +23,20 @@ curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/t
 
 Le script prend le binaire de la dernière version publiée et le met dans `~/.local/bin`, ou dans le dossier donné par `ALPAGA_TUI_DOSSIER`. Le relancer met alpaga-tui à jour. Le binaire n'est pas signé, mais téléchargé ainsi, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
 
+### Quand une version plus récente est publiée
+
+Au lancement, une fois par jour au plus, alpaga-tui demande à GitHub le numéro de la dernière version, à la même adresse que l'app de bureau. Si elle est plus récente que la vôtre, une ligne le dit dans la liste des canaux, et la commande ci-dessus s'affiche dans le terminal quand vous quittez. Rien ne s'installe tout seul. Laissé ouvert plusieurs jours, alpaga-tui ne redemande rien avant d'être relancé. Juste après une version, tant que son binaire n'est pas encore en ligne, la commande installe la précédente, et le dit.
+
+La demande ne contient ni votre compte, ni votre numéro de version ; comme pour toute visite, GitHub voit l'adresse IP de votre réseau. Sans réseau, ou si la demande échoue, rien ne s'affiche.
+
+`alpaga-tui --sans-recherche-de-version` s'en passe pour un lancement. Pour toujours, ajoutez à votre `~/.zshrc` ou `~/.bashrc` :
+
+```bash
+alias alpaga-tui='alpaga-tui --sans-recherche-de-version'
+```
+
+### Un binaire plus récent que la dernière version
+
 Pour un binaire de `main`, plus récent que la dernière version, lancez le workflow « TUI » à la demande. Une fois le lancement fini, téléchargez le binaire, gardé 30 jours :
 
 ```bash
@@ -179,7 +193,7 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 
 ### Si un message est refusé
 
-Le serveur peut refuser un message après son départ : droit d'écrire retiré, message trop long. « Échec de l'envoi » s'affiche alors sous le message, et une phrase en rouge, en bas de l'écran, nomme le canal, même si vous en avez ouvert un autre. Elle reste au moins cinq secondes, puis s'en va à la touche suivante. Une modification ou une suppression refusée se dit aussi, mais sans nommer le canal, et le message est rétabli.
+Le serveur peut refuser un message après son départ : droit d'écrire retiré, message trop long. « Échec de l'envoi » s'affiche alors sous le message, et une phrase en rouge, en bas de l'écran, nomme le canal, même si vous en avez ouvert un autre. Elle reste au moins cinq secondes, puis s'en va à la touche suivante. Choisi avec ↑, le message se renvoie par `r`, ou se retire par Suppr (fn+⌫ sur Mac). Au lancement, Alpaga vous prévient s'il reste des messages de plus d'un jour dans ce cas. Une modification ou une suppression refusée se dit aussi, mais sans nommer le canal, et le message est rétabli.
 
 ### Message choisi avec ↑ ↓, saisie vide
 
@@ -194,14 +208,14 @@ Le serveur peut refuser un message après son départ : droit d'écrire retiré,
 | `l` | copier le lien vers ce message, à coller dans un document |
 | `t` | transférer le message : taper le nom du canal ou de la personne, Entrée, puis `o` pour confirmer |
 | `e` | modifier son propre message |
-| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation ; s'il n'est pas parti, il disparaît seulement de votre ordinateur |
 | `p` | épingler le message au canal, ou le retirer des épinglés, si vous en avez le droit |
 | `v` | voter à un sondage |
 | `c` | clore son propre sondage, après confirmation |
 | `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger la pièce jointe dans Téléchargements |
 | `g` | enregistrer le message |
-| `r` | se le faire rappeler plus tard |
+| `r` | se le faire rappeler plus tard ; s'il n'est pas parti (« Échec de l'envoi »), le renvoyer |
 | Échap | ne plus choisir de message |
 
 Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par le système. Sous Linux, ou à travers SSH, c'est votre terminal qui copie (séquence OSC 52) : certains la refusent sans le dire, et tmux demande `set -g set-clipboard on`.
@@ -235,6 +249,7 @@ Le moteur relève, filtre et envoie : `src-tauri/src/rapports.rs`. `docs/sentry.
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
   - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
+  - `version-publiee.json` : le dernier numéro publié, et quand il a été demandé ;
   - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie` ;
   - dans une version qui peut envoyer des rapports d'erreur : `rapports-choix.txt` (votre choix), `rapports/` (ceux qui attendent et le dernier parti) et `rapports-annonces` (l'information a été donnée).
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.

@@ -558,6 +558,12 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
           asksRoom: false,
         }),
     ],
+    logout: [
+      () => {
+        store.setState({ scheduled: [{ key: "p1" }] as State["scheduled"] });
+        store.askLogout();
+      },
+    ],
     "do-not-disturb": [() => store.openModal("do-not-disturb")],
     viewer: [() => store.openViewer(message), (s) => s.viewing],
     "message-versions": [() => store.askVersions("r", message), (s) => s.versionsOf],

@@ -29,7 +29,17 @@ const KEY = "!essai:exemple.test";
 let root: Root;
 const field = () => document.querySelector("textarea")!;
 const draft = (text: string) => act(async () => setState({ drafts: { [KEY]: text } }));
-const frame = () => act(async () => void (await new Promise((done) => requestAnimationFrame(done))));
+// Les images, tenues par l’essai (#1988) : l’app n’en obtient une qu’à l’appel de `frame()`. Elle
+// écrit le texte brut à l’image suivante (`undoRich`) ; laissée au navigateur, cette image pouvait
+// venir au milieu de l’essai, ses deux annulations à peine commencées, sur une machine chargée.
+let frames: FrameRequestCallback[] = [];
+window.requestAnimationFrame = (callback: FrameRequestCallback) => frames.push(callback);
+const frame = () =>
+  act(async () => {
+    const due = frames;
+    frames = [];
+    for (const callback of due) callback(0);
+  });
 
 /** Le navigateur vient de donner cette valeur au champ. */
 function write(value: string, inputType: string) {
@@ -49,6 +59,7 @@ const paste = () =>
   });
 
 beforeEach(async () => {
+  frames = [];
   document.body.innerHTML = "<div></div>";
   root = createRoot(document.body.firstElementChild!);
   await act(async () => root.render(<Composer draftKey={KEY} label="Message" placeholder="" onSend={vi.fn()} />));
@@ -89,4 +100,24 @@ it("le message envoyé, annuler la frappe suivante ne ramène pas l’ancien col
   await input("", "historyUndo");
   await frame();
   expect(field().value).toBe("");
+});
+
+it("une adresse collée sur un texte en fait un lien, mais pas sur une mention choisie (#2005)", async () => {
+  const choisir = async (texte: string, choix: string) => {
+    await draft(texte);
+    let pris = false;
+    await act(async () => {
+      field().focus();
+      field().setSelectionRange(texte.indexOf(choix), texte.indexOf(choix) + choix.length);
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.assign(event, { clipboardData: { getData: (type: string) => (type === "text/plain" ? "https://exemple.fr/note" : ""), files: [] } });
+      pris = !field().dispatchEvent(event);
+    });
+    return pris;
+  };
+  setState({ mentionRefs: { [KEY]: [{ label: "@Marie", userId: "@marie:exemple.test" }] } });
+  expect(await choisir("Voir avec @Marie ici", "avec @Marie")).toBe(false);
+  expect(await choisir("Voir avec @Marie ici", "ici")).toBe(true);
+  expect(field().value).toBe("Voir avec @Marie [ici](https://exemple.fr/note)");
+  setState({ mentionRefs: {} });
 });

@@ -69,7 +69,7 @@ async fn un_message_court_ne_double_pas_un_apercu() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let third = tokio::spawn(send(Some("$message-d-un-autre"), "Dans le fil", Vec::new()));
     tokio::time::sleep(Duration::from_millis(50)).await;
-    let fourth = tokio::spawn(bench.service.clone().send_emote(ROOM.into(), None, "part".into()));
+    let fourth = tokio::spawn(bench.service.clone().send_emote(ROOM.into(), None, "part".into(), None));
 
     assert_eq!(sent(&server, 4).await, [link.as_str(), "Et voilà", "Dans le fil", "part"]);
     for sending in [first, second, third, fourth] {

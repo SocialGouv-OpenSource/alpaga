@@ -1,5 +1,7 @@
 //! Rappels (#661) : « Me le rappeler » sur un message, comme dans Mattermost
-//! et Slack. À l'heure dite, une bannière ramène au message.
+//! et Slack. À l'heure dite, une bannière ramène au message. Le rappel échu reste
+//! dans la liste (#2004) jusqu'à ce qu'on l'ouvre, le retire ou le reporte : une
+//! bannière manquée ne le perd pas.
 //!
 //! Les rappels restent sur l'appareil, chiffrés comme les détails des messages
 //! enregistrés (`saved.rs`), et disparaissent avec la base à la déconnexion.
@@ -41,6 +43,10 @@ pub struct Reminder {
     pub ts: u64,
     /// Heure du rappel (ms).
     pub at: u64,
+    /// Échu (#2004) : sa bannière a été montrée, une seule fois, même après un
+    /// redémarrage. Absent d'un rappel gardé par une version d'avant.
+    #[serde(default)]
+    pub due: bool,
 }
 
 #[cfg(not(sans_tauri))]
@@ -68,12 +74,13 @@ pub async fn reminder_remove(
 }
 
 impl MatrixService {
-    /// Les rappels à venir, du plus proche au plus lointain.
+    /// Les rappels échus, puis ceux à venir, du plus proche au plus lointain.
     pub async fn reminders_list(self: Arc<Self>) -> Result<Vec<Reminder>> {
         self.saved_store().await?.read_value(REMINDERS_KEY).await
     }
 
-    /// Ajoute un rappel ; un message n'en a qu'un, le dernier choisi. Rend la liste.
+    /// Ajoute un rappel, ou en reporte un ; un message n'en a qu'un, le dernier
+    /// choisi. Rend la liste.
     pub async fn reminder_add(self: Arc<Self>, reminder: Reminder) -> Result<Vec<Reminder>> {
         if !reminder.key.starts_with('$') {
             return Err(anyhow::anyhow!("Message pas encore envoyé\u{a0}: réessayez dans un instant."));
@@ -84,7 +91,7 @@ impl MatrixService {
         Ok(list)
     }
 
-    /// Annule le rappel d'un message. Rend la liste.
+    /// Retire le rappel d'un message, échu ou à venir. Rend la liste.
     pub async fn reminder_remove(self: Arc<Self>, key: String) -> Result<Vec<Reminder>> {
         let store = self.saved_store().await?;
         let mut list: Vec<Reminder> = store.read_value(REMINDERS_KEY).await?;
@@ -103,7 +110,8 @@ impl MatrixService {
         }
     }
 
-    /// Montre la bannière des rappels échus à `now`, et les retire de la liste.
+    /// Montre la bannière des rappels échus à `now`, une seule fois : ils restent dans
+    /// la liste, marqués avant la bannière.
     /// Pendant « Ne pas déranger » ou hors des heures choisies (#1813), rien : ils
     /// attendent la reprise. Rend ceux montrés.
     pub(super) async fn fire_due_reminders(&self, now: u64) -> Result<Vec<Reminder>> {
@@ -111,12 +119,12 @@ impl MatrixService {
             return Ok(Vec::new());
         }
         let store = self.saved_store().await?;
-        let list: Vec<Reminder> = store.read_value(REMINDERS_KEY).await?;
-        let (due, rest) = split_due(list, now);
+        let mut list: Vec<Reminder> = store.read_value(REMINDERS_KEY).await?;
+        let due = mark_due(&mut list, now);
         if due.is_empty() {
             return Ok(due);
         }
-        store.write_value(REMINDERS_KEY, &rest).await?;
+        store.write_value(REMINDERS_KEY, &list).await?;
         drop(store);
         for reminder in &due {
             if let Some(alerts) = &self.alerts {
@@ -124,7 +132,7 @@ impl MatrixService {
             }
             let _ = self.app.emit(REMINDER_DUE, reminder);
         }
-        let _ = self.app.emit(REMINDERS_CHANGED, &rest);
+        let _ = self.app.emit(REMINDERS_CHANGED, &list);
         Ok(due)
     }
 }
@@ -134,18 +142,24 @@ pub(super) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
-/// La liste avec ce rappel, à la place de celui du même message, du plus
+/// La liste avec ce rappel, à venir, à la place de celui du même message, du plus
 /// proche au plus lointain.
 fn with(mut list: Vec<Reminder>, reminder: Reminder) -> Vec<Reminder> {
     list.retain(|kept| kept.key != reminder.key);
-    list.push(reminder);
+    list.push(Reminder { due: false, ..reminder });
     list.sort_by_key(|kept| kept.at);
     list
 }
 
-/// Les rappels échus à `now`, et les autres.
-fn split_due(list: Vec<Reminder>, now: u64) -> (Vec<Reminder>, Vec<Reminder>) {
-    list.into_iter().partition(|reminder| reminder.at <= now)
+/// Marque les rappels qui viennent d'échoir à `now`, et les rend.
+fn mark_due(list: &mut [Reminder], now: u64) -> Vec<Reminder> {
+    let fresh = list.iter_mut().filter(|reminder| !reminder.due && reminder.at <= now);
+    fresh
+        .map(|reminder| {
+            reminder.due = true;
+            reminder.clone()
+        })
+        .collect()
 }
 
 /// Le texte de la bannière : qui, où, et le début du message.
@@ -170,6 +184,7 @@ mod tests {
             body: "Peux-tu relire\nle compte rendu ?".to_owned(),
             ts: 1,
             at,
+            due: false,
         }
     }
 
@@ -183,10 +198,21 @@ mod tests {
     }
 
     #[test]
-    fn seuls_les_rappels_echus_partent() {
-        let (due, rest) = split_due(vec![reminder("$a", 100), reminder("$b", 200)], 150);
-        assert_eq!(due.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), ["$a"]);
-        assert_eq!(rest.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), ["$b"]);
+    fn un_rappel_echu_est_marque_une_seule_fois() {
+        let mut list = vec![reminder("$a", 100), reminder("$b", 200)];
+        assert_eq!(mark_due(&mut list, 150).iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), ["$a"]);
+        assert_eq!(list.iter().map(|r| r.due).collect::<Vec<_>>(), [true, false]);
+        assert_eq!(mark_due(&mut list, 150), []);
+    }
+
+    /// Gardé par une version d'avant (#2004), sans `due` : il se relit, et sa bannière l'attend.
+    #[test]
+    fn un_rappel_d_une_version_d_avant_se_relit() {
+        let mut old = serde_json::to_value(reminder("$a", 100)).unwrap();
+        old.as_object_mut().unwrap().remove("due").unwrap();
+        let mut list: Vec<Reminder> = serde_json::from_value(serde_json::json!([old])).unwrap();
+        assert_eq!(list, [reminder("$a", 100)]);
+        assert_eq!(mark_due(&mut list, 150).len(), 1);
     }
 
     #[test]
