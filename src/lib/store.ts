@@ -4284,6 +4284,7 @@ function resetDrafts() {
   draftPlaces.clear();
   draftsKept.clear();
   untaken.clear();
+  refusedEdits.clear();
   directRead = false;
   draftTurn++;
 }
@@ -5084,6 +5085,12 @@ export async function loadRights(roomId: string) {
   }
 }
 
+/**
+ * Modifications refusées alors que la zone de saisie en portait déjà une autre (#2078), par message :
+ * chacune attend qu’on modifie de nouveau le sien.
+ */
+const refusedEdits = new Map<string, Pick<Editing, "text" | "mentions">>();
+
 /** Le message passe dans la zone de saisie de sa timeline, le brouillon attend à côté. */
 export function startEdit(roomId: string, threadRoot: string | null, m: Message) {
   if (!canEdit(m) || !m.eventId) return;
@@ -5092,7 +5099,10 @@ export function startEdit(roomId: string, threadRoot: string | null, m: Message)
   // Un HTML sans `<mx-reply>` montre une citation tapée : elle reste dans ce qu’on modifie.
   const typed = m.html != null && !m.html.includes("<mx-reply>");
   const { text, refs } = editableMentions(typed ? m.body : stripReplyFallback(m.body), m.html);
-  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original: text, text, mentions: refs };
+  // Sa dernière modification, refusée pendant qu’une autre s’écrivait, revient ici (#2078).
+  const refused = refusedEdits.get(m.eventId);
+  refusedEdits.delete(m.eventId);
+  const editing: Editing = { roomId, threadRoot, eventId: m.eventId, original: text, text, mentions: refs, ...refused };
   setState((s) => ({ editing: { ...s.editing, [key]: editing } }));
 }
 
@@ -5130,13 +5140,25 @@ export async function saveEdit(key: string, confirmed = false) {
   if (!confirmed && !saysRoom(edit.original) && asksRoomNotice(edit.roomId, edit.threadRoot, text, null)) return;
   cancelEdit(key);
   if (text === edit.original.trim()) return;
+  const author = account();
   const { markdown, mentions } = withMentions(text, edit.mentions);
   try {
     await backend.editMessage(edit.roomId, edit.threadRoot, edit.eventId, markdown, mentions);
   } catch (e) {
-    // Le texte revient dans la zone de saisie, pour réessayer.
-    setState((s) => ({ editing: { ...s.editing, [key]: { ...edit, text } } }));
-    notify(`Modification non enregistrée : ${errorText(e)}`);
+    if (account() !== author) return;
+    const failure = `Modification non enregistrée : ${errorText(e)}`;
+    const now = state.editing[key];
+    if (now && now.eventId !== edit.eventId) {
+      // Une autre modification s’écrit ici : elle reste, et le texte refusé attend (#2078).
+      refusedEdits.set(edit.eventId, { text, mentions: edit.mentions });
+      notify(`${/[.!?…]$/.test(failure) ? failure : `${failure}.`} Modifiez de nouveau ce message pour retrouver votre texte.`);
+      return;
+    }
+    // Le texte revient dans la zone de saisie, pour réessayer. Le même message déjà repris garde ce
+    // qui s’y écrit ; il se compare au texte d’avant le refus, que le canal montre de nouveau.
+    const back = now ? { ...now, original: edit.original } : { ...edit, text };
+    setState((s) => ({ editing: { ...s.editing, [key]: back } }));
+    notify(failure);
   }
 }
 
