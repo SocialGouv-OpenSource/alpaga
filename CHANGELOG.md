@@ -24,7 +24,6 @@ de description à la version publiée.
 - **Canaux.** Si le serveur ne répond pas pendant la création d’un canal, un second essai ouvre le canal déjà créé au lieu d’en créer un deuxième.
 - **Fils de discussion.** Une réponse lue dans un fil ouvert ne repasse plus en non lue quand l’horloge de l’ordinateur retarde.
 - **Accessibilité.** Quand vous supprimez un de vos messages au clavier, le focus reste sur ce message.
-  - La liste des canaux ne compte plus qu’un arrêt de Tab : ↑ et ↓ passent d’un canal à l’autre, Début et Fin vont aux deux bouts, Entrée ouvre le canal.
   - Sous Windows, dans « Emoji », la grille n’est donnée aux lecteurs d’écran qu’une seconde après son affichage. Dans « Aller à… » et « Transférer le message », la ligne choisie suit le résultat sur lequel se pose le lecteur d’écran. Nous ne savons pas encore si cela règle la saisie avec le Narrateur.
 - **Android.** Un tiroir ou une fenêtre rouvert aussitôt après sa fermeture se ferme de nouveau avec le bouton Retour, sans mettre Alpaga en arrière-plan.
 - **Version terminal.** Les messages s’affichent avec leur mise en forme : gras, listes, citations, code et tableaux.
