@@ -577,6 +577,16 @@ pub struct Member {
     pub can_remove: bool,
 }
 
+/// Canaux en commun avec une personne (#1815), parmi ceux demandés.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedRooms {
+    /// La personne y est.
+    pub room_ids: Vec<String>,
+    /// L'appareil ne connaît pas tous leurs membres : elle y est peut-être.
+    pub unsure: Vec<String>,
+}
+
 /// Membres d'un canal ou d'une équipe et ce que l'utilisateur peut y faire.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

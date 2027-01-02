@@ -182,7 +182,7 @@ pub(super) async fn sync(bench: &Bench, server: &MatrixMockServer, body: Value) 
 /// La liste telle que l'interface la reçoit, dès que `ready` la juge à jour :
 /// le moteur la recalcule un quart de seconde après les changements.
 pub(super) async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
         if ready(&rooms) {
@@ -313,7 +313,7 @@ async fn la_liste_n_attend_pas_la_pastille() {
     // Le fil principal se libère : la pastille reçoit les derniers non-lus,
     // dont le message direct à compter.
     bench.hold_badge(false);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while bench.badges().last().map(|unread| (unread.mentions, unread.messages > 0)) != Some((1, true)) {
         assert!(Instant::now() < deadline, "pastille : {:?}", bench.badges());
         tokio::time::sleep(Duration::from_millis(20)).await;

@@ -3,12 +3,13 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
-import { focusBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
+import { focusBeforeRemoval, focusComposer, focusIsLost, usePanelFocus } from "../lib/focus";
 import { formatSize, UNSCANNED } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
 import { countLabel, hasQuery, mentionsOnly, queryText, searchHits, shownText, stoppedLabel, stoppedShort } from "../lib/search";
 import {
+  announce,
   channelById,
   channelTitle,
   closeRhs,
@@ -26,6 +27,10 @@ import {
   followThread,
   openThread,
   removeReminder,
+  onItsWay,
+  removeScheduled,
+  sendScheduledNow,
+  editScheduled,
   removeSaved,
   askIndex,
   deleteDraft,
@@ -45,7 +50,7 @@ import {
   type SearchFilters,
   type State,
 } from "../lib/store";
-import type { Member, MemberRole, Members, Message } from "../lib/types";
+import type { Member, MemberRole, Members, Message, Scheduled } from "../lib/types";
 import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
@@ -72,6 +77,7 @@ const TITLES = {
   saved: "Messages enregistrés",
   drafts: "Brouillons",
   reminders: "Rappels",
+  scheduled: "Messages programmés",
   files: "Fichiers",
   pins: "Messages épinglés",
 } as const;
@@ -673,10 +679,102 @@ function RemindersPanel() {
   );
 }
 
+/** Où en est un message programmé, en clair. */
+function fateText(m: Scheduled): string {
+  switch (m.fate) {
+    case "waiting":
+      return `Envoi ${reminderWhen(m.at)}.`;
+    case "sending":
+    case "retrying":
+      return "Envoi en cours…";
+    case "missed":
+      return `Pas envoyé : Alpaga était fermé ou sans réseau à l’heure prévue, ${reminderWhen(m.at)}.`;
+    case "refused":
+      return `Pas envoyé : ${m.reason ?? "l’envoi a été refusé."}`;
+    case "doubtful":
+      return "Peut-être déjà envoyé : le serveur n’a pas confirmé l’envoi. Vérifiez dans la conversation.";
+  }
+}
+
+/** Messages à envoyer plus tard (#1776) : leur heure, et de quoi les modifier, les envoyer ou les annuler. */
+function ScheduledPanel() {
+  const scheduled = useStore((s) => s.scheduled);
+  // Parti après une question, ou à son heure, il emporte le bouton qui avait le focus.
+  const shown = useRef(scheduled.length);
+  useEffect(() => {
+    if (scheduled.length < shown.current && focusIsLost()) document.querySelector<HTMLElement>(".rhs .rhs-title")?.focus();
+    shown.current = scheduled.length;
+  }, [scheduled.length]);
+  return (
+    <Panel title={TITLES.scheduled} sub="Sur cet ordinateur, Alpaga ouvert à l’heure dite">
+      <div className="rhs-list">
+        {scheduled.length > 0 && (
+          <div role="list">
+            {scheduled.map((m) => {
+              const channel = channelById(getState(), m.roomId);
+              const late = m.fate !== "waiting" && !onItsWay(m);
+              return (
+                <div key={m.key} role="listitem" className="scheduled">
+                  <div className="result-where">
+                    {channel ? channelName(channel) : isolated(m.roomName)}
+                    {m.threadRoot ? " · dans un fil" : ""}
+                  </div>
+                  <div className="result-text">{quotePreview(m.text)}</div>
+                  <div className={`scheduled-fate${late ? " late" : ""}`}>{fateText(m)}</div>
+                  <div className="scheduled-actions">
+                    {(
+                      [
+                        [
+                          "Envoyer maintenant",
+                          // Une question s’ouvre : le focus reviendra ici.
+                          (el: HTMLElement) => sendScheduledNow(m) || focusBeforeRemoval(el),
+                        ],
+                        [
+                          "Modifier",
+                          // Son bouton disparaît : le focus va au texte repris. Le fil, lui, prend le sien en s’ouvrant.
+                          () => void editScheduled(m).then((taken) => taken && !m.threadRoot && focusComposer()),
+                        ],
+                        [
+                          "Supprimer",
+                          (el: HTMLElement) => {
+                            focusBeforeRemoval(el);
+                            void removeScheduled(m.key);
+                          },
+                        ],
+                      ] as const
+                    ).map(([label, act]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={onItsWay(m)}
+                        onClick={(e) => act(e.currentTarget)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {scheduled.length === 0 && (
+          <EmptyState pose="cafe">
+            Aucun message programmé. Écrivez un message, puis « Envoyer plus tard », à côté d’« Envoyer ».
+          </EmptyState>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 /** L’étiquette du filtre des membres, pour le lecteur d’écran et l’infobulle (#1471). */
 const FILTRE_MEMBRES = "Filtrer les membres";
 
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
+/** Le nouveau rôle, dit à un lecteur d’écran (#1918). */
+const ROLE_SAID: Record<MemberRole, string> = { admin: "administrateur", moderator: "modérateur", member: "simple membre" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
   moderator: "Nommer modérateur",
@@ -725,7 +823,11 @@ function MemberRow({
   // Un premier clic ne vaut que pour les rôles d’alors : changés, il se redemande.
   useEffect(() => setConfirm(null), [myRole, m.role]);
 
-  const run = async (action: () => Promise<string | null>) => {
+  const row = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+
+  /** `done` : ce qu’un lecteur d’écran entend une fois fait ; `place` : où va alors le focus. */
+  const run = async (action: () => Promise<string | null>, done: string, place: () => void) => {
     setBusy(true);
     setError(null);
     const failure = await action();
@@ -734,21 +836,39 @@ function MemberRow({
     if (failure && !shownNow.current) notify(failure);
     else if (failure) setError(failure);
     else {
+      // Le bouton pressé part avec la ligne qui se referme (#1918). Un focus parti ailleurs, ou
+      // nulle part, ne bouge pas.
+      if (row.current?.contains(document.activeElement)) place();
       setOpen(false);
       setConfirm(null);
+      announce(done);
     }
   };
   const changeRole = (role: MemberRole) => {
+    if (busy) return;
     if (role === "admin" && confirm !== "admin") setConfirm("admin");
-    else void run(() => setMemberRole(roomId, m.userId, role));
+    else
+      void run(
+        () => setMemberRole(roomId, m.userId, role),
+        `Nouveau rôle de ${m.name}\u00a0: ${ROLE_SAID[role]}.`,
+        () => more.current?.focus(),
+      );
   };
   const remove = () => {
+    if (busy) return;
     if (confirm !== "remove") setConfirm("remove");
-    else void run(() => removeMember(roomId, m.userId));
+    else
+      void run(
+        () => removeMember(roomId, m.userId),
+        m.invited
+          ? `Invitation de ${m.name} annulée.`
+          : `${m.name} ne fait plus partie ${team ? "de l’équipe" : "du canal"}.`,
+        () => row.current && focusBeforeRemoval(row.current),
+      );
   };
 
   return (
-    <div className={`member${open ? " open" : ""}`} role="listitem">
+    <div ref={row} className={`member${open ? " open" : ""}`} role="listitem">
       <div className="member-row" title={m.userId}>
         <Avatar id={m.userId} name={m.name} size={28} avatar={m.avatar} />
         <span className="member-name full-text">
@@ -763,6 +883,7 @@ function MemberRow({
         {m.role !== "member" && <span className="role-tag">{ROLE_LABEL[m.role]}</span>}
         {manageable && (
           <button
+            ref={more}
             type="button"
             className="member-more"
             aria-label={`Gérer ${m.name}`}
@@ -779,6 +900,8 @@ function MemberRow({
         )}
       </div>
       {open && (
+        // Pendant la réponse du serveur, `aria-disabled` et non `disabled` : inactif pour de bon, le
+        // bouton pressé perdrait le focus (#1918).
         <div className="member-actions">
           {m.canChangeRole &&
             !m.invited &&
@@ -787,7 +910,7 @@ function MemberRow({
                 key={role}
                 type="button"
                 className={`btn btn-sm ${role === "admin" && confirm === "admin" ? "btn-primary" : "btn-secondary"}`}
-                disabled={busy}
+                aria-disabled={busy || undefined}
                 onClick={() => changeRole(role)}
               >
                 {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
@@ -797,7 +920,7 @@ function MemberRow({
             <button
               type="button"
               className={`btn btn-sm ${confirm === "remove" ? "btn-danger" : "btn-secondary"}`}
-              disabled={busy}
+              aria-disabled={busy || undefined}
               onClick={remove}
             >
               {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
@@ -1156,6 +1279,8 @@ export function RightPanel() {
       return <DraftsPanel />;
     case "reminders":
       return <RemindersPanel />;
+    case "scheduled":
+      return <ScheduledPanel />;
     case "members":
       return <MembersPanel key={rhs.scope} scope={rhs.scope} />;
     case "files":

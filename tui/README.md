@@ -95,6 +95,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal ; de là, Tab invite quelqu'un |
 | Ctrl+O | les fichiers du canal |
+| Ctrl+S | rechercher dans les messages du canal ; Tab élargit la même recherche à tous les canaux, ou revient à celui-ci, et Échap revient au canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts de la ligne, Ctrl+Début et Ctrl+Fin à ceux du texte |
@@ -126,6 +127,7 @@ Sur chaque ligne, un mot dit si la personne est déjà membre, déjà invitée, 
 |---|---|
 | ↑ ↓ | choisir un fichier |
 | Entrée | aller au message qui le porte |
+| `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger le fichier dans Téléchargements ; un fichier du même nom n'est jamais remplacé, le nouveau s'appelle « rapport (1).pdf » |
 | `p` | chercher plus loin dans le passé |
 | Échap | fermer |
@@ -133,6 +135,8 @@ Sur chaque ligne, un mot dit si la personne est déjà membre, déjà invitée, 
 Alpaga cherche dans l'historique lu par votre appareil, car le serveur ne lit pas les canaux chiffrés. En haut, une phrase dit jusqu'à quelle date il a cherché.
 
 L'antivirus de Tchap passe avant tout téléchargement. Sous chaque fichier, une ligne dit s'il est bloqué, pas encore analysé, ou si l'analyse a échoué ; sans rien d'écrit, il est sain. Un fichier bloqué ne se télécharge pas.
+
+`f` ouvre les images PNG, JPEG, GIF et WebP, et les PDF, si leur contenu est bien celui que leur nom annonce. Les autres fichiers sont seulement enregistrés, documents de bureautique, textes, sons et vidéos compris : une phrase dit pourquoi, et où est le fichier.
 
 ### Messages épinglés
 
@@ -179,6 +183,7 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 |---|---|
 | Entrée | ouvrir son fil |
 | `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
+| `+` | réagir avec un autre emoji : se joindre à une réaction du message, retirer la sienne, ou taper un nom en français |
 | `a` | répondre en citant le message ; Échap retire la citation |
 | `o` | ouvrir son lien dans le navigateur ; s'il en a plusieurs, ou si l'adresse n'est pas écrite dans le message, une fenêtre montre d'abord les adresses |
 | `c` | copier son texte |
@@ -189,6 +194,7 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 | `p` | épingler le message au canal, ou le retirer des épinglés, si vous en avez le droit |
 | `v` | voter à un sondage |
 | `c` | clore son propre sondage, après confirmation |
+| `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger la pièce jointe dans Téléchargements |
 | `g` | enregistrer le message |
 | `r` | se le faire rappeler plus tard |

@@ -35,6 +35,7 @@ import type {
   Placement,
   ReactionSender,
   Reminder,
+  Scheduled,
   RoomSettings,
   SavedMessage,
   Section,
@@ -248,6 +249,12 @@ const slowSending = () =>
  * n'arrive : c'est la lecture refusée.
  */
 const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
+
+/**
+ * `?epingler` dans l'adresse (essais) : vous pouvez épingler partout, conversations privées
+ * comprises, comme dans Tchap pour qui a ouvert la conversation (#1959).
+ */
+const PINS_ALLOWED = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingler");
 
 /**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
@@ -1418,6 +1425,7 @@ export function createDemoBackend(): Backend {
   let quiet: DoNotDisturb | null = null;
   let reports = demoReports();
   let reminders: Reminder[] = [];
+  let scheduled: Scheduled[] = [];
   let digest = demoDigest(channels, messages, replies);
   /** Adresse pour laquelle une clé est confirmée (#1023) ; la clé elle-même n'existe nulle part dans la démo. */
   let digestKeyFor = digest.config?.service.baseUrl ?? null;
@@ -1677,7 +1685,7 @@ export function createDemoBackend(): Backend {
   function emitPins(roomId: string) {
     let canPin = false;
     try {
-      canPin = myRoleIn(place(roomId).seats) === "admin";
+      canPin = PINS_ALLOWED || myRoleIn(place(roomId).seats) === "admin";
     } catch {
       // Salon inconnu de la démo.
     }
@@ -2096,6 +2104,9 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // La démo accepte tout : aucun message n’y est refusé.
+    resendMessage: async () => {},
+    discardMessage: async () => {},
     // Comme sur Tchap : chacun supprime ses messages, les administrateurs ceux des autres.
     roomRights: async (roomId) => {
       let admin = false;
@@ -2121,6 +2132,24 @@ export function createDemoBackend(): Backend {
     reminderRemove: async (key) => {
       reminders = reminders.filter((r) => r.key !== key);
       return [...reminders];
+    },
+    // Messages programmés (#1776) : la démo les garde, sans les envoyer seule.
+    scheduledList: async () => [...scheduled],
+    scheduledAdd: async (message) => {
+      const added: Scheduled = { ...message, key: `later-${++counter}`, fate: "waiting", reason: null, asksRoom: false };
+      scheduled = [...scheduled, added].sort((a, b) => a.at - b.at);
+      return [...scheduled];
+    },
+    scheduledRemove: async (key) => {
+      scheduled = scheduled.filter((m) => m.key !== key);
+      return [...scheduled];
+    },
+    async scheduledSendNow(key) {
+      const message = scheduled.find((m) => m.key === key);
+      if (!message) throw new Error("Ce message est déjà parti, ou en train de partir.");
+      scheduled = scheduled.filter((m) => m !== message);
+      await this.sendMessage(message.roomId, message.threadRoot, message.markdown, message.mentions);
+      return [...scheduled];
     },
     // Synthèse (#1022), en mémoire : rien ne sort de la page, les synthèses sont écrites d'avance.
     digestState: async () => {
@@ -2459,6 +2488,14 @@ export function createDemoBackend(): Backend {
         if (userId !== ME && !invited && !ignoredUsers.has(userId)) known.set(userId, { userId, name, avatar, email: null, external });
       return [...known.values()];
     },
+    sharedRooms: async (userId, roomIds) => ({
+      // Les membres de la démo ne sont que quelques-uns : qui a écrit dans un canal y est aussi.
+      roomIds: roomIds.filter(
+        (id) =>
+          place(id).seats.some((m) => m.userId === userId && !m.invited) || messages[id]?.some((m) => m.sender === userId),
+      ),
+      unsure: [],
+    }),
     knownIgnored: async () => [...ignoredUsers],
     searchPeople: async (term): Promise<Person[]> => {
       const t = term.trim().toLowerCase();

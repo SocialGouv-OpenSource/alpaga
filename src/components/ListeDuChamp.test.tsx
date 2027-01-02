@@ -54,6 +54,12 @@ describe.each([
     await act(async () => root.render(fenetre));
   });
 
+  it("un lecteur d'écran porte le focus sur un résultat : le choix le suit", async () => {
+    const second = document.querySelectorAll<HTMLElement>('[role="option"]')[1];
+    await act(async () => second.focus());
+    expect(choisi()).toBe(second);
+  });
+
   it("à l'ouverture, le champ a le focus et ne désigne aucun résultat ; le premier reste choisi", () => {
     expect(document.activeElement).toBe(champ());
     expect(dit()).toBeNull();

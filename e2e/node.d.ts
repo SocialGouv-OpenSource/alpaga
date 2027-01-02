@@ -4,3 +4,7 @@ declare const process: {
   readonly platform: string;
   cwd(): string;
 };
+
+declare module "node:fs" {
+  export function appendFileSync(chemin: string, texte: string): void;
+}

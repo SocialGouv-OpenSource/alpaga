@@ -23,6 +23,7 @@ import {
   toggleReaction,
   useQuickReactions,
 } from "../lib/reactions";
+import { neighbours, useFocusHandoff } from "../lib/focus";
 import { useStore } from "../lib/store";
 import type { Message, Reaction } from "../lib/types";
 import { IS_MOBILE } from "../mobile/platform";
@@ -142,6 +143,12 @@ const TIP_DELAY = 400;
  */
 const TIP_LEAVE_DELAY = 150;
 
+/** Une réaction ôtée laisse le focus à sa voisine, sinon au message ; au téléphone, à ses actions. */
+const afterChip = (chip: HTMLElement) => [
+  ...neighbours(chip, "[data-reaction]"),
+  chip.closest(".msg")?.querySelector(".m-msg-more") ?? chip.closest(".msg"),
+];
+
 /**
  * Une réaction du message : touchée, elle s’ajoute ou se retire. Qui a réagi (#300) : au
  * bureau, une infobulle au survol ou au focus du clavier ; au téléphone, l’appui long sur la
@@ -155,6 +162,7 @@ export function ReactionChip({ roomId, threadRoot, m, r }: Target & { r: Reactio
   const myAvatar = useStore((s) => (s.session.kind === "ready" ? s.session.avatar : null));
   const tipId = useId();
   const button = useRef<HTMLButtonElement>(null);
+  useFocusHandoff(button, afterChip);
   /** Ouverture ou fermeture en attente. */
   const timer = useRef<number | undefined>(undefined);
   const [open, setOpen] = useState(false);
