@@ -57,6 +57,31 @@ it("le suivant prend le focus, sinon le précédent, sinon le repli", async () =
   expect(focused()).toBe("repli");
 });
 
+it("une place peut se lire après le retrait : un élément déplacé garde le focus (#2081)", async () => {
+  const deplace = (el: HTMLElement) => [() => document.getElementById(el.id), ...after(el)];
+  function Mobile() {
+    const ref = useRef<HTMLButtonElement>(null);
+    useFocusHandoff(ref, deplace);
+    return <button ref={ref} className="item" id="mobile" />;
+  }
+  const ranger = (haut: boolean) =>
+    act(async () =>
+      root.render(
+        <>
+          <p>{haut && <Mobile />}</p>
+          <p>
+            <Item name="a" />
+            {!haut && <Mobile />}
+          </p>
+        </>,
+      ),
+    );
+  await ranger(true);
+  focus("mobile");
+  await ranger(false);
+  expect(focused()).toBe("mobile");
+});
+
 it("deux voisins retirés ensemble : le premier encore là le prend", async () => {
   focus("b");
   await show("a");
