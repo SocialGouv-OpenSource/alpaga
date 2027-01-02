@@ -274,3 +274,23 @@ test("appui long sur une conversation privée, « Masquer de la liste » : elle 
   await expect(rangee(page, "Karim Benali")).toHaveCount(0);
   await expect(rangee(page, "Nadia Haddad")).toBeVisible();
 });
+
+test("canal quitté ou rangé ailleurs depuis la liste : le focus va au canal voisin, ou suit le canal (#2081)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const rangees = ecranCanaux(page).locator("[data-sheet-room]");
+  const nomDe = (i: number) => rangees.nth(i).locator(".m-row-name").innerText();
+  const combien = await rangees.count();
+  const noms = await Promise.all(Array.from({ length: combien }, (_, i) => nomDe(i)));
+  const suivant = noms[noms.indexOf("annonces") + 1];
+
+  await (await optionsDepuisLaListe(page, "annonces")).getByRole("button", { name: "Quitter le canal" }).tap();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Quitter le canal" }).tap();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(rangee(page, "annonces")).toHaveCount(0);
+  await expect(rangee(page, suivant)).toBeFocused();
+
+  await (await optionsDepuisLaListe(page, "général")).getByRole("button", { name: /^Ranger dans/ }).tap();
+  await options(page).getByRole("radio", { name: "Favoris" }).tap();
+  await expect(options(page)).toBeHidden();
+  await expect(rangee(page, "général")).toBeFocused();
+});

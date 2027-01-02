@@ -20,7 +20,7 @@ import {
 import { Avatar, AvatarImage, isolated, RoomImage } from "../components/ui";
 import { useThreads } from "../components/useThreads";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
-import { useDialogFocus } from "../lib/focus";
+import { neighbours, useDialogFocus, useFocusHandoff } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
 import { ErrorReportsNotice } from "../components/ErrorReports";
 import { buildSections, withTeamInvites } from "../components/Navigation";
@@ -78,7 +78,23 @@ export function RoomIcon({ c, size = 34 }: { c: Channel; size?: number }) {
   );
 }
 
+/**
+ * Un canal quitté ou masqué laisse le focus à son voisin dans la liste (#2081) ; rangé dans une
+ * autre section, il le garde.
+ */
+const afterRow = (row: HTMLElement) => {
+  const list = row.closest(".m-screen");
+  const moved = `[data-sheet-room="${CSS.escape(row.dataset.sheetRoom ?? "")}"]`;
+  return [
+    () => list?.querySelector(moved) ?? null,
+    ...neighbours(row, "[data-sheet-room]", list),
+    list?.querySelector(".m-row-action"),
+  ];
+};
+
 function Row({ c }: { c: Channel }) {
+  const row = useRef<HTMLButtonElement>(null);
+  useFocusHandoff(row, afterRow);
   const external = useStore((s) => isExternal(s, c));
   // Brouillon (#652) : un crayon, comme au bureau.
   const draft = useStore((s) => hasDraft(s, c.id));
@@ -90,6 +106,7 @@ function Row({ c }: { c: Channel }) {
   const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
+      ref={row}
       type="button"
       className={classes}
       aria-label={channelRowLabel(spokenRow(c), external, draft, 0, replies)}

@@ -75,33 +75,48 @@ export function focusIsLost() {
   return !active || active === document.body;
 }
 
+type Place = Element | null | undefined | (() => Element | null);
+
+/** Les places laissées par un élément parti : une fenêtre ouverte depuis lui y rend le focus (#2081). */
+const heirs = new WeakMap<Element, Place[]>();
+
+/** L'élément, ou la première de ses places encore là s'il a quitté la page. */
+function presentOr(el: HTMLElement | null): HTMLElement | null {
+  if (!el || el.isConnected) return el;
+  const place = heirs.get(el)?.map((x) => (typeof x === "function" ? x() : x)).find((x) => x?.isConnected);
+  return place instanceof HTMLElement ? place : null;
+}
+
 /**
  * Quand l'élément de `ref` quitte la page avec le focus (#1959), celui-ci passe à la première
  * des `places` encore là. Qu'on l'ait retiré soi-même ou qu'un autre l'ait fait, d'ailleurs ;
- * rien ne bouge si le focus était ailleurs. `places` lit la page juste avant le retrait.
+ * rien ne bouge si le focus était ailleurs. `places` lit la page juste avant le retrait ; une
+ * fonction parmi les places la lit juste après, pour un élément qui a seulement changé d'endroit.
  */
 export function useFocusHandoff(
   ref: RefObject<HTMLElement | null>,
-  places: (el: HTMLElement) => (Element | null | undefined)[],
+  places: (el: HTMLElement) => Place[],
 ) {
   useLayoutEffect(() => {
     const el = ref.current;
     return () => {
-      if (!el?.contains(document.activeElement)) return;
-      const next = places(el);
+      if (!el) return;
+      const hadFocus = el.contains(document.activeElement);
+      // Ailleurs, le focus ne lui reviendra que par la fenêtre ouverte depuis lui.
+      if (!hadFocus && el !== outsideDialogs && el !== outsideMenus) return;
+      heirs.set(el, places(el));
+      if (!hadFocus) return;
       // La page finit de changer d'abord.
       queueMicrotask(() => {
-        if (!focusIsLost()) return;
-        const place = next.find((x) => x?.isConnected);
-        if (place instanceof HTMLElement) place.focus({ preventScroll: true });
+        if (focusIsLost()) presentOr(el)?.focus({ preventScroll: true });
       });
     };
   }, [ref, places]);
 }
 
-/** Les voisins de `el` parmi les `selector` de la même rangée : le suivant, puis le précédent. */
-export function neighbours(el: HTMLElement, selector: string): (Element | undefined)[] {
-  const all = [...(el.parentElement?.querySelectorAll(selector) ?? [])];
+/** Les voisins de `el` parmi les `selector` de la même rangée, ou de `within` : le suivant, puis le précédent. */
+export function neighbours(el: HTMLElement, selector: string, within: Element | null = el.parentElement): (Element | undefined)[] {
+  const all = [...(within?.querySelectorAll(selector) ?? [])];
   const at = all.indexOf(el);
   return at < 0 ? [] : [all[at + 1], all[at - 1]];
 }
@@ -114,15 +129,27 @@ let outsideDialogs: HTMLElement | null = null;
 let outsideMenus: HTMLElement | null = null;
 let outsidePanel: HTMLElement | null = null;
 
+function remember(el: EventTarget | null | undefined) {
+  if (!(el instanceof HTMLElement) || el.closest('[aria-modal="true"]')) return;
+  outsideDialogs = el;
+  if (el.closest('[role="menu"]')) return;
+  outsideMenus = el;
+  if (!el.closest(".rhs")) outsidePanel = el;
+}
+
+/**
+ * Le bouton ou le lien touché compte comme s'il avait pris le focus (#2081) : sur iPhone, le
+ * toucher ne le lui donne pas, et la fenêtre qu'il ouvre rendait le focus ailleurs.
+ */
+export function rememberTouched(at: EventTarget | null) {
+  if (at instanceof Element) remember(at.closest(FOCUSABLE));
+}
+
 if (typeof document !== "undefined") {
-  document.addEventListener("focusin", (e) => {
-    const el = e.target;
-    if (!(el instanceof HTMLElement) || el.closest('[aria-modal="true"]')) return;
-    outsideDialogs = el;
-    if (el.closest('[role="menu"]')) return;
-    outsideMenus = el;
-    if (!el.closest(".rhs")) outsidePanel = el;
-  });
+  document.addEventListener("focusin", (e) => remember(e.target));
+  // Avant le gestionnaire du bouton, qui ouvre la fenêtre. `isTrusted` : un vrai toucher, pas le
+  // `click()` par lequel l'app ouvre un sélecteur de fichier.
+  if (IS_MOBILE) document.addEventListener("click", (e) => e.isTrusted && rememberTouched(e.target), true);
 }
 
 /** Zone de saisie du canal ouvert ; à défaut, le premier contrôle du contenu. */
@@ -205,7 +232,7 @@ function giveBack(...candidates: (HTMLElement | null)[]) {
   quietReturn = false;
   const active = document.activeElement;
   if (active && active !== document.body) return;
-  const target = candidates.find((el) => el?.isConnected && el.getClientRects().length > 0);
+  const target = candidates.map(presentOr).find((el) => el?.isConnected && el.getClientRects().length > 0);
   // Au doigt, rendre le focus à un champ de texte ouvrirait le clavier sans qu'on l'ait demandé.
   if (IS_MOBILE && target?.matches("textarea, input, [contenteditable]")) return;
   if (target && quiet) focusQuietly(target);
