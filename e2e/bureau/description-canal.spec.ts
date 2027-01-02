@@ -94,6 +94,37 @@ test("au clavier : Entrée l'ouvre, Tab va au lien, Échap la referme et rend le
   await expect(entiere(page)).toBeHidden();
 });
 
+test("Maj+Tab revient au bouton ; Échap y referme la description, pas le fil ouvert à droite", async ({
+  page,
+  suivant,
+  precedent,
+}) => {
+  await decrire(page, LONGUE);
+  const message = page.getByRole("main").locator(".msg[data-id]").last();
+  await message.hover();
+  await message.getByRole("button", { name: "Répondre dans le fil" }).click();
+  const fil = page.getByRole("complementary");
+  await expect(fil).toBeVisible();
+  const bouton = ligne(page).getByRole("button");
+  await bouton.focus();
+  await page.keyboard.press("Enter");
+  await expect(entiere(page)).toBeFocused();
+  await page.keyboard.press(suivant);
+  await expect(entiere(page).getByRole("link")).toBeFocused();
+  await page.keyboard.press(precedent);
+  await expect(bouton).toBeFocused();
+  await expect(entiere(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(entiere(page)).toBeHidden();
+  await expect(bouton).toBeFocused();
+  await expect(fil).toBeVisible();
+});
+
+test("un nom cité, écrit de droite à gauche, ne déplace pas la phrase", async ({ page }) => {
+  await decrire(page, "Voir https://matrix.to/#/@personne:exemple.fr pour toute question");
+  await expect(ligne(page).locator("a.pill")).toHaveCSS("unicode-bidi", "isolate");
+});
+
 test("à 320 px, le menu du canal l'ouvre, sans rien couper", async ({ page }) => {
   await decrire(page, `${LONGUE}\nhttps://docs.exemple.fr/${"dossier-".repeat(12)}fin`);
   await page.setViewportSize({ width: 320, height: 640 });
