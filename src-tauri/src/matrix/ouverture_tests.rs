@@ -85,6 +85,30 @@ impl Essai {
         ouverture
     }
 
+    /// Attend que `combien` commandes suivent l'ouverture de `LENT` : celle qui le
+    /// construit, et celles qui attendent qu'elle finisse.
+    async fn ouverture_suivie(&self, combien: usize) {
+        let limite = Instant::now() + PATIENCE;
+        loop {
+            let suivent = self
+                .bench
+                .service
+                .active
+                .lock()
+                .await
+                .as_ref()
+                .unwrap()
+                .openings
+                .get(LENT)
+                .map_or(0, |signal| signal.upgrade().map_or(0, |signal| signal.receiver_count()));
+            if suivent >= combien {
+                return;
+            }
+            assert!(Instant::now() < limite, "{suivent} commandes suivent l'ouverture, {combien} attendues");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// L'autre canal s'ouvre et montre son message, pendant que le serveur se tait.
     async fn autre_s_ouvre(&self) {
         tokio::time::timeout(PATIENCE, self.bench.service.clone().timeline_open(AUTRE.into(), None))
@@ -121,7 +145,7 @@ async fn un_canal_qui_attend_le_serveur_n_empeche_pas_d_en_ouvrir_un_autre() {
     essai.autre_s_ouvre().await;
 
     let seconde = tokio::spawn(essai.bench.service.clone().timeline_open(LENT.into(), None));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    essai.ouverture_suivie(2).await;
     assert!(!premiere.is_finished() && !seconde.is_finished(), "ouvert sans la réponse du serveur");
 
     essai.repond();
@@ -144,7 +168,7 @@ async fn un_canal_ferme_pendant_son_ouverture_ne_reste_pas_ouvert() {
     let essai = Essai::new().await;
     let premiere = essai.ouvrir_lent().await;
     let seconde = tokio::spawn(essai.bench.service.clone().timeline_open(LENT.into(), None));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    essai.ouverture_suivie(2).await;
     tokio::time::timeout(PATIENCE, essai.bench.service.timeline_close(LENT.into(), None))
         .await
         .expect("la fermeture attend le serveur");
@@ -320,7 +344,7 @@ async fn un_message_envoye_pendant_l_ouverture_part_meme_canal_ferme() {
     let ouverture = essai.ouvrir_lent().await;
     let service = essai.bench.service.clone();
     let envoi = tokio::spawn(service.send_message(LENT.into(), None, "À demain".into(), None, Vec::new(), None));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    essai.ouverture_suivie(2).await;
     essai.bench.service.timeline_close(LENT.into(), None).await;
     finie(ouverture, "ouverture, fermée").await.unwrap();
 
@@ -380,16 +404,20 @@ async fn canal_ferme_quand_le_message_vise_arrive() {
 /// (#1612) : aucun nom n'en reste pour la session suivante, et rien n'est redemandé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rien_d_un_canal_ne_survit_a_la_deconnexion() {
-    const TARD: Duration = Duration::from_secs(4);
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let essai = Essai::new().await;
     essai.repond();
     let membre = json!({
         "type": "m.room.member", "state_key": OTHER, "sender": OTHER, "event_id": "$membre", "room_id": LENT,
         "origin_server_ts": 1, "content": { "membership": "join", "displayname": "Autre Membre" },
     });
+    // Le faux serveur ne sait pas retenir une réponse : il renvoie vers cette écoute, que
+    // l'essai ne laisse répondre qu'une fois la déconnexion finie.
+    let ecoute = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ailleurs = format!("http://{}/membres", ecoute.local_addr().unwrap());
     Mock::given(method("GET"))
         .and(path_regex("/members$"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "chunk": [membre] })).set_delay(TARD))
+        .respond_with(ResponseTemplate::new(302).insert_header("location", ailleurs))
         .with_priority(1)
         .mount(essai.serveur.server())
         .await;
@@ -400,14 +428,21 @@ async fn rien_d_un_canal_ne_survit_a_la_deconnexion() {
         .await;
     let service = &essai.bench.service;
     service.clone().timeline_open(LENT.into(), None).await.unwrap();
-    let membres = |requete: &Request| requete.url.path().ends_with("/members");
-    essai.attendre("membres du canal", membres).await;
-    let demandes = Instant::now();
+    let (mut demande, _) = tokio::time::timeout(PATIENCE, ecoute.accept()).await.expect("membres demandés").unwrap();
+    assert!(demande.read(&mut [0; 4096]).await.unwrap() > 0, "demande vide");
 
     tokio::time::timeout(PATIENCE, service.clone().logout()).await.expect("déconnexion sans fin").unwrap();
-    assert!(demandes.elapsed() < TARD, "membres arrivés avant la fin de la déconnexion : l'essai ne prouve rien");
+    let membres = |requete: &Request| requete.url.path().ends_with("/members");
     let avant = essai.recues(membres).await;
-    tokio::time::sleep(TARD + Duration::from_secs(1)).await;
+    let corps = json!({ "chunk": [membre] }).to_string();
+    let reponse = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{corps}",
+        corps.len()
+    );
+    // Personne ne l'écoute plus : l'écriture a le droit d'échouer.
+    let _ = demande.write_all(reponse.as_bytes()).await;
+    // Le temps qu'une tâche restée en vie, s'il y en avait une, range les noms ou redemande.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(*service.names.lock().unwrap(), Default::default(), "noms de la session fermée");
     assert_eq!(essai.recues(membres).await, avant, "membres redemandés après la déconnexion");
 }

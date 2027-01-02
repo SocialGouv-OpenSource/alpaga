@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::{
     MatrixService,
     compose::OutgoingMentions,
-    session_tests::{Bench, open_for, user_id},
+    session_tests::{Bench, PATIENCE, open_for, user_id},
 };
 use crate::model::Focus;
 
@@ -92,7 +92,7 @@ pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
     client.sync_once(SyncSettings::default()).await.unwrap();
 
     let timeline = bench.service.timeline(ROOM, None).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let shown: Vec<String> =
             timeline.items().await.iter().filter_map(|item| Some(item.as_event()?.event_id()?.to_string())).collect();
@@ -108,7 +108,7 @@ pub(super) async fn session_with_room(server: &MatrixMockServer) -> Bench {
 /// chemin et corps. Les envois passent par la file d'envoi du salon, après la
 /// réponse de la commande : on attend qu'il y en ait `count`.
 pub(super) async fn received(server: &MatrixMockServer, part: &str, count: usize) -> Vec<(String, Value)> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let found: Vec<(String, Value)> = server
             .server()
@@ -278,9 +278,10 @@ async fn receive_reply(bench: &Bench, server: &MatrixMockServer, id: &str, quote
 }
 
 /// Attend que le dernier envoi à la page donne la citation de `id` dans l'état
-/// `state`. Un état gardé sans fin est le défaut cherché : l'attente est courte.
+/// `state`. Un état gardé sans fin est le défaut cherché, et le moteur abandonne la
+/// citation de lui-même au bout de `QUOTE_PATIENCE` : l'attente finit bien avant.
 async fn quote_when(bench: &Bench, moment: &str, id: &str, state: &str) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + super::QUOTE_PATIENCE / 3;
     loop {
         let last = bench.emitted("timeline").pop().unwrap_or_default();
         let items = last["items"].as_array().cloned().unwrap_or_default();
@@ -344,11 +345,12 @@ async fn une_citation_revient_apres_un_saut_dans_le_canal() {
     let before = bench.emitted("timeline").len();
     bench.service.clone().timeline_open(ROOM.into(), None).await.unwrap();
     // Le dernier envoi d'avant montrait déjà la citation : seuls comptent les suivants.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while bench.emitted("timeline").len() == before {
-        assert!(Instant::now() < deadline, "rien d'envoyé au retour dans le canal");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    bench
+        .until_emitted(|| match bench.emitted("timeline").len() {
+            sent if sent > before => Ok(()),
+            _ => Err("rien d'envoyé au retour dans le canal".to_owned()),
+        })
+        .await;
     let quote = quote_when(&bench, "retour dans le canal", "$reponse", "ready").await;
     assert_eq!(quote["excerpt"], "Réunion lundi ?");
 
@@ -477,6 +479,29 @@ async fn titre_d_un_lien_epingle_ne_previent_personne() {
     }
 }
 
+/// Refusé après coup (#1919) : le canal a pu être quitté, son fil ne dit plus rien. Le bandeau
+/// nomme le canal, une fois. Une réaction refusée a le sien (`unsent_tests`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn message_refuse_apres_coup() {
+    let server = mock_server().await;
+    server.mock_room_send().respond_with_code_and_json(403, forbidden()).mount().await;
+    let bench = session_with_room(&server).await;
+
+    let send = |body: &str| bench.service.clone().send_message(ROOM.into(), None, body.into(), None, Vec::new(), None);
+    send("Bonjour").await.unwrap();
+    bench.service.timeline_close(ROOM.into(), None).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while bench.emitted("notice").is_empty() {
+        assert!(Instant::now() < deadline, "le refus n'est jamais dit");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Rouvrir le canal montre l'échec sans le redire.
+    bench.service.timeline(ROOM, None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let said = bench.emitted("notice");
+    assert_eq!(said, [json!("Message non envoyé dans «\u{a0}Autre Membre\u{a0}»\u{a0}: le serveur l’a refusé.")]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn envoi_apres_une_coupure() {
     let server = mock_server().await;
@@ -493,7 +518,7 @@ async fn envoi_apres_une_coupure() {
         .await
         .unwrap();
     let timeline = bench.service.timeline(ROOM, None).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let items = timeline.items().await;
         let failed = items
@@ -514,7 +539,7 @@ async fn envoi_apres_une_coupure() {
         .send_message(ROOM.into(), None, "Après la coupure".into(), None, Vec::new(), None)
         .await
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let sent = received(&server, "/send/m.room.message/", 0).await;
         if sent.iter().any(|(_, body)| body["body"] == "Après la coupure") {
@@ -537,7 +562,7 @@ fn old_message(id: &str, ts: u64, body: &str) -> TimelineEvent {
 
 /// Ids des messages de la timeline du canal, attendus jusqu'à `expected`.
 async fn wait_for_ids(bench: &Bench, expected: &[&str]) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let timeline = bench.service.timeline(ROOM, None).await.unwrap();
         let shown: Vec<String> =
@@ -616,7 +641,7 @@ async fn un_transfert_n_envoie_pas_la_citation_de_repli() {
         .await;
     bench.service.client().await.unwrap().sync_once(SyncSettings::default()).await.unwrap();
     let timeline = bench.service.timeline(ROOM, None).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while timeline
         .items()
         .await

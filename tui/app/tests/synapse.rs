@@ -625,7 +625,7 @@ async fn reel_canal_remplace() {
             loop {
                 tui.touche(KeyCode::Char('/'));
                 tui.envoyer(&mot);
-                tui.attendre("réponse", |a| a.recherche.as_ref().is_some_and(|r| !r.en_cours)).await;
+                tui.attendre("réponse", |a| a.recherche.as_ref().is_some_and(|r| r.en_cours.is_none())).await;
                 if !tui.appli.recherche.as_ref().unwrap().resultats.is_empty() {
                     break;
                 }
@@ -649,6 +649,18 @@ async fn reel_canal_remplace() {
         tui.ctrl('n');
         assert!(ouvert(&tui.appli, &nouveau), "{par}");
     }
+
+    // Dans le nouveau canal seul (#1887), le message n'y est pas ; élargie, la recherche le trouve.
+    tui.ctrl('s');
+    tui.envoyer(&mot);
+    let trouves = |a: &Appli| {
+        a.recherche.as_ref().filter(|r| r.en_cours.is_none() && !r.erreur).map(|r| (r.partout, r.resultats.len()))
+    };
+    tui.attendre("réponse du canal", |a| trouves(a) == Some((false, 0))).await;
+    tui.touche(KeyCode::Tab);
+    tui.attendre("réponse de partout", |a| trouves(a).is_some_and(|(partout, n)| partout && n > 0)).await;
+    tui.touche(KeyCode::Esc);
+    assert!(ouvert(&tui.appli, &nouveau));
 }
 
 /// Répondre en citant (#1216), dans un canal chiffré puis dans un fil : bob voit

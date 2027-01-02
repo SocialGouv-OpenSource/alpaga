@@ -1,0 +1,39 @@
+# Les lignes qu'une PR ajoute au guide et à la recette (docs/ajouts/, #1933) : trouvent-elles leur
+# place ? Dit sur la PR, plutôt qu'à la préparation de la version, qu'une erreur arrêterait.
+# Aussi quand le guide ou la recette changent : un titre renommé perd les lignes qui l'attendent.
+# Mêmes règles que checks.yml : aucun droit par défaut, aucun secret, actions épinglées par SHA.
+name: Ajouts au guide et à la recette
+
+on:
+  pull_request:
+    paths:
+      - docs/ajouts/**
+      - docs/guide.md
+      - docs/recette.md
+      - outils/ranger-ajouts.mjs
+      - .github/workflows/ajouts-docs.yml
+
+permissions: {}
+
+concurrency:
+  group: ajouts-docs-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ajouts:
+    name: Ajouts au guide et à la recette
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs
+            outils
+
+      # Node est dans l'image de GitHub ; le script n'a aucune dépendance.
+      - name: Les lignes trouvent leur section
+        run: node outils/ranger-ajouts.mjs --verifier
