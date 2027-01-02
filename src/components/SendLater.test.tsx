@@ -46,6 +46,11 @@ vi.mock("../lib/demo", async (original) => {
         if (faux.refus) throw new Error(faux.refus);
         return envoyer.apply(backend, args);
       };
+      const { sendEmote } = backend;
+      backend.sendEmote = async (...args) => {
+        if (faux.refus) throw new Error(faux.refus);
+        return sendEmote(...args);
+      };
       backend.sendMessage = async (...args) => {
         if (faux.refus) throw new Error(faux.refus);
         faux.envoyes.push(args[2]);
@@ -300,6 +305,17 @@ describe("« Modifier » un message peut-être déjà parti (#1962)", () => {
     await envoyer();
     expect(faux.envoyes).toEqual(["Compte rendu"]);
     expect(saisie()).not.toMatch(RAPPEL);
+  });
+
+  it("changé en « /me » et refusé, il revient aussi avec son rappel", async () => {
+    await modifier("doubtful");
+    await ecrire("/me relit le compte rendu");
+    faux.refus = "le serveur ne répond pas";
+    await act(async () => void send(SALON, null, getState().drafts[ZONE]));
+    await attendre(1_000);
+    expect(getState().toast).toContain(faux.refus);
+    expect(getState().drafts[ZONE]).toBe("/me relit le compte rendu");
+    expect(saisie()).toMatch(RAPPEL);
   });
 
   it("le moteur l’a essayé pendant l’ouverture du canal : le rappel vient quand même", async () => {

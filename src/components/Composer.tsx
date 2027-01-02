@@ -1107,10 +1107,6 @@ export function Composer({
   );
 }
 
-/**
- * Qui écrit (#605), comme dans Mattermost : sous la zone de saisie, sans la déplacer. Pas une
- * région annoncée : un lecteur d’écran la lirait à chaque frappe des autres.
- */
 const MAYBE_SENT = "Ce message est peut-être déjà parti. Vérifiez dans la conversation avant de l’envoyer.";
 
 /** Message programmé repris alors que son envoi est incertain (#1962) : « Modifier » ne fait pas oublier le doublon. */
@@ -1124,6 +1120,10 @@ function MaybeSentNotice() {
   );
 }
 
+/**
+ * Qui écrit (#605), comme dans Mattermost : sous la zone de saisie, sans la déplacer. Pas une
+ * région annoncée : un lecteur d’écran la lirait à chaque frappe des autres.
+ */
 function TypingLine({ names }: { names: string[] }) {
   const who: ReactNode =
     names.length > 3 ? (
