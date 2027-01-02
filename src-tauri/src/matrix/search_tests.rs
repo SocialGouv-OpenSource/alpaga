@@ -20,10 +20,11 @@ use matrix_sdk::{
 use serde_json::json;
 
 #[cfg(not(windows))]
-use super::session_tests::{Bench, PATIENCE};
+use super::session_tests::Bench;
 use super::{
     messages_tests::{ROOM, session_with_room},
     search::{MAX_LOST, load_page},
+    session_tests::PATIENCE,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
