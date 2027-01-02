@@ -15,6 +15,9 @@
 # « suite », le nombre d'échecs de chaque essai aussi, et les journaux des passages ratés sont joints.
 # Chaque lancement prend une place parmi les 20 jobs simultanés de l'organisation (offre
 # gratuite), et sur Mac, une des 5 places : à garder pour un essai suspect.
+# « mac-intel » est la machine de la file de fusion, macos-15-intel (#1942) : un essai tombé dans la
+# file se rejoue là. « mac-intel-26 » (macos-26-intel) ne sert qu'à voir WebKit sous macOS 26 : ces
+# machines se figent parfois (#1568).
 # Même règles que checks.yml : aucun droit par défaut, la seule lecture du dépôt, jeton non
 # gardé dans la copie du dépôt, aucun secret, actions épinglées par SHA, aucune action qui n'y
 # soit déjà. L'essai demandé passe par une variable, jamais par le texte d'une commande.
@@ -47,9 +50,9 @@ on:
         options: [chromium, webkit]
         default: chromium
       systeme:
-        description: "Système : Linux, Windows (moteur seulement), ou Mac Intel (rare : 5 places pour toute l'organisation)"
+        description: "Système : Linux, Windows (moteur seulement), ou Mac Intel, macOS 15 comme la file ou macOS 26 (rare : 5 places pour toute l'organisation)"
         type: choice
-        options: [linux, windows, mac-intel]
+        options: [linux, windows, mac-intel, mac-intel-26]
         default: linux
 
 # Aucun droit par défaut : le job demande les siens.
@@ -58,7 +61,7 @@ permissions: {}
 jobs:
   repeter:
     name: ${{ inputs.essai || 'suite entière' }} × ${{ inputs.fois }} (${{ inputs.partie }}, ${{ inputs.systeme }})
-    runs-on: ${{ inputs.systeme == 'mac-intel' && 'macos-26-intel' || inputs.systeme == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.systeme == 'mac-intel' && 'macos-15-intel' || inputs.systeme == 'mac-intel-26' && 'macos-26-intel' || inputs.systeme == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     permissions:
       contents: read # la copie du dépôt
     timeout-minutes: 120
