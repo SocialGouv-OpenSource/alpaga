@@ -547,7 +547,7 @@ export function linkPaste(pasted: string, before: string, selected: string, afte
   const address = pasted.trim();
   const start = LEAD.exec(selected)![0];
   const label = selected.slice(start.length).trimEnd();
-  if (!/^https?:\/\/[^\s<>"]+$/i.test(address) || !label || label.includes("\n") || REPLACED.test(label) || misleads(label, address)) return null;
+  if (!/^https?:\/\/[^\s<>"]+$/i.test(address) || !label || label.includes("\n") || REPLACED.test(label) || misleads(read(parseMarkdown(label)), address)) return null;
   const link = `${start}[${label}](${address})${selected.slice(start.length + label.length)}`;
   const now = hrefs(parseMarkdown(before + selected + after));
   const then = hrefs(parseMarkdown(before + link + after));

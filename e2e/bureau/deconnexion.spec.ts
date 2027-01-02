@@ -46,3 +46,29 @@ test("à la fermeture de la session, la page oublie le compte : canaux, fil ouve
     "true",
   );
 });
+
+test("un message programmé serait perdu : la question mène à sa liste, ou ferme la session (#1912)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("textbox", { name: /^Message dans/ }).fill("Le compte rendu est prêt.");
+  await page.getByRole("button", { name: "Envoyer plus tard" }).click();
+  await page.getByRole("dialog", { name: "Envoyer plus tard" }).getByRole("button", { name: "Demain à 9 h" }).click();
+
+  const question = page.getByRole("alertdialog", { name: /^Quitter la démo/ });
+  const demander = async () => {
+    await page.getByRole("button", { name: "Mon compte", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Quitter la démo" }).click();
+    await expect(question).toContainText("1 message programmé ne partira pas.");
+  };
+  await demander();
+  await expect(question.getByRole("button", { name: "Annuler" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(question).toBeHidden();
+
+  await demander();
+  await question.getByRole("button", { name: "Voir le message" }).click();
+  await expect(page.getByRole("complementary", { name: "Messages programmés" })).toContainText("Le compte rendu est prêt.");
+
+  await demander();
+  await question.getByRole("button", { name: "Quitter la démo" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Connexion" })).toBeVisible();
+});
