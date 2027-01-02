@@ -228,6 +228,9 @@ pub(crate) mod startup;
 #[cfg(test)]
 mod state_messages_tests;
 mod sync_loops;
+mod team_order;
+#[cfg(test)]
+mod team_order_tests;
 pub(crate) mod threads;
 #[cfg(test)]
 mod threads_tests;
@@ -1072,6 +1075,7 @@ impl MatrixService {
         self.set_state(SessionState::Syncing { user_id: user_id.clone() });
         let sync = Arc::new(Synchro::new(client.clone()).await?);
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
+        session_tasks.spawn(self.clone().teams_changed(spaces.clone()));
         // Bannières : le SDK évalue chaque événement reçu avec les règles de
         // notification du compte (mentions, mots-clés, salons en sourdine).
         if let Some(alerts) = self.alerts.clone() {

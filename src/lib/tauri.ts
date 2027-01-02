@@ -191,6 +191,7 @@ export function createTauriBackend(): Backend {
     renameSection: (id, name) => invoke("rename_section", { id, name }),
     deleteSection: (id) => invoke("delete_section", { id }),
     setSectionOrder: (order) => invoke("set_section_order", { order }),
+    setTeamOrder: (teamIds) => invoke("set_team_order", { teamIds }),
     setChannelSection: (roomId, target) => invoke("set_channel_section", { roomId, target }),
     setNotifyMode: (roomId, mode) => invoke("set_notify_mode", { roomId, mode }),
     setRoomMentionIgnored: (roomId, ignored) => invoke("set_room_mention_ignored", { roomId, ignored }),

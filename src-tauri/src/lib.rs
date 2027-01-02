@@ -605,6 +605,12 @@ async fn delete_section(service: Service<'_>, id: String) -> Result<(), String> 
     service.delete_section(id).await.map_err(fail)
 }
 
+/// Ordre des équipes dans la colonne de gauche (#1816), gardé dans le compte.
+#[tauri::command]
+async fn set_team_order(service: Service<'_>, team_ids: Vec<String>) -> Result<(), String> {
+    service.set_team_order(team_ids).await.map_err(fail)
+}
+
 #[tauri::command]
 async fn set_section_order(service: Service<'_>, order: Vec<String>) -> Result<(), String> {
     service.set_section_order(order).await.map_err(fail)
@@ -1359,6 +1365,7 @@ pub fn run() {
             rename_section,
             delete_section,
             set_section_order,
+            set_team_order,
             set_channel_section,
             set_notify_mode,
             set_room_mention_ignored,

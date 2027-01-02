@@ -1247,6 +1247,8 @@ export interface Backend {
   /** Supprime une section : ses canaux retournent dans Canaux. */
   deleteSection(id: string): Promise<void>;
   setSectionOrder(order: string[]): Promise<void>;
+  /** Ordre des équipes (#1816), gardé dans le compte comme le fait Element. */
+  setTeamOrder(teamIds: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
   /**

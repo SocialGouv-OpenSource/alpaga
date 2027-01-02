@@ -1509,6 +1509,9 @@ export function createDemoBackend(): Backend {
   // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
   let sections = demoSections();
   let sectionOrder = [MIGRATION, "channels", "dms"];
+  let teamOrder: string[] = [];
+  /** Une équipe jamais déplacée vient après les autres, à sa place. */
+  const placeOf = (id: string) => (teamOrder.includes(id) ? teamOrder.indexOf(id) : teamOrder.length);
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
@@ -1519,7 +1522,9 @@ export function createDemoBackend(): Backend {
     return { ...all, channels: all.channels.filter((c) => !old(c)), replaced: all.channels.filter(old) };
   };
   const roomsNow = () => ({
-    teams: [...TEAMS, ...joinedTeams].map((t) => ({ ...t })),
+    teams: [...TEAMS, ...joinedTeams]
+      .sort((a, b) => placeOf(a.id) - placeOf(b.id))
+      .map((t) => ({ ...t })),
     teamInvites: teamInvites.map((t) => ({ ...t })),
     channels: channels.map((c) => ({
       ...c,
@@ -2615,6 +2620,11 @@ export function createDemoBackend(): Backend {
       await pause(300);
       const known = new Set(sectionOrder);
       sectionOrder = [...new Set([...order.filter((x) => known.has(x)), ...sectionOrder])];
+      later(emitRooms);
+    },
+    setTeamOrder: async (teamIds) => {
+      await pause(300);
+      teamOrder = [...teamIds];
       later(emitRooms);
     },
     setChannelSection: async (roomId, target) => {

@@ -18,6 +18,8 @@ import {
   isExternal,
   logout,
   moveSection,
+  moveTeam,
+  placeTeam,
   openChannel,
   openMembers,
   openFiles,
@@ -105,6 +107,28 @@ export function TeamRail() {
   const teamId = useStore((s) => s.teamId);
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
   const waiting = useThreads(teamsWithUnreadThreads);
+  // Équipe glissée (#1816), et où elle irait : avant une équipe, ou à la fin (`before` nul).
+  // Au clavier : « Monter » et « Descendre », dans le menu de l’équipe.
+  const [dragged, setDragged] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ over: string; after: boolean } | null>(null);
+  const ids = teams.map((t) => t.id);
+  const beforeOf = (at: { over: string; after: boolean }) => (at.after ? (ids[ids.indexOf(at.over) + 1] ?? null) : at.over);
+  /** Lâchée là, elle ne bougerait pas. */
+  const still = (at: { over: string; after: boolean }) => {
+    const before = beforeOf(at);
+    return dragged === before || (!!dragged && (ids[ids.indexOf(dragged) + 1] ?? null) === before);
+  };
+  const release = () => {
+    setDragged(null);
+    setDrop(null);
+  };
+  // Sa rangée change de place dans la page : si elle avait le focus, elle le reprend.
+  const placed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = placed.current;
+    placed.current = null;
+    if (id && focusLost()) document.querySelector<HTMLElement>(`[data-team="${CSS.escape(id)}"]`)?.focus();
+  }, [teams]);
 
   return (
     <nav className="rail" aria-label="Équipes">
@@ -116,10 +140,45 @@ export function TeamRail() {
           const mentions = inside.reduce((n, c) => n + mentionCount(c), 0);
           // Ou un de « Mes fils » qui attend dans cette équipe, et qu’on ne voit pas d’ici (#1643).
           const unread = inside.some((c) => c.unread || c.invited) || waiting.has(t.id);
+          const mark = drop?.over === t.id && (drop.after ? " drop-after" : " drop-before");
           return (
-            <div key={t.id} role="listitem">
+            <div
+              key={t.id}
+              role="listitem"
+              className={`rail-slot${mark || ""}${dragged === t.id ? " dragging" : ""}`}
+              onDragOver={(e) => {
+                if (!dragged || t.id === OTHER_TEAM || !e.dataTransfer.types.includes(TEAM_DRAG_TYPE)) return;
+                const box = e.currentTarget.getBoundingClientRect();
+                const at = { over: t.id, after: e.clientY > box.top + box.height / 2 };
+                if (still(at)) return setDrop(null);
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                setDrop((cur) => (cur?.over === at.over && cur.after === at.after ? cur : at));
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                setDrop((cur) => (cur?.over === t.id ? null : cur));
+              }}
+              onDrop={(e) => {
+                const id = e.dataTransfer.getData(TEAM_DRAG_TYPE);
+                const at = drop;
+                release();
+                if (!id || !at) return;
+                e.preventDefault();
+                if (document.activeElement?.getAttribute("data-team") === id) placed.current = id;
+                void placeTeam(id, beforeOf(at));
+              }}
+            >
               <button
                 type="button"
+                data-team={t.id}
+                draggable={CAN_DRAG && t.id !== OTHER_TEAM && teams.length > 1}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(TEAM_DRAG_TYPE, t.id);
+                  e.dataTransfer.effectAllowed = "move";
+                  setDragged(t.id);
+                }}
+                onDragEnd={release}
                 className={t.id === OTHER_TEAM ? "rail-team home" : "rail-team"}
                 style={t.id === OTHER_TEAM ? undefined : { background: colorFor(t.id) }}
                 aria-pressed={t.id === teamId}
@@ -372,6 +431,8 @@ function UserMenu() {
 /** Menu de l’équipe, sous son nom, comme dans Mattermost. */
 function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: string }) {
   const { open, setOpen, ref } = useMenu();
+  const at = useStore((s) => s.teams.findIndex((t) => t.id === teamId));
+  const last = useStore((s) => s.teams.length - 1);
   const pick = (action: () => void) => () => {
     setOpen(false);
     action();
@@ -409,6 +470,32 @@ function TeamMenu({ teamId, name, sub }: { teamId: string; name: string; sub: st
             <IconSettings />
             Paramètres de l’équipe
           </button>
+          {/* Sa place dans la colonne des équipes (#1816). Aux extrémités, le choix reste dans le
+              menu, estompé, comme pour une section (#172). */}
+          {last > 0 && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                aria-disabled={at <= 0 || undefined}
+                onClick={at <= 0 ? undefined : pick(() => moveTeam(teamId, -1))}
+              >
+                <IconArrowUp />
+                <span>Monter l’équipe</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                aria-disabled={at >= last || undefined}
+                onClick={at >= last ? undefined : pick(() => moveTeam(teamId, 1))}
+              >
+                <IconArrowDown />
+                <span>Descendre l’équipe</span>
+              </button>
+            </>
+          )}
           <div className="menu-sep" />
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("mark-all-read", teamId))}>
             <IconCheck />
@@ -532,6 +619,8 @@ export function placementOf(c: Channel, sections: Section[]): Placement {
 
 /** Type des données d’un canal glissé (#743) : rien d’autre, ni fichier ni texte, ne se dépose. */
 const DRAG_TYPE = "application/x-alpaga-canal";
+/** Une équipe glissée dans sa colonne (#1816). */
+const TEAM_DRAG_TYPE = "application/x-alpaga-equipe";
 
 /**
  * Où va un canal glissé sur une section (#743), ou `null` si elle ne le prend pas : ni
