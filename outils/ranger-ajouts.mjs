@@ -92,7 +92,11 @@ function place(bloc, chemin, lignes) {
   // Après la ligne suivie et celles qui la complètent, en retrait.
   const niveau = retrait(lignes[suivie]);
   let i = suivie + 1;
-  while (i < fin && lignes[i].trim() && retrait(lignes[i]) > niveau) i++;
+  for (let j = i; j < fin; j++) {
+    if (!lignes[j].trim()) continue; // Un paragraphe en retrait peut suivre une ligne vide.
+    if (retrait(lignes[j]) <= niveau) break;
+    i = j + 1;
+  }
   return i;
 }
 
@@ -108,6 +112,13 @@ for (const nom of noms) if (!bons.includes(nom)) erreurs.push(`${DOSSIER}/${nom}
 bons.sort((a, b) => parseInt(a) - parseInt(b) || (a < b ? -1 : 1));
 
 const aRanger = bons.flatMap(blocs);
+const vues = new Map();
+for (const bloc of aRanger)
+  for (const ligne of bloc.lignes) {
+    const cle = `${bloc.document} ${ligne}`;
+    if (vues.has(cle) && retrait(ligne) === 0) erreurs.push(`${DOSSIER}/${bloc.nom} : aussi dans ${vues.get(cle)} : « ${ligne.slice(0, 60)} ».`);
+    vues.set(cle, bloc.nom);
+  }
 const ecrits = [];
 for (const [document, chemin] of Object.entries(DOCUMENTS)) {
   const lignes = readFileSync(chemin, "utf8").split("\n");

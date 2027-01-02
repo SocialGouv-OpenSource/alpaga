@@ -69,6 +69,15 @@ dire "une ligne en retrait" node "$script"
 dire "une ligne en retrait : sous la sienne" lignes docs/guide.md '15,$' "- **Créer.** « + ».
   - Une précision."
 
+neuf; printf '%s\n' '' '  Un paragraphe de « Créer ».' '' 'Hors de la liste.' >> docs/guide.md; ajout 1.md '# guide : Canaux' '- **Fin.** Après le paragraphe.'
+dire "un paragraphe en retrait, après une ligne vide" node "$script"
+dire "un paragraphe en retrait reste à son entrée" lignes docs/guide.md '15,$' "- **Créer.** « + ».
+
+  Un paragraphe de « Créer ».
+- **Fin.** Après le paragraphe.
+
+Hors de la liste."
+
 neuf; printf '%s' "$(cat docs/guide.md)" > docs/guide.md; ajout 1.md '# guide : Canaux' '- **Fin.** Sans saut de ligne avant.'
 dire "un document sans saut de ligne final" node "$script"
 dire "un document sans saut de ligne final : rien ne se perd" grep -q 'Sans saut de ligne avant' docs/guide.md
@@ -85,6 +94,8 @@ neuf; ajout 1.md '# guide : Guide' '- **Non.** Essai.'
 refuse "une section sans liste" "n'a pas de liste"
 neuf; ajout 1.md '# guide : Canaux' '- **Créer.** « + ».'
 refuse "une ligne déjà dans le document" "déjà dans"
+neuf; ajout 1.md '# guide : Canaux' '- **Deux fois.** Essai.'; ajout 2.md '# guide : Canaux' '- **Deux fois.** Essai.'
+refuse "la même ligne dans deux fichiers" "aussi dans 1.md"
 neuf; ajout 1.md '- **Non.** Essai.'
 refuse "pas de titre" "il manque le titre"
 neuf; ajout 1.md '# changelog : Canaux' '- **Non.** Essai.'
