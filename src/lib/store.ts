@@ -4506,7 +4506,10 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   const release = text ? holdText(key, typed, refs) : null;
   setDraft(key, "");
   setMentionRefs(key, []);
-  let reply: Replying | undefined;
+  // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints. Prise dès « Envoyer » :
+  // une autre, choisie pendant l’envoi des fichiers, est pour le message suivant (#2077).
+  const reply = text ? state.replying[key] : undefined;
+  if (reply) cancelReply(key);
   // Dès les fichiers : une erreur imprévue vaut un refus, et le texte gardé finit toujours par être rendu.
   try {
     // Les fichiers joints d’abord, chacun en événement à part, puis le texte (#146).
@@ -4515,9 +4518,6 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
     // Le compte a changé pendant l’envoi des fichiers : le texte n’est pas pour le suivant.
     if (account() !== author) return;
     const { markdown, mentions } = withMentions(text, refs);
-    // Réponse citée (#603) : elle part avec le texte, pas avec les fichiers joints.
-    reply = state.replying[key];
-    if (reply) cancelReply(key);
     await followed(
       roomId,
       threadRoot,
@@ -4529,8 +4529,7 @@ export async function send(roomId: string, threadRoot: string | null, body: stri
   } catch (e) {
     release?.(false);
     if (typed) giveBack(author, key, typed, refs, maybeSent);
-    const quoted = reply;
-    if (quoted && account() === author) setState((s) => ({ replying: { [key]: quoted, ...s.replying } }));
+    if (reply && account() === author) setState((s) => ({ replying: { [key]: reply, ...s.replying } }));
     notify(`Message non envoyé : ${errorText(e)}`);
   }
 }
