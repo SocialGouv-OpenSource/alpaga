@@ -179,7 +179,7 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 
 ### Si un message est refusé
 
-Le serveur peut refuser un message après son départ : droit d'écrire retiré, message trop long. « Échec de l'envoi » s'affiche alors sous le message, et une phrase en rouge, en bas de l'écran, nomme le canal, même si vous en avez ouvert un autre. Elle reste au moins cinq secondes, puis s'en va à la touche suivante. Une modification ou une suppression refusée se dit aussi, mais sans nommer le canal, et le message est rétabli.
+Le serveur peut refuser un message après son départ : droit d'écrire retiré, message trop long. « Échec de l'envoi » s'affiche alors sous le message, et une phrase en rouge, en bas de l'écran, nomme le canal, même si vous en avez ouvert un autre. Elle reste au moins cinq secondes, puis s'en va à la touche suivante. Choisi avec ↑, le message se renvoie par `r`, ou se retire par Suppr (fn+⌫ sur Mac). Au lancement, Alpaga vous prévient s'il reste des messages de plus d'un jour dans ce cas. Une modification ou une suppression refusée se dit aussi, mais sans nommer le canal, et le message est rétabli.
 
 ### Message choisi avec ↑ ↓, saisie vide
 
@@ -194,14 +194,14 @@ Le serveur peut refuser un message après son départ : droit d'écrire retiré,
 | `l` | copier le lien vers ce message, à coller dans un document |
 | `t` | transférer le message : taper le nom du canal ou de la personne, Entrée, puis `o` pour confirmer |
 | `e` | modifier son propre message |
-| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation ; s'il n'est pas parti, il disparaît seulement de votre ordinateur |
 | `p` | épingler le message au canal, ou le retirer des épinglés, si vous en avez le droit |
 | `v` | voter à un sondage |
 | `c` | clore son propre sondage, après confirmation |
 | `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger la pièce jointe dans Téléchargements |
 | `g` | enregistrer le message |
-| `r` | se le faire rappeler plus tard |
+| `r` | se le faire rappeler plus tard ; s'il n'est pas parti (« Échec de l'envoi »), le renvoyer |
 | Échap | ne plus choisir de message |
 
 Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par le système. Sous Linux, ou à travers SSH, c'est votre terminal qui copie (séquence OSC 52) : certains la refusent sans le dire, et tmux demande `set -g set-clipboard on`.
