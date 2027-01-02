@@ -125,9 +125,17 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                 _ if appli.mentions.is_some() => {
                     "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
                 }
-                _ if appli.recherche.is_some() => {
-                    "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
-                }
+                _ if appli.recherche.is_some() => match &appli.recherche {
+                    Some(r) if r.portee().is_some() => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   Tab : tous les canaux   ↑ ↓ : choisir   Échap : revenir au canal"
+                    }
+                    Some(r) if r.canal.is_some() => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   Tab : ce canal seul   ↑ ↓ : choisir   Échap : revenir au canal"
+                    }
+                    _ => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
+                    }
+                },
                 Zone::Liste => {
                     "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   / : rechercher   Tab : équipe   ? : toutes les touches   q : quitter"
                 }
@@ -145,7 +153,7 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                     "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : changer de ligne   Ctrl+U : effacer   Échap : retour"
                 }
                 Zone::Canal => {
-                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+S : rechercher   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   Ctrl+J : à la ligne   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -697,9 +705,13 @@ fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
 fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
     let [champ, liste] = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(zone);
     let saisie = Line::from(vec![Span::raw(r.texte.clone()), Span::raw("▏")]);
-    frame.render_widget(Paragraph::new(saisie).block(cadre("Rechercher dans tous les canaux")), champ);
+    let ou = match r.portee() {
+        Some(canal) => format!("Rechercher dans «\u{a0}{}\u{a0}»", nom_du_canal(appli, canal)),
+        None => "Rechercher dans tous les canaux".to_owned(),
+    };
+    frame.render_widget(Paragraph::new(saisie).block(cadre(&ou)), champ);
 
-    let etat = if r.en_cours {
+    let etat = if r.en_cours.is_some() {
         Some("Recherche…".to_owned())
     } else if r.erreur {
         Some("La recherche a échoué. Réessayez avec Entrée.".to_owned())
@@ -719,7 +731,12 @@ fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
         return;
     }
 
-    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
+    let nombre = r.resultats.len();
+    let titre = if r.partiel {
+        format!("Les {nombre} plus récents ; ajoutez un mot pour préciser")
+    } else {
+        format!("{nombre} résultat{}", if nombre > 1 { "s" } else { "" })
+    };
     liste_de_messages(frame, liste, appli, &r.resultats, r.choisi, &titre);
 }
 

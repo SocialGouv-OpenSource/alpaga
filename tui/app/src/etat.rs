@@ -360,7 +360,11 @@ pub enum Action {
     EmojisDifferents,
     AnnulerVerification,
     /// Cherche dans l'index de l'appareil, dans tous les salons (#679).
-    Rechercher(String),
+    /// Dans un canal, ou partout.
+    Rechercher {
+        texte: String,
+        room_id: Option<String>,
+    },
     /// Plusieurs actions de suite : un canal, puis un fil.
     Suite(Vec<Action>),
     /// Les fils où l'on participe (#930).
@@ -640,8 +644,43 @@ pub struct Recherche {
     pub resultats: Vec<Resultat>,
     /// Le résultat choisi au clavier.
     pub choisi: usize,
-    pub en_cours: bool,
+    /// Le texte demandé au moteur, jusqu'à sa réponse.
+    pub en_cours: Option<String>,
     pub erreur: bool,
+    /// D'autres messages répondent, plus anciens que ceux-ci.
+    pub partiel: bool,
+    /// Le canal d'où la recherche est ouverte ; aucun depuis la liste (#1887).
+    pub canal: Option<String>,
+    /// Élargie à tous les canaux, par Tab.
+    pub partout: bool,
+}
+
+impl Recherche {
+    /// Le seul canal où chercher, ou partout.
+    pub fn portee(&self) -> Option<&str> {
+        self.canal.as_deref().filter(|_| !self.partout)
+    }
+
+    fn lancer(&mut self) -> Option<Action> {
+        let texte = self.texte.trim().to_owned();
+        if texte.is_empty() {
+            return None;
+        }
+        self.en_cours = Some(texte.clone());
+        Some(Action::Rechercher { texte, room_id: self.portee().map(str::to_owned) })
+    }
+
+    /// Tab : la même recherche, dans ce canal ou partout.
+    fn changer_de_portee(&mut self) -> Option<Action> {
+        self.canal.as_ref()?;
+        *self = Self {
+            texte: std::mem::take(&mut self.texte),
+            canal: self.canal.take(),
+            partout: !self.partout,
+            ..Default::default()
+        };
+        self.lancer()
+    }
 }
 
 /// Un message trouvé, comme le moteur le rend (`SavedMessage`, en camelCase).
@@ -663,6 +702,9 @@ pub struct Resultat {
 #[serde(rename_all = "camelCase")]
 struct Reponse {
     texte: String,
+    room_id: Option<String>,
+    #[serde(default)]
+    partiel: bool,
     #[serde(default)]
     resultats: Vec<Resultat>,
     #[serde(default)]
@@ -1009,12 +1051,17 @@ impl Appli {
         if nom == RESULTATS {
             match serde_json::from_str::<Reponse>(json) {
                 Ok(reponse) => {
-                    if let Some(recherche) = self.recherche.as_mut() {
+                    // Celle d'une recherche refermée, ou élargie depuis, ne compte plus.
+                    let attendue = |r: &&mut Recherche| {
+                        r.en_cours.as_ref() == Some(&reponse.texte) && r.portee() == reponse.room_id.as_deref()
+                    };
+                    if let Some(recherche) = self.recherche.as_mut().filter(attendue) {
                         recherche.cherche = Some(reponse.texte);
+                        recherche.partiel = reponse.partiel;
                         recherche.resultats = reponse.resultats;
                         recherche.erreur = reponse.erreur;
                         recherche.choisi = 0;
-                        recherche.en_cours = false;
+                        recherche.en_cours = None;
                     }
                 }
                 Err(e) => tracing::warn!("résultats illisibles : {e}"),
@@ -1701,18 +1748,15 @@ impl Appli {
                 None
             }
             KeyCode::Enter => {
-                let texte = recherche.texte.trim().to_owned();
-                if !texte.is_empty() && recherche.cherche.as_deref() != Some(texte.as_str()) {
-                    if recherche.en_cours {
-                        return None;
-                    }
-                    recherche.en_cours = true;
-                    return Some(Action::Rechercher(texte));
+                let texte = recherche.texte.trim();
+                if !texte.is_empty() && recherche.cherche.as_deref() != Some(texte) {
+                    return if recherche.en_cours.is_some() { None } else { recherche.lancer() };
                 }
                 let resultat = recherche.resultats.get(recherche.choisi)?.clone();
                 self.recherche = None;
                 self.ouvrir_resultat(resultat)
             }
+            KeyCode::Tab => recherche.changer_de_portee(),
             KeyCode::Up => {
                 recherche.choisi = recherche.choisi.saturating_sub(1);
                 None
@@ -2266,6 +2310,10 @@ impl Appli {
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
             KeyCode::Char('o') if ctrl => self.ouvrir_les_fichiers(room_id),
+            KeyCode::Char('s') if ctrl => {
+                self.recherche = Some(Recherche { canal: Some(room_id), ..Default::default() });
+                None
+            }
             KeyCode::Char('e') if ctrl => {
                 self.vue_epingles = Some(VueEpingles { room_id, choisi: 0 });
                 None
@@ -2792,14 +2840,16 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                 let _ = retour.send(Evenement { nom: FILS.to_owned(), json });
             });
         }
-        Action::Rechercher(texte) => {
+        Action::Rechercher { texte, room_id } => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                let reponse = match service.search_messages(texte.clone(), None, false).await {
-                    Ok(found) => serde_json::json!({ "texte": texte, "resultats": found.hits }),
+                let reponse = match service.search_messages(texte.clone(), room_id.clone(), false).await {
+                    Ok(found) => serde_json::json!({
+                        "texte": texte, "roomId": room_id, "resultats": found.hits, "partiel": found.partial,
+                    }),
                     Err(e) => {
                         tracing::warn!("recherche : {e:#}");
-                        serde_json::json!({ "texte": texte, "erreur": true })
+                        serde_json::json!({ "texte": texte, "roomId": room_id, "erreur": true })
                     }
                 };
                 let _ = retour.send(Evenement { nom: RESULTATS.to_owned(), json: reponse.to_string() });
@@ -3422,7 +3472,10 @@ mod tests {
         for c in "réunion".chars() {
             appli.touche(touche(KeyCode::Char(c)));
         }
-        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Rechercher("réunion".into())));
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Rechercher { texte: "réunion".into(), room_id: None })
+        );
         assert_eq!(appli.touche(touche(KeyCode::Enter)), None, "une recherche à la fois");
 
         // La réponse, comme `executer` la renvoie (`SavedMessage` du moteur).
@@ -3437,7 +3490,7 @@ mod tests {
         });
         assert_eq!(appli.recevoir(RESULTATS, &reponse.to_string()), None);
         let recherche = appli.recherche.as_ref().unwrap();
-        assert_eq!((recherche.en_cours, recherche.resultats.len()), (false, 2));
+        assert_eq!((recherche.en_cours.is_some(), recherche.resultats.len()), (false, 2));
         assert_eq!(recherche.resultats[1].thread_root.as_deref(), Some("$racine"));
 
         appli.touche(touche(KeyCode::Down));
@@ -3461,6 +3514,92 @@ mod tests {
         assert_eq!(appli.recherche.as_ref().unwrap().texte, "budget");
         appli.touche(touche(KeyCode::Esc));
         assert_eq!(appli.recherche, None);
+    }
+
+    /// Dans un canal (#1887) : Ctrl+S cherche dans lui seul, Tab partout.
+    #[test]
+    fn recherche_dans_le_canal_ouvert() {
+        let ecran = |appli: &Appli| {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 24)).unwrap();
+            terminal.draw(|frame| crate::vue::dessiner(frame, appli)).unwrap();
+            terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect::<String>()
+        };
+        let demande = |room_id: Option<&str>| {
+            Some(Action::Rechercher { texte: "budget".into(), room_id: room_id.map(str::to_owned) })
+        };
+        let trouve = |room_id: &str, fil: Option<&str>, corps: &str| {
+            serde_json::json!({"key": "$k", "roomId": room_id, "threadRoot": fil, "senderName": "Camille",
+                "body": corps, "ts": 1_766_000_000_000u64})
+        };
+        let reponse = |room_id: Option<&str>, resultats: Vec<serde_json::Value>, partiel: bool| {
+            serde_json::json!({"texte": "budget", "roomId": room_id, "resultats": resultats, "partiel": partiel})
+                .to_string()
+        };
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:exemple.fr".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        appli.recevoir(
+            "rooms",
+            r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}, {"id": "!b", "name": "bêta", "kind": "team"}]}"#,
+        );
+        appli.touche(touche(KeyCode::Enter));
+        assert_eq!(appli.zone, Zone::Canal);
+        appli.coller("à finir");
+        let ctrl_s = || KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+
+        assert_eq!(appli.touche(ctrl_s()), None);
+        let vu = ecran(&appli);
+        assert!(vu.contains("Rechercher dans «\u{a0}alpha\u{a0}»") && vu.contains("Tab : tous les canaux"), "{vu}");
+        appli.coller("budget");
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demande(Some("!a")));
+
+        // Élargie avant la réponse : celle du canal ne s'affiche pas comme celle de tous.
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), demande(None));
+        appli.recevoir(RESULTATS, &reponse(Some("!a"), vec![trouve("!a", None, "ici")], false));
+        let vu = ecran(&appli);
+        assert!(vu.contains("Rechercher dans tous les canaux") && vu.contains("Recherche…"), "{vu}");
+        assert!(vu.contains("Tab : ce canal seul") && !vu.contains("ici"), "{vu}");
+        appli.recevoir(RESULTATS, &reponse(None, vec![trouve("!b", None, "ailleurs")], true));
+        let vu = ecran(&appli);
+        assert!(vu.contains("ailleurs") && vu.contains("Les 1 plus récents ; ajoutez un mot"), "{vu}");
+
+        // Échap revient au canal, où la saisie attend. Une réponse en retard ne rouvre rien.
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), None);
+        appli.recevoir(RESULTATS, &reponse(None, vec![trouve("!b", None, "ailleurs")], false));
+        assert_eq!((appli.zone, appli.brouillon.as_str(), appli.recherche.is_none()), (Zone::Canal, "à finir", true));
+
+        // Entrée va au message trouvé, ici dans un fil du canal.
+        appli.touche(ctrl_s());
+        appli.coller("budget");
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demande(Some("!a")));
+        appli.recevoir(RESULTATS, &reponse(Some("!a"), vec![trouve("!a", Some("$racine"), "ici")], false));
+        assert!(ecran(&appli).contains("1 résultat"));
+        let ouvrir = Action::Ouvrir { room_id: "!a".into(), thread_root: Some("$racine".into()), fermer: vec![] };
+        let Some(Action::Suite(suite)) = appli.touche(touche(KeyCode::Enter)) else { panic!("rien ne s'ouvre") };
+        // Le message commencé est gardé d'abord.
+        assert!(matches!(&suite[0], Action::GarderBrouillon(b) if b.texte == "à finir"), "{suite:?}");
+        assert_eq!(suite[1..], [Action::Suite(vec![ouvrir])]);
+        assert_eq!(appli.zone, Zone::Fil);
+
+        // Depuis ce fil, la recherche est celle du canal, et Échap y revient.
+        appli.touche(ctrl_s());
+        assert_eq!(appli.recherche.as_ref().unwrap().portee(), Some("!a"));
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), None, "rien à chercher encore");
+        assert_eq!(appli.recherche.as_ref().unwrap().portee(), None);
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.zone, Zone::Fil);
+
+        // Depuis la liste, la recherche est déjà partout.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('/')));
+        appli.coller("budget");
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), None);
+        assert!(!ecran(&appli).contains("Tab : ce canal seul"));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demande(None));
     }
 
     /// Une conversation directe (#934) : chercher, choisir, puis ouvrir celle
