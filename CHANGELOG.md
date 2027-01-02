@@ -13,6 +13,19 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.36 — 2 janvier 2027
+
+- **Canaux.** Vous pouvez créer un forum depuis « Nouveau canal ». Les agents de Tchap peuvent le trouver, le rejoindre sans invitation et lire tous ses messages ; sur le serveur Intradef, seuls les agents de ce serveur le peuvent. Un forum n’est pas chiffré : n’y écrivez rien de confidentiel.
+- **Saisie.** Vous pouvez coller un tableau de tableur ou un texte mis en forme, et garder sa mise en forme. Pour coller le texte seul, faites Ctrl Maj V, ou ⌘ ⇧ V sur Mac.
+  - Une liste à plusieurs niveaux, collée depuis Word par exemple, garde ses niveaux.
+  - Tapez « @ » et au moins deux lettres pour citer aussi une personne que vous connaissez et qui n’est pas dans le canal. Alpaga vous dit qu’elle ne recevra pas de notification, et vous propose de l’inviter si vous en avez le droit.
+- **Recherche.** Dans le panneau de recherche, « Fichiers » trouve un fichier par un mot de son nom ou de sa légende, dans tous vos canaux. Un clic vous mène au message qui le porte. Au téléphone, la recherche ne porte que sur les messages chargés sur l’appareil.
+- **Connexion.** Seulement sur un poste réglé pour un autre serveur que Tchap : l’écran « Autre serveur » propose aussi « Se connecter par le navigateur ». Rien ne change pour Tchap.
+- **Fils de discussion.** Un fil que vous venez de lire ne reste plus marqué non lu quand l’horloge de l’ordinateur retarde.
+- **Accessibilité.** Dans « Réunion Visio », Alpaga attend un moment avant d’annoncer le résultat de la recherche aux lecteurs d’écran, pour laisser finir l’annonce précédente.
+- **Version terminal.** Un message reçu garde ses tabulations et le retrait de ses lignes.
+  - Dans iTerm2, WezTerm, Ghostty, kitty et foot, Alpaga demande au terminal une notification du système quand on vous mentionne, sans le texte du message.
+
 ## 0.4.35 — 2 janvier 2027
 
 - **Mise à jour sur Mac.** Si Alpaga reste figé après « Installer et redémarrer », forcez-le à quitter, puis rouvrez-le : la nouvelle version est déjà installée. Cette version change la façon dont Alpaga se relance. La mise à jour qui l’installe peut encore se figer ; nous saurons à la suivante si le blocage a disparu.

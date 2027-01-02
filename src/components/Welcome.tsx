@@ -15,6 +15,7 @@ import {
   confirmVerification,
   enterDemo,
   login,
+  loginBrowser,
   loginPassword,
   onOtherServer,
   otherServer,
@@ -106,12 +107,18 @@ export function SyncingScreen() {
   );
 }
 
+/** L’adresse d’une connexion hors Tchap partie dans le navigateur (#1856). L’écran d’attente remplace
+    « Autre serveur » : après un échec ou « Annuler », on y revient avec cette adresse. */
+let browserAddress: string | null = null;
+
 export function LoginScreen({ error, notice }: { error?: string | null; notice?: string | null }) {
   const [server, setServer] = useState(lastServer);
   const desktop = isTauri();
   // Hors Tchap (#1179) : l’adresse à proposer, si le moteur le permet (`autre_serveur.rs`). Un agent n’en voit rien.
-  const [other, setOther] = useState<string | null>(null);
-  const [elsewhere, setElsewhere] = useState(false);
+  const [other, setOther] = useState(browserAddress);
+  const [elsewhere, setElsewhere] = useState(browserAddress !== null);
+  // L’erreur d’une connexion à un autre serveur ne suit pas le retour aux serveurs Tchap.
+  const [errorSeen, setErrorSeen] = useState(false);
   useEffect(() => {
     let alive = true;
     void otherServer().then((allowed) => alive && setOther(allowed ? allowed.adresse : null));
@@ -119,7 +126,14 @@ export function LoginScreen({ error, notice }: { error?: string | null; notice?:
       alive = false;
     };
   }, []);
-  if (elsewhere && other !== null) return <OtherServerScreen address={other} onBack={() => setElsewhere(false)} />;
+  if (elsewhere && other !== null) {
+    const back = () => {
+      browserAddress = null;
+      setErrorSeen(true);
+      setElsewhere(false);
+    };
+    return <OtherServerScreen address={browserAddress ?? other} failure={errorSeen ? null : error} onBack={back} />;
+  }
   return (
     <Card>
       <h1>Connexion</h1>
@@ -144,7 +158,7 @@ export function LoginScreen({ error, notice }: { error?: string | null; notice?:
             ))}
           </select>
         </div>
-        <ErrorBox text={error} />
+        <ErrorBox text={errorSeen ? null : error} />
         {notice && (
           // Une information avec un conseil, pas une alerte : ni rouge ni role="alert" (#589).
           <div className="note">
@@ -181,17 +195,32 @@ export function LoginScreen({ error, notice }: { error?: string | null; notice?:
 }
 
 /**
- * Connexion à un serveur Matrix hors Tchap, par identifiant et mot de passe (#1179). Le mot de
- * passe ne vit que dans ce champ : il est vidé à chaque envoi, et rien d’ici n’est gardé.
+ * Connexion à un serveur Matrix hors Tchap, par identifiant et mot de passe (#1179) ou par la page
+ * du serveur (#1856). Le mot de passe ne vit que dans ce champ : il est vidé à chaque envoi, et rien
+ * d’ici n’est gardé sur le disque. `failure` : ce qui a arrêté une connexion par le navigateur.
  */
-function OtherServerScreen({ address, onBack }: { address: string; onBack: () => void }) {
+function OtherServerScreen(props: { address: string; failure?: string | null; onBack: () => void }) {
+  const { address, failure, onBack } = props;
   const [server, setServer] = useState(address);
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(failure ?? null);
   const secret = useRef<HTMLInputElement>(null);
+  const where = useRef<HTMLInputElement>(null);
   const ready = !!server.trim() && !!user.trim() && !!password && !busy;
+  const openBrowser = async () => {
+    setBusy(true);
+    setError(null);
+    setPassword("");
+    browserAddress = server;
+    const refusal = await loginBrowser(server);
+    if (!refusal) browserAddress = null;
+    setBusy(false);
+    setError(refusal);
+    // Le bouton, éteint pendant l’attente, a perdu le focus : il va à ce qui se corrige.
+    if (refusal) where.current?.focus();
+  };
   return (
     <Card>
       <h1>Autre serveur</h1>
@@ -204,6 +233,7 @@ function OtherServerScreen({ address, onBack }: { address: string; onBack: () =>
           setBusy(true);
           setError(null);
           const sent = password;
+          browserAddress = null;
           setPassword("");
           const failure = await loginPassword(server, user, sent);
           setBusy(false);
@@ -216,6 +246,7 @@ function OtherServerScreen({ address, onBack }: { address: string; onBack: () =>
             Adresse du serveur
           </label>
           <input
+            ref={where}
             id="other-server"
             className="field"
             type="text"
@@ -267,6 +298,20 @@ function OtherServerScreen({ address, onBack }: { address: string; onBack: () =>
         <button type="submit" className="btn btn-primary" disabled={!ready}>
           {busy ? "Connexion…" : "Se connecter"}
         </button>
+        <div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={!server.trim() || busy}
+            aria-describedby="other-browser"
+            onClick={() => void openBrowser()}
+          >
+            Se connecter par le navigateur
+          </button>
+          <p id="other-browser" className="field-hint">
+            Sans mot de passe à saisir ici : la page du serveur s’ouvre dans votre navigateur.
+          </p>
+        </div>
         <button type="button" className="btn btn-secondary" disabled={busy} onClick={onBack}>
           Retour
         </button>

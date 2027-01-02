@@ -7,6 +7,7 @@ import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, initials, plural, quietText } from "../lib/format";
 import {
+  canHide,
   channelById,
   announce,
   byName,
@@ -40,6 +41,7 @@ import {
   type HeldPlace,
   type SectionSort,
   setChannelUnread,
+  setConversationHidden,
   setState,
   showDigest,
   showThreads,
@@ -467,7 +469,8 @@ export function buildSections(
   unreadFirst: UnreadFirst | null = null,
   sorts: Record<string, SectionSort> = {},
 ) {
-  const visible = channels.filter((c) => inTeam(c, teamId));
+  // Masquée de la liste (#1825) : elle se retrouve par « Aller à… ».
+  const visible = channels.filter((c) => inTeam(c, teamId) && !c.hidden);
   const invites = visible.filter((c) => c.invited);
   const unread = unreadFirst
     ? visible.filter((c) => !c.invited && (unreadFirst.held[c.id] ?? isUnread(c)))
@@ -634,6 +637,16 @@ const focusLost = () => !document.activeElement || document.activeElement === do
  * `main` : le bouton du canal lui-même, après un glisser-déposer (#743).
  */
 let refocusRow: { id: string; until: number; main?: boolean } | null = null;
+
+/**
+ * La rangée voisine de celle d’un canal, qui reprend le focus quand il sort de la liste (#1825) :
+ * la suivante, sinon la précédente.
+ */
+function neighbourRow(id: string): string | null {
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-row]")].map((row) => row.dataset.row ?? "");
+  const at = rows.indexOf(id);
+  return at < 0 ? null : (rows[at + 1] ?? rows[at - 1] ?? null);
+}
 
 /**
  * Glisser une rangée (#743) : à la souris ou au pavé, pas au doigt, où l'appui long d'iOS la
@@ -965,10 +978,32 @@ function PlaceMenu({ menu, onClose }: { menu: RowMenu; onClose: () => void }) {
         </span>
         Notifications…
       </button>
+      {!c.invited && <div className="menu-sep" />}
+      {/* On n’en sort pas : elle revient au message suivant (#1825). */}
+      {canHide(c) && (
+        <button
+          type="button"
+          role="menuitem"
+          className="menu-item"
+          onClick={() => {
+            const next = neighbourRow(c.id);
+            onClose();
+            void setConversationHidden(c.id, true);
+            // Après le menu, qui cherche la rangée masquée et ne la trouve pas.
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                if (next && focusLost()) document.querySelector<HTMLElement>(`[data-row="${CSS.escape(next)}"]`)?.focus();
+              }),
+            );
+          }}
+        >
+          <span className="menu-check" />
+          Masquer de la liste
+        </button>
+      )}
       {/* Après une confirmation, qui dit comment revenir (#604). */}
       {!c.invited && (
         <>
-          <div className="menu-sep" />
           <button
             type="button"
             role="menuitem"

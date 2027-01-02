@@ -1742,6 +1742,7 @@ export function createDemoBackend(): Backend {
     login: async () => {},
     otherServer: async () => null,
     loginPassword: async () => {},
+    loginBrowser: async () => {},
     cancelLogin: async () => {},
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
@@ -2623,6 +2624,13 @@ export function createDemoBackend(): Backend {
     setChannelSection: async (roomId, target) => {
       await pause(300);
       placeIn(roomId, target);
+      later(emitRooms);
+    },
+    setConversationHidden: async (roomId, hidden) => {
+      await pause(300);
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("canal introuvable");
+      c.hidden = hidden;
       later(emitRooms);
     },
     setNotifyMode: async (roomId, mode) => {

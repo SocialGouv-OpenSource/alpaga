@@ -119,6 +119,11 @@ export interface Channel {
   order: number;
   /** Section personnelle où le canal est rangé. */
   section: string | null;
+  /**
+   * Conversation privée masquée de la liste, sans l’avoir quittée (#1825) : elle y revient au
+   * message suivant, ou quand on l’ouvre. Jamais en favori ni non lue. Absent : non.
+   */
+  hidden?: boolean;
   /** Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi. */
   aliases: string[];
   /** Remplacé par une nouvelle version (`m.room.tombstone`, #1139) : le canal où aller. */
@@ -1000,6 +1005,8 @@ export interface Backend {
   otherServer(): Promise<{ adresse: string } | null>;
   /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
   loginPassword(address: string, user: string, password: string): Promise<void>;
+  /** La même, par la page du serveur dans le navigateur (#1856) : aucun mot de passe ne passe par Alpaga. */
+  loginBrowser(address: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
@@ -1253,6 +1260,8 @@ export interface Backend {
   setSectionOrder(order: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
+  /** Masque une conversation privée de la liste, ou l’y remet, sur tous les appareils (#1825). */
+  setConversationHidden(roomId: string, hidden: boolean): Promise<void>;
   /**
    * Règle les notifications d’un canal (`null` : réglage par défaut du compte). Faux : le
    * niveau est enregistré, mais @room, qui était ignoré, ne l’est peut-être plus (#1194).

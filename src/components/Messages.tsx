@@ -28,7 +28,7 @@ import {
   stripBidiControls,
   stripReplyFallback,
 } from "../lib/format";
-import { backToComposer, focusIsLost } from "../lib/focus";
+import { backToComposer, focusIsLost, returnFocusTo } from "../lib/focus";
 import { RichBody, type MessageLink, type MessageTarget } from "../lib/markdown";
 import { onMessageListKey, useMessageList } from "../lib/messagelist";
 import { reducedMotion } from "../lib/motion";
@@ -48,6 +48,7 @@ import {
   copyMessageLink,
   copyMessageText,
   discardMessage,
+  getState,
   goToMessage,
   markUnreadFrom,
   openModal,
@@ -651,17 +652,26 @@ export const MessageItem = memo(function MessageItem({
   // ligne du texte.
   const compact = useStore((s) => s.compact);
   const nameColors = useStore((s) => s.nameColors);
-  // Téléphone (#995) : supprimé, le message perd « Plus d’actions ». Si ce bouton avait le
-  // focus, il passe au message : le lecteur d’écran garde sa place et lit « Message supprimé ».
+  // Supprimé, le message perd « Plus d’actions » (#995, et #1917 au bureau). Si ce bouton avait le
+  // focus, il passe au message : on garde sa place, et le lecteur d’écran lit « Message supprimé ».
+  // La fenêtre « Supprimer le message ? » encore ouverte l’y rendra en se fermant.
   const row = useRef<HTMLDivElement>(null);
   const wasRedacted = useRef(redacted);
+  // Lu avant que le bouton parte : un focus qui n’était déjà nulle part, ou ailleurs, ne vient pas
+  // au message, et la liste ne défile pas jusqu’à lui.
+  const hadFocus = redacted && !wasRedacted.current && !!row.current?.contains(document.activeElement);
   useLayoutEffect(() => {
-    if (IS_MOBILE && redacted && !wasRedacted.current && row.current && focusIsLost()) {
-      row.current.tabIndex = -1;
-      row.current.focus({ preventScroll: true });
+    if (redacted && !wasRedacted.current && row.current) {
+      const { deleting } = getState();
+      if (hadFocus && focusIsLost()) {
+        if (IS_MOBILE) row.current.tabIndex = -1;
+        row.current.focus({ preventScroll: true });
+      } else if (!IS_MOBILE && deleting?.eventId === m.eventId && deleting?.threadRoot === threadRoot) {
+        returnFocusTo(row.current);
+      }
     }
     wasRedacted.current = redacted;
-  }, [redacted]);
+  }, [redacted, hadFocus, m.eventId, threadRoot]);
   const classes = [
     "msg",
     compact && "compact",

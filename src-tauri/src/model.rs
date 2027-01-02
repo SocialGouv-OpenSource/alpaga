@@ -197,6 +197,9 @@ pub struct Channel {
     pub order: u32,
     /// Section personnelle où le canal est rangé (identifiant de la section).
     pub section: Option<String>,
+    /// Conversation privée masquée de la liste, sans l'avoir quittée (#1825). Elle y
+    /// revient au message suivant, ou quand on l'ouvre.
+    pub hidden: bool,
     /// Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi.
     pub aliases: Vec<String>,
     /// Le canal est remplacé par une nouvelle version (`m.room.tombstone`, #1139) :

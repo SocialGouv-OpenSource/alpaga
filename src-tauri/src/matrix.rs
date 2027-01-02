@@ -158,6 +158,9 @@ mod followed_tests;
 mod formatting_tests;
 #[cfg(test)]
 mod group_tests;
+mod hidden;
+#[cfg(test)]
+mod hidden_tests;
 pub(crate) mod history;
 mod host;
 mod http;
@@ -918,7 +921,17 @@ impl MatrixService {
         let passphrase = storage::random_hex(32)?;
         let dir = self.stores_root()?.join(&store_id);
         let client = Self::build_client(&homeserver, &dir, &passphrase).await?;
-        let outcome = self.sso_login(&client, &homeserver, &cancel).await;
+        let outcome = async {
+            let callback = self.sso_page(&client, &homeserver, &cancel).await?;
+            client
+                .matrix_auth()
+                .login_with_sso_callback(UrlOrQuery::Url(callback))
+                .context("lien de retour de connexion invalide")?
+                .initial_device_display_name(&device_name())
+                .await
+                .context("connexion refusée par le serveur")
+        }
+        .await;
         *self.sso_wait.lock().unwrap() = None;
         if let Err(e) = outcome {
             drop(client);
@@ -999,7 +1012,9 @@ impl MatrixService {
         !self.on_other_server() && is_external_server(user_id.server_name().as_str())
     }
 
-    async fn sso_login(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<()> {
+    /// Ouvre la page de connexion du serveur dans le navigateur, et attend le
+    /// lien qui rouvre l'app. Rend ce lien.
+    async fn sso_page(&self, client: &Client, homeserver: &str, cancel: &Notify) -> Result<Url> {
         let state = storage::random_hex(16)?;
         let redirect = self.app.sso_redirect(&state)?;
         let url =
@@ -1012,18 +1027,10 @@ impl MatrixService {
         if let Err(e) = self.app.open_browser(&url) {
             tracing::warn!("navigateur non ouvert, le lien de connexion reste à copier : {e:#}");
         }
-        let callback = tokio::select! {
-            res = received => res.map_err(|_| anyhow!("Connexion interrompue."))?,
-            _ = cancel.notified() => return Err(anyhow!("Connexion annulée.")),
-        };
-        client
-            .matrix_auth()
-            .login_with_sso_callback(UrlOrQuery::Url(callback))
-            .context("lien de retour de connexion invalide")?
-            .initial_device_display_name(&device_name())
-            .await
-            .context("connexion refusée par le serveur")?;
-        Ok(())
+        tokio::select! {
+            res = received => res.map_err(|_| anyhow!("Connexion interrompue.")),
+            _ = cancel.notified() => Err(anyhow!("Connexion annulée.")),
+        }
     }
 
     /// Lien `fr.gouv.social.alpaga://…` ouvert par le système : c'est le
@@ -1148,11 +1155,14 @@ impl MatrixService {
             }
         });
         let refresh = self.rooms_refresh.clone();
-        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>| {
+        client.add_event_handler(move |event: Raw<AnyRoomAccountDataEvent>, room: Room| {
             let refresh = refresh.clone();
             async move {
-                if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.tag") {
-                    refresh.notify_one();
+                match event.get_field::<String>("type").ok().flatten().as_deref() {
+                    Some("m.tag") => refresh.notify_one(),
+                    // Masquée ou remise depuis un autre appareil (#1825).
+                    Some(hidden::HIDDEN_EVENT) => refresh.room(room.room_id().as_str()),
+                    _ => {}
                 }
             }
         });
@@ -2740,8 +2750,9 @@ impl MatrixService {
                 && counts.notification_count > 0
                 && counts.notification_count > receipts::unread_state_notifications(client, room).await;
             let local_rule = local_access_rule(room).await;
-            let channel = Channel {
+            let mut channel = Channel {
                 section,
+                hidden: false,
                 avatar,
                 peer,
                 team_ids: membership.get(&id).cloned().unwrap_or_default(),
@@ -2783,6 +2794,11 @@ impl MatrixService {
                 id: id.clone(),
                 replaced_by: None,
             };
+            // Masquée de la liste (#1825), sauf si quelque chose y attend l'agent.
+            if matches!(channel.kind, "dm" | "group") && !channel.invited {
+                let waiting = channel.unread || channel.mentions > 0;
+                channel.hidden = hidden::is_hidden(room, waiting).await;
+            }
             rows.keep(id, fingerprint, local_rule, channel.clone());
             channels.push(channel);
         }

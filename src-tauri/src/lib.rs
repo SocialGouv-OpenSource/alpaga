@@ -111,6 +111,13 @@ async fn login_password(
     service.inner().clone().login_password(address, user, password).await.map_err(fail)
 }
 
+/// Connexion par le navigateur à un serveur hors Tchap (#1856).
+#[tauri::command]
+async fn login_browser(app: AppHandle, service: Service<'_>, address: String) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_browser(address).await.map_err(fail)
+}
+
 #[tauri::command]
 fn cancel_login(service: Service<'_>) {
     service.cancel_login();
@@ -613,6 +620,12 @@ async fn set_section_order(service: Service<'_>, order: Vec<String>) -> Result<(
 #[tauri::command]
 async fn set_channel_section(service: Service<'_>, room_id: String, target: String) -> Result<(), String> {
     service.set_channel_section(room_id, target).await.map_err(fail)
+}
+
+/// Masque une conversation privée de la liste, ou l'y remet (#1825).
+#[tauri::command]
+async fn set_conversation_hidden(service: Service<'_>, room_id: String, hidden: bool) -> Result<(), String> {
+    service.set_conversation_hidden(room_id, hidden).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -1301,6 +1314,7 @@ pub fn run() {
             login,
             other_server,
             login_password,
+            login_browser,
             cancel_login,
             recover,
             skip_recovery,
@@ -1360,6 +1374,7 @@ pub fn run() {
             delete_section,
             set_section_order,
             set_channel_section,
+            set_conversation_hidden,
             set_notify_mode,
             set_room_mention_ignored,
             notify_keywords,
