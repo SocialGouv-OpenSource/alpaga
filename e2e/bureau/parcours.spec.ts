@@ -440,6 +440,14 @@ test("« Me le rappeler » : programmer un rappel, le voir, l'annuler (#661)", a
   const rappel = panneau.getByRole("listitem");
   await expect(rappel).toHaveCount(1);
   await expect(rappel).toContainText(/Rappel (demain )?à \d\d:\d\d/);
+  // « Reporter… » (#2004) rouvre la fenêtre des heures, et le focus revient au rappel.
+  await rappel.getByRole("button", { name: /^Reporter…/ }).click();
+  await fenetre.getByRole("button", { name: "Demain à 9 h" }).click();
+  await expect(fenetre).toBeHidden();
+  await expect(page.locator(".live-region")).toHaveText("Rappel reporté demain à 09:00.");
+  await expect(rappel).toHaveCount(1);
+  await expect(rappel).toContainText("Rappel demain à 09:00");
+  await expect(rappel.getByRole("button", { name: /^Reporter…/ })).toBeFocused();
   await rappel.getByRole("button", { name: /^Annuler le rappel/ }).click();
   await expect(panneau.getByRole("listitem")).toHaveCount(0);
   await expect(page.locator(".live-region")).toHaveText("Rappel annulé.");

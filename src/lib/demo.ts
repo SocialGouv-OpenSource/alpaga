@@ -2126,7 +2126,7 @@ export function createDemoBackend(): Backend {
     // Rappels (#661), en mémoire : la démo n’en montre pas la bannière.
     remindersList: async () => [...reminders],
     reminderAdd: async (reminder) => {
-      reminders = [...reminders.filter((r) => r.key !== reminder.key), reminder].sort((a, b) => a.at - b.at);
+      reminders = [...reminders.filter((r) => r.key !== reminder.key), { ...reminder, due: false }].sort((a, b) => a.at - b.at);
       return [...reminders];
     },
     reminderRemove: async (key) => {
