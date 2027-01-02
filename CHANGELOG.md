@@ -13,6 +13,18 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.39 — 2 janvier 2027
+
+- Un nom tapé sans le choisir dans la liste ne prévient personne, pas plus que « @room » écrit dans du code ou dans la réponse d'une notification. <!-- #1926 -->
+- Dans « Programmés », supprimer un message au clavier ne risque plus d'envoyer le suivant. <!-- #2000 -->
+- La version terminal vous dit quand une version plus récente est publiée, et vous donne la commande pour l'installer en quittant. <!-- #2003 -->
+- Un rappel dont vous avez manqué la bannière reste dans « Rappels », et vous pouvez le reporter. <!-- #2016 -->
+- Un clic droit sur un message ouvre son menu, à l'endroit du clic. Au clavier, Maj F10 l'ouvre sur le message choisi. <!-- #2021 -->
+- Dans la version terminal, un message qui n'est pas parti se renvoie avec `r`, ou se supprime avec Suppr. <!-- #2024 -->
+- La description d'un canal se lit en entier d'un clic, et ses adresses sont des liens. <!-- #2031 -->
+- Un tableau reçu se copie d'un clic, pour le coller dans un tableur. <!-- #2033 -->
+- Après un message refusé, ceux que vous écrivez ensuite partent aussi quand vous les écrivez pendant l'envoi du précédent. <!-- #2049 -->
+
 ## 0.4.38 — 2 janvier 2027
 
 - **Liste des canaux au clavier.** La liste ne compte plus qu’un arrêt de Tab : ↑ et ↓ passent d’une ligne à l’autre, Début et Fin vont aux deux bouts, et Entrée ouvre le canal.
