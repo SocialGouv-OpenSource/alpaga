@@ -68,6 +68,19 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* Canal privé (#1986) : l’avertissement se lit en entier. Il passe sous le nom quand la place
+   manque, et à la ligne au besoin. */
+.mention-option.warned {
+  flex-wrap: wrap;
+  row-gap: 0;
+  padding-block: 6px;
+}
+.mention-warning {
+  flex: 1 1 240px;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* « @room » : une pastille ronde à la place de la photo, de la couleur de la mention reçue. */
 .mention-room {
   width: 24px;

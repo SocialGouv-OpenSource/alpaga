@@ -2,7 +2,7 @@
 // d'abord, le choix au clavier, l'étiquette dans la zone de saisie et la pastille du message, qui
 // ouvre le canal. « # Titre » reste un titre.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { coupe, expect, ouvrirDemo, test } from "../outils";
 
 const saisie = (page: Page) => page.getByRole("textbox", { name: /^Message dans / });
 const canaux = (page: Page) => page.getByRole("listbox", { name: "Canaux à citer" });
@@ -57,6 +57,20 @@ test("un canal privé le dit ; les conversations privées ne sont pas proposées
   await page.keyboard.type("#mar");
   await expect(saisie(page)).toHaveValue("#mar");
   await expect(canaux(page)).toBeHidden();
+});
+
+test("à 320 px, l'avertissement d'un canal privé se lit en entier (#1986)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).focus();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.keyboard.type("#incid");
+  const option = canaux(page).getByRole("option");
+  const avertissement = option.getByText(/^Canal privé\s: son nom sera lu ici$/);
+  await expect(avertissement).toBeVisible();
+  expect(await coupe(avertissement)).toBe(false);
+  // Il tient dans sa ligne, sans passer sur la suivante.
+  const [ligne, texte] = [(await option.boundingBox())!, (await avertissement.boundingBox())!];
+  expect(texte.y + texte.height).toBeLessThanOrEqual(ligne.y + ligne.height);
 });
 
 test("« # Titre » se tape comme avant ; Échap ferme la liste et garde le texte (#1812)", async ({ page, depart }) => {
