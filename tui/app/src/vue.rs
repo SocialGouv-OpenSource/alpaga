@@ -1031,6 +1031,31 @@ mod tests {
         cases.chunks(120).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
     }
 
+    /// « f » n'est proposé que pour un fichier qui peut s'ouvrir (#1890).
+    #[test]
+    fn ouvrir_dans_l_aide() {
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        for (nom, ouvrable) in [("note.pdf", true), ("photo.jpg", true), ("note.odt", false)] {
+            let mut appli = Appli::new();
+            appli.session = Session::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                verified: true,
+                keys_missing: false,
+            };
+            appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+            appli.touche(KeyEvent::from(KeyCode::Enter));
+            let timeline = serde_json::json!({"roomId": "!s", "items": [{"id": "f", "eventId": "$f",
+                "kind": "file", "body": nom, "attachment": {"name": nom}}]});
+            appli.recevoir("timeline", &timeline.to_string());
+            appli.touche(KeyEvent::from(KeyCode::Up));
+            let vu = ecran(&appli);
+            assert!(vu.contains("s : télécharger"), "{nom} : {vu}");
+            assert_eq!(vu.contains("f : ouvrir le fichier"), ouvrable, "{nom} : {vu}");
+        }
+    }
+
     /// Son message choisi (#932) : les touches, la saisie qui le modifie, la
     /// demande avant de le supprimer, puis un refus du moteur.
     #[test]
