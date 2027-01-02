@@ -34,6 +34,7 @@ import {
   savedKey,
   sectionHome,
   sectionOrderOf,
+  setConversationHidden,
   setNotifyMode,
   setRoomMentionIgnored,
   teamLabel,
@@ -465,6 +466,20 @@ describe("mode démo", () => {
     expect(incidents()).toMatchObject({ notify: "all", unread: true, mentions: 1 });
     await settle(setNotifyMode("incidents", null));
     expect(incidents()).toMatchObject({ notify: null, unread: true, mentions: 1 });
+  });
+
+  it("masque une conversation privée ouverte, en ouvre une autre, et la remet quand on la rouvre (#1825)", async () => {
+    await settle(enterDemo());
+    await settle(openChannel("dm-nh", true));
+    const nadia = () => getState().channels.find((c) => c.id === "dm-nh");
+    const hiding = setConversationHidden("dm-nh", true);
+    // Avant même la réponse du moteur.
+    expect(nadia()?.hidden).toBe(true);
+    expect(getState().channelId).not.toBe("dm-nh");
+    await settle(hiding);
+    expect(nadia()?.hidden).toBe(true);
+    await settle(openChannel("dm-nh", true));
+    expect(nadia()?.hidden).toBe(false);
   });
 
   it("fenêtre et feuille « Notifications de … » (#500) : le réglage rend son refus, ou rien ; l’annonce se dit sans s’afficher", async () => {

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { buildSections, dropPlacement, withDropZones, withTeamInvites } from "../components/Navigation";
-import type { HeldPlace } from "./store";
+import { canHide, type HeldPlace } from "./store";
 import type { Channel } from "./types";
 
 const TEAM = "!equipe:exemple.fr";
@@ -180,5 +180,22 @@ describe("invitations à une équipe (#1080)", () => {
     expect(ids([channel("a")], 1)).toEqual(["invites", "channels", "dms"]);
     expect(ids([channel("a"), channel("i", { invited: true })], 1)).toEqual(["invites", "channels", "dms"]);
     expect(ids([channel("a")], 0)).toEqual(["channels", "dms"]);
+  });
+});
+
+describe("conversation masquée de la liste (#1825)", () => {
+  const dm = (id: string, over: Partial<Channel> = {}) => channel(id, { kind: "dm", teamIds: [], ...over });
+  it("n’est dans aucune section, pas même « Non lus »", () => {
+    const liste = [dm("visible"), dm("masquee", { hidden: true })];
+    for (const unreadFirst of [null, { held: {} }])
+      expect(buildSections(liste, TEAM, [], ORDER, [], unreadFirst).flatMap((s) => s.items.map((c) => c.id))).toEqual(["visible"]);
+  });
+
+  it("se propose pour une conversation privée, ni en favori, ni non lue, ni en invitation", () => {
+    expect(canHide(dm("a"))).toBe(true);
+    expect(canHide(channel("g", { kind: "group" }))).toBe(true);
+    expect(canHide(channel("canal"))).toBe(false);
+    for (const over of [{ favourite: true }, { unread: true }, { mentions: 1 }, { invited: true }])
+      expect(canHide(dm("b", over)), JSON.stringify(over)).toBe(false);
   });
 });
