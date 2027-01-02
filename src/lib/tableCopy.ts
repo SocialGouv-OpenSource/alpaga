@@ -39,6 +39,7 @@ function inline(nodes: RichNode[], nameOf: MentionName): RichNode[] {
     if (typeof n === "string") return [n];
     if (n.tag === "br" || n.tag === "hr") return [" "];
     if (n.tag === "img") return [n.attrs?.alt ?? ""];
+    if (n.tag === "task") return [n.attrs?.done ? "[x] " : "[ ] "];
     // Masqué à l'écran, il ne part pas en clair dans un tableur.
     if (n.tag === "spoiler") return ["[texte masqué]"];
     // Comme la pastille : le nom connu d'Alpaga, pas celui que l'auteur a choisi.
