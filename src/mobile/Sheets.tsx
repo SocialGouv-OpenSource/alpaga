@@ -209,7 +209,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
                 aria-pressed={mine}
                 onClick={() => {
                   closeSheet();
-                  toggleReaction(sheet.roomId, threadRoot, m, key);
+                  toggleReaction(sheet.roomId, threadRoot, m, key, true);
                 }}
               >
                 {key}
