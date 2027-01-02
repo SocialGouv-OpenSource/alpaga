@@ -41,6 +41,8 @@ pub struct Garde {
     pub ts: u64,
     /// L'heure du rappel ; 0 pour un message enregistré.
     pub at: u64,
+    /// Rappel échu (#2004) : il reste dans la liste jusqu'à ce qu'on l'ouvre.
+    pub due: bool,
 }
 
 impl Garde {
@@ -54,7 +56,7 @@ impl Garde {
     }
 }
 
-/// La vue « Enregistrés » : les rappels à venir, puis les messages enregistrés.
+/// La vue « Enregistrés » : les rappels, échus d'abord, puis les messages enregistrés.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Gardes {
     pub rappels: Vec<Garde>,
@@ -115,6 +117,7 @@ impl Appli {
             body: message.body.clone(),
             ts: message.ts,
             at: 0,
+            due: false,
         })
     }
 
@@ -156,9 +159,9 @@ impl Appli {
                 return Some(if rappel { Action::OublierLeRappel(cle) } else { Action::NePlusGarder(cle) });
             }
             KeyCode::Enter => {
-                let resultat = gardes.tous().nth(gardes.choisi)?.resultat();
+                let garde = gardes.tous().nth(gardes.choisi)?.clone();
                 self.gardes = None;
-                return self.ouvrir_resultat(resultat);
+                return self.ouvrir_le_garde(garde);
             }
             _ => {}
         }
@@ -174,8 +177,12 @@ impl Appli {
             self.sonner |= !self.silence;
             return;
         }
-        let Some(gardes) = self.gardes.as_mut() else { return };
         let liste = serde_json::from_str::<Vec<Garde>>(json);
+        // Retiré ou reporté (#2004), un rappel échu quitte aussi l'en-tête.
+        if let (RAPPELS, Ok(rappels)) = (nom, &liste) {
+            self.echus.retain(|echu| rappels.iter().any(|r| r.due && r.key == echu.key));
+        }
+        let Some(gardes) = self.gardes.as_mut() else { return };
         gardes.erreur |= liste.is_err();
         let liste = liste.unwrap_or_default();
         if nom == RAPPELS {
@@ -190,7 +197,18 @@ impl Appli {
     pub(crate) fn ouvrir_le_rappel(&mut self) -> Option<Action> {
         let echu = self.echus.remove(0);
         self.fermer_les_fenetres();
-        self.ouvrir_resultat(echu.resultat())
+        self.ouvrir_le_garde(echu)
+    }
+
+    /// Ouvre un message gardé. Un rappel échu (#2004) a fini son travail : il quitte la
+    /// liste et l'en-tête.
+    fn ouvrir_le_garde(&mut self, garde: Garde) -> Option<Action> {
+        let ouvrir = self.ouvrir_resultat(garde.resultat());
+        if !garde.due {
+            return ouvrir;
+        }
+        self.echus.retain(|echu| echu.key != garde.key);
+        Some(Action::Suite(ouvrir.into_iter().chain([Action::OublierLeRappel(garde.key)]).collect()))
     }
 }
 
@@ -241,7 +259,8 @@ pub(crate) fn dessiner(frame: &mut Frame, zone: Rect, appli: &Appli, gardes: &Ga
         .tous()
         .map(|g| {
             let quand = if g.at > 0 {
-                Span::raw(format!("Rappel {}", messages::heure(g.at, maintenant))).yellow()
+                let echu = if g.due { "échu " } else { "" };
+                Span::raw(format!("Rappel {echu}{}", messages::heure(g.at, maintenant))).yellow()
             } else {
                 Span::raw(messages::heure(g.ts, maintenant)).dim()
             };
@@ -299,6 +318,7 @@ mod tests {
             body: "À relire".into(),
             ts: 5,
             at,
+            due: false,
         }
     }
 
@@ -372,7 +392,9 @@ mod tests {
     fn rappel_echu() {
         let mut appli = dans_un_canal();
         appli.touche(KeyCode::Esc.into());
-        appli.recevoir(ECHU, &serde_json::to_string(&garde(1)).unwrap());
+        let echu = Garde { due: true, ..garde(1) };
+        appli.recevoir(ECHU, &serde_json::to_string(&echu).unwrap());
+        appli.recevoir(RAPPELS, &serde_json::to_string(&[&echu]).unwrap());
         assert!(appli.sonner());
         assert!(entete(&appli).unwrap().content.contains("Camille : À relire"));
         appli.touche(KeyCode::Char('o').into());
@@ -380,10 +402,16 @@ mod tests {
         appli.touche(KeyCode::Backspace.into());
         appli.touche(KeyCode::Esc.into());
         let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
-        assert!(matches!(appli.touche(ctrl_r), Some(Action::Ouvrir { .. })));
+        // Ouvert, il quitte la liste (#2004).
+        let Some(Action::Suite(suite)) = appli.touche(ctrl_r) else { panic!("ouvrir, puis oublier") };
+        assert!(matches!(suite.first(), Some(Action::Ouvrir { .. })));
+        assert_eq!(suite.last(), Some(&Action::OublierLeRappel("$m".into())));
         assert!(entete(&appli).is_none());
         appli.silence = true;
-        appli.recevoir(ECHU, &serde_json::to_string(&garde(1)).unwrap());
+        appli.recevoir(ECHU, &serde_json::to_string(&echu).unwrap());
         assert!(!appli.sonner());
+        // Retiré ou reporté ailleurs, il quitte l'en-tête.
+        appli.recevoir(RAPPELS, &serde_json::to_string(&[garde(2)]).unwrap());
+        assert!(entete(&appli).is_none());
     }
 }

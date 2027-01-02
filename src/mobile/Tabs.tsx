@@ -10,6 +10,7 @@ import { fold, formatRelative, plainPreview, plural, quietText } from "../lib/fo
 import { DIRECTORY_PEOPLE, KNOWN_PEOPLE } from "../lib/people";
 import { nameScore } from "../lib/search";
 import {
+  dueCount,
   channelById,
   channelTitle,
   draftList,
@@ -212,6 +213,7 @@ export function AccountTab() {
   const mode = useStore((s) => s.mode);
   const saved = useStore((s) => s.saved.length);
   const reminders = useStore((s) => s.reminders.length);
+  const due = useStore((s) => dueCount(s.reminders));
   const asked = useStore((s) => s.doNotDisturb !== null);
   const quiet = useStore((s) => s.quiet);
   const drafts = useStore((s) => draftList(s).length);
@@ -255,10 +257,10 @@ export function AccountTab() {
             label={drafts ? `Brouillons (${drafts})` : "Brouillons"}
             onClick={() => openPanel("drafts")}
           />
-          {/* Rappels à venir (#699), gardés sur ce téléphone. */}
+          {/* Rappels échus et à venir (#699, #2004), gardés sur ce téléphone. */}
           <Item
             icon={<IconClock size={20} />}
-            label={reminders ? `Rappels (${reminders})` : "Rappels"}
+            label={reminders ? `Rappels (${reminders}${due ? `, dont ${plural(due, "échu", "échus")}` : ""})` : "Rappels"}
             onClick={() => openPanel("reminders")}
           />
         </div>

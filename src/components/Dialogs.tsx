@@ -3034,7 +3034,7 @@ function RemindDialog() {
       <div className="dialog">
         <DialogHead
           title="Me le rappeler"
-          sub={sentence`Une bannière vous ramènera au message de ${target.m.senderName}.`}
+          sub={sentence`Une bannière vous ramènera au message de ${target.senderName}.`}
         />
         <div className="dialog-body">
           <div className="quiet-choices" role="group" aria-label="Quand">
