@@ -182,6 +182,8 @@ Avant la publication d’une version, la CI vérifie que l’app s’ouvre (#816
 
 Un binaire qui ne se lance pas ne laisse pas de fichier. L’essai prouve que le binaire se lance, que la WebView charge l’interface embarquée et que la page et le moteur se parlent ; il ne prouve pas la connexion à Tchap. Le code est dans `src-tauri/src/essai_demarrage.rs` et `start()` de `src/lib/store.ts`.
 
+Après l’essai de mise à jour du Mac, la CI vérifie aussi que l’app se relance d’elle-même (#1901). Lancée avec `ALPAGA_ESSAI_RELANCE=<dossier>`, l’app s’ouvre comme d’habitude. Quand ce dossier, vide, apparaît, elle le retire et se relance comme après une installation, pendant que sa sortie attend une réponse qui ne vient pas. L’essai échoue si la nouvelle app n’est pas là au bout de dix secondes. Il ne joue ni session ouverte, ni vrai serveur. Le code est dans `src-tauri/src/essai_relance.rs`.
+
 ## Pour aller plus loin
 
 - [`carte-du-code.md`](carte-du-code.md) : pour la maintenance, où chercher un bug, les zones sensibles, les essais par zone et les pièges déjà rencontrés.

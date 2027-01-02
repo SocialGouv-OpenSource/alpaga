@@ -118,10 +118,20 @@ pub struct NewChannel {
     pub team_id: Option<String>,
     pub name: String,
     pub topic: String,
-    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation.
+    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation ; `forum` : ouvert à
+    /// tous les agents, non chiffré (#1750).
     pub access: String,
     /// Ouvert aux externes (règle Tchap `unrestricted`, définitive).
     pub external: bool,
+}
+
+/// Le canal qui vient d'être créé.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CreatedChannel {
+    pub id: String,
+    /// Faux : il existe, mais son équipe a refusé de le ranger (#1750). Ce n'est pas une erreur :
+    /// recommencer en créerait un second.
+    pub filed: bool,
 }
 
 /// Notifications d'un canal, au choix de la personne : les mêmes que dans

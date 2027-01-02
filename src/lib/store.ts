@@ -1257,6 +1257,13 @@ function serverUnread(s: State, p: ParticipatedThread): boolean {
   return readAt === undefined || readAt < (p.root.thread?.latestTs ?? 0);
 }
 
+/**
+ * Jusqu’où un fil lu à l’instant est lu : au moins sa dernière réponse connue. Elle porte l’heure
+ * du serveur : sur un ordinateur qui retarde, elle est dans le futur, et le fil resterait non lu.
+ */
+const threadReadAt = (s: State, rootId: string) =>
+  Math.max(Date.now(), ...s.participated.filter((p) => p.root.eventId === rootId).map((p) => p.root.thread?.latestTs ?? 0));
+
 /** Le plus récent de deux résumés d’un même fil (canal chargé, liste du serveur). */
 function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | null {
   if (!a || !b) return a ?? b;
@@ -2015,7 +2022,7 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
       // Marqué non lu entre-temps (#498, #741) : l'accusé prévu avant ne part plus.
       if (!threadRoot && roomId === heldUnread) return;
       // Fil lu ici : sa pastille s'efface sans attendre la prochaine liste du serveur.
-      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: Date.now() } }));
+      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: threadReadAt(s, threadRoot) } }));
       void backend.markRead(roomId, threadRoot).catch(() => {});
     }, 800),
   );
@@ -5776,9 +5783,15 @@ export async function openToExternals(roomId: string): Promise<boolean> {
 export async function createChannel(input: NewChannel): Promise<boolean> {
   if (!backend.createChannel) return false;
   try {
-    const id = await backend.createChannel(input);
+    const { id, filed } = await backend.createChannel(input);
     pendingOpen = { id, exact: false };
+    // Pas rangé dans l’équipe, il existe quand même : la fenêtre se ferme aussi, car un second
+    // essai en créerait un autre, public pour un forum (#1750).
     setState({ modal: null });
+    if (!filed) {
+      const what = input.access === "forum" ? "Le forum" : "Le canal";
+      notify(`${what} « ${input.name} » a été créé, mais n’a pas pu être rangé dans l’équipe.`);
+    }
     return true;
   } catch (e) {
     notify(errorText(e));
@@ -5812,7 +5825,7 @@ export async function createChannelWith(people: Person[], name: string): Promise
   let id: string;
   try {
     const external = people.some((p) => p.external);
-    id = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external });
+    ({ id } = await backend.createChannel({ teamId: null, name, topic: "", access: "invite", external }));
   } catch (e) {
     notify(errorText(e));
     return false;
