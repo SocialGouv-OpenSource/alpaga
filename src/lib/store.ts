@@ -1258,11 +1258,16 @@ function serverUnread(s: State, p: ParticipatedThread): boolean {
 }
 
 /**
- * Jusqu’où un fil lu à l’instant est lu : au moins sa dernière réponse connue. Elle porte l’heure
- * du serveur : sur un ordinateur qui retarde, elle est dans le futur, et le fil resterait non lu.
+ * Jusqu’où un fil lu à l’instant est lu : au moins sa dernière réponse connue, par la liste des fils
+ * ou par le fil ouvert, où une réponse peut arriver avant la liste (#1932). Elle porte l’heure du
+ * serveur : sur un ordinateur qui retarde, elle est dans le futur, et le fil resterait non lu.
  */
-const threadReadAt = (s: State, rootId: string) =>
-  Math.max(Date.now(), ...s.participated.filter((p) => p.root.eventId === rootId).map((p) => p.root.thread?.latestTs ?? 0));
+const threadReadAt = (s: State, roomId: string, rootId: string) =>
+  Math.max(
+    Date.now(),
+    ...s.participated.filter((p) => p.root.eventId === rootId).map((p) => p.root.thread?.latestTs ?? 0),
+    ...(s.timelines[tlKey(roomId, rootId)]?.items ?? []).map((m) => m.ts),
+  );
 
 /** Le plus récent de deux résumés d’un même fil (canal chargé, liste du serveur). */
 function newerThread(a: ThreadInfo | null, b: ThreadInfo | null): ThreadInfo | null {
@@ -2022,7 +2027,7 @@ function markReadSoon(roomId: string, threadRoot: string | null = null) {
       // Marqué non lu entre-temps (#498, #741) : l'accusé prévu avant ne part plus.
       if (!threadRoot && roomId === heldUnread) return;
       // Fil lu ici : sa pastille s'efface sans attendre la prochaine liste du serveur.
-      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: threadReadAt(s, threadRoot) } }));
+      if (threadRoot) setState((s) => ({ threadsRead: { ...s.threadsRead, [threadRoot]: threadReadAt(s, roomId, threadRoot) } }));
       void backend.markRead(roomId, threadRoot).catch(() => {});
     }, 800),
   );
