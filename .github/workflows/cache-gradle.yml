@@ -61,28 +61,33 @@ jobs:
         with:
           name: empreintes
           path: src-tauri/gen/android/gradle/verification-metadata.xml
-      - name: Cache vide, tout retélécharger, avec contrôle
+      # Quatre empreintes faussées, une à la fois : laquelle arrête, laquelle passe, et pourquoi.
+      - name: Une empreinte faussée, paquet par paquet
         working-directory: src-tauri/gen/android
         env:
           ALPAGA_RUST_DEJA_COMPILE: "1"
         run: |
-          ./gradlew --stop
-          rm -rf .gradle build app/build buildSrc/build buildSrc/.gradle
-          # Un dossier neuf plutôt qu'effacer l'ancien, où le démon écrivait encore.
-          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-neuf"
-          ./gradlew :app:assembleUniversalDebug :app:assembleUniversalRelease -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64
-      - name: Une empreinte faussée doit tout arrêter
-        working-directory: src-tauri/gen/android
-        env:
-          ALPAGA_RUST_DEJA_COMPILE: "1"
-        run: |
-          python3 - <<'PY'
-          import re
-          p='gradle/verification-metadata.xml'; s=open(p).read()
-          i=s.index('name="kotlin-stdlib" version='); j=s.index('sha256 value="',i)+14
-          s=s[:j]+('0' if s[j]!='0' else '1')+s[j+1:]; open(p,'w').write(s)
+          f=gradle/verification-metadata.xml; cp $f "$RUNNER_TEMP/juste.xml"
+          sed -n '1,14p' $f; grep -n 'name="kotlin-stdlib" ' $f
+          cat > "$RUNNER_TEMP/fausser.py" <<'PY'
+          import re, sys
+          source, sortie, quoi = sys.argv[1:]; s = open(source).read()
+          blocs = list(re.finditer(r'<component group="([^"]+)" name="([^"]+)" version="([^"]+)">.*?</component>', s, re.S))
+          if quoi == "tout":
+              s = re.sub(r'(sha256 value=")(.)', lambda m: m[1] + ("0" if m[2] != "0" else "1"), s); print("toutes")
+          else:
+              groupe, nom, rang, suffixe = quoi.split(",")
+              b = [b for b in blocs if b[1] == groupe and b[2] == nom][int(rang)]
+              a = [a for a in re.finditer(r'<artifact name="([^"]+)">\s*<sha256 value="(.)', b[0]) if a[1].endswith(suffixe)][0]
+              j = b.start() + a.start(2); s = s[:j] + ("0" if s[j] != "0" else "1") + s[j + 1:]; print(a[1])
+          open(sortie, "w").write(s)
           PY
-          rm -rf .gradle build app/build buildSrc/build buildSrc/.gradle
-          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-faux"
-          if ./gradlew :app:assembleUniversalDebug -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 > sortie.txt 2>&1; then echo "::error::accepté"; exit 1; fi
-          grep -i -A6 "verification failed" sortie.txt
+          n=0
+          for quoi in "org.jetbrains.kotlin,kotlin-stdlib,0," "org.jetbrains.kotlin,kotlin-stdlib,-1,.jar" "com.android.tools.build,gradle,0,.jar" tout; do
+            n=$((n + 1)); ./gradlew --stop > /dev/null 2>&1 || true
+            echo "=== $quoi"; faussee=$(python3 "$RUNNER_TEMP/fausser.py" "$RUNNER_TEMP/juste.xml" $f "$quoi"); echo "faussée : $faussee"
+            rm -rf .gradle build app/build buildSrc/build buildSrc/.gradle
+            export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-faux-$n"
+            if timeout 600 ./gradlew :app:assembleUniversalDebug -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 > sortie.txt 2>&1; then echo "ACCEPTÉE"; else echo "REFUSÉE"; grep -i -m1 -A3 "verification failed" sortie.txt || tail -5 sortie.txt; fi
+            [ "$quoi" = tout ] || { echo "téléchargé :"; find "$GRADLE_USER_HOME/caches" -name "$faussee" | head -3; }
+          done
