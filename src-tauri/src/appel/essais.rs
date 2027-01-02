@@ -1076,7 +1076,7 @@ async fn le_pilote_s_arrete_avant_le_retrait_des_presences() {
         let _held = held;
         let _ = started.send(());
         // Abandonné, il lui reste un passage sans point d'arrêt : un retrait qui ne l'attendrait
-        // pas le trouverait encore là. Une machine lente ne fait qu'allonger ce passage.
+        // pas le trouverait encore là.
         std::thread::sleep(Duration::from_secs(1));
         std::future::pending::<()>().await;
     });

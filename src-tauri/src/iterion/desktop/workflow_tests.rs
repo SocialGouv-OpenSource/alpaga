@@ -1192,22 +1192,27 @@ fi
     }
 
     /// Le second lancement n'a que le temps que le premier a laissé. Avec un délai à lui, les deux
-    /// dureraient les 2 s du premier, puis 5 s : plus que le témoin, un seul lancement arrêté à
-    /// 7 s, parti avant eux. Les deux courses subissent la même machine.
+    /// dureraient les 4 s du premier, puis 6 s : plus que le témoin, un seul lancement arrêté à
+    /// 8 s, parti avant eux. Les deux courses subissent la même machine, avec 2 s d'écart de
+    /// chaque côté.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn les_deux_lancements_tiennent_dans_le_meme_delai() {
         let dir = Dir::new();
         let seen = dir.0.join("efforts");
-        let script = by_effort(&seen, &format!("sleep 2\n{}", refusing()), "sleep 120 &\nwait\n");
+        let script = by_effort(&seen, &format!("sleep 4\n{}", refusing()), "sleep 120 &\nwait\n");
         let other = Dir::new();
         let alone = launching_script(&other, "sleep 120 &\nwait\n");
-        let witness = tokio::spawn(launch(alone, Handle::new(), Duration::from_secs(7)));
-        let both = launch(launching_script(&dir, &script), Handle::new(), Duration::from_secs(5));
+        let handle = Handle::new();
+        let mut witness = tokio::spawn(launch(alone, handle.clone(), Duration::from_secs(8)));
+        let both = launch(launching_script(&dir, &script), Handle::new(), Duration::from_secs(6));
         let outcome = tokio::select! {
             biased;
             outcome = both => outcome.unwrap(),
-            _ = witness => panic!("le second lancement a eu un délai à lui"),
+            _ = &mut witness => panic!("le second lancement a eu un délai à lui"),
         };
+        // Le témoin ne laisse rien tourner derrière l'essai.
+        handle.stop();
+        witness.await.unwrap().unwrap();
         assert_eq!(outcome, Outcome::TimedOut);
         assert_eq!(fs::read_to_string(&seen).unwrap(), "-\nnone\n", "le second lancement est parti");
     }
