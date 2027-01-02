@@ -13,6 +13,10 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.37 — 2 janvier 2027
+
+- Si le serveur ne répond pas pendant la création d'un canal, un second essai ouvre le canal déjà créé au lieu d'en créer un deuxième. <!-- #1938 -->
+
 ## 0.4.36 — 2 janvier 2027
 
 - **Canaux.** Vous pouvez créer un forum depuis « Nouveau canal ». Les agents de Tchap peuvent le trouver, le rejoindre sans invitation et lire tous ses messages ; sur le serveur Intradef, seuls les agents de ce serveur le peuvent. Un forum n’est pas chiffré : n’y écrivez rien de confidentiel.
