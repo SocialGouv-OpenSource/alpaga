@@ -137,7 +137,7 @@ const COMPLETE = /(?:^|[\s([{«"“]):([\p{L}\p{N}_+-]+):$/u;
 
 /**
  * Une heure écrite avec une espace, ordinaire ou insécable (« 14 :30 ») : un nombre, l’espace,
- * puis un nom qui commence par deux chiffres (#2051). Même règle dans la version terminal.
+ * puis un nom qui commence par deux chiffres (#2051).
  */
 const HOUR = /\d[^\S\r\n]+:\d\d[^:]*$/u;
 
