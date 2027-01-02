@@ -787,6 +787,8 @@ export interface Scheduled {
   reason: string | null;
   /** L’agent a confirmé que « @room » préviendrait tout un grand canal ; sinon, l’envoi le revérifie. */
   roomConfirmed: boolean;
+  /** « @room » préviendrait un grand canal sans que l’agent l’ait confirmé : à demander avant l’envoi. Dit par le moteur. */
+  asksRoom: boolean;
 }
 
 /** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
@@ -1107,11 +1109,14 @@ export interface Backend {
   /** Messages à envoyer plus tard (#1776), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
   scheduledList(): Promise<Scheduled[]>;
   /** Programme un message ; rend la liste. */
-  scheduledAdd(message: Omit<Scheduled, "key" | "fate" | "reason">): Promise<Scheduled[]>;
+  scheduledAdd(message: Omit<Scheduled, "key" | "fate" | "reason" | "asksRoom">): Promise<Scheduled[]>;
   /** L’annule, ou le reprend pour le modifier. Refusé s’il part ou s’il est parti. */
   scheduledRemove(key: string): Promise<Scheduled[]>;
-  /** L’envoie sans attendre ; une erreur dit pourquoi il n’est pas parti. `confirmed` : l’agent a répondu aux questions de la page. */
-  scheduledSendNow(key: string, confirmed: boolean): Promise<Scheduled[]>;
+  /**
+   * L’envoie sans attendre ; une erreur dit pourquoi il n’est pas parti. `resend` : l’agent sait qu’il est
+   * peut-être déjà parti. `notifyRoom` : il confirme « @room ».
+   */
+  scheduledSendNow(key: string, resend: boolean, notifyRoom: boolean): Promise<Scheduled[]>;
   /** Synthèse (#1018) : réglages, synthèses gardées et dernière exécution. */
   digestState(): Promise<DigestState>;
   /** L’agent a vu les synthèses jusqu’à `ts` (ms) ; rend l’état. */

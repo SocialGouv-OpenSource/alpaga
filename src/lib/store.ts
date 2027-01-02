@@ -287,7 +287,7 @@ export interface RoomNotice {
   /** Heure choisie (ms), pour un message programmé (#1776). */
   at?: number;
   /** « Envoyer maintenant », pour ce message programmé. */
-  scheduled?: Scheduled;
+  scheduled?: { key: string; resend: boolean };
 }
 
 /**
@@ -2498,22 +2498,28 @@ export async function removeScheduled(key: string) {
 }
 
 /**
- * « Envoyer maintenant ». Peut-être déjà parti, il pourrait arriver deux fois : on demande d’abord.
- * « @room » dans un grand canal se confirme aussi, si ce n’est pas fait. Vrai si une question s’ouvre.
+ * « Envoyer maintenant ». Peut-être déjà parti, il pourrait arriver deux fois : on demande d’abord
+ * (`resend` : c’est fait). « @room » dans un grand canal se confirme aussi, quand le moteur le dit : il
+ * connaît les droits et les membres du moment. Vrai si une question s’ouvre.
  */
-export function sendScheduledNow(message: Scheduled, doubled = false): boolean {
-  if (message.fate === "doubtful" && !doubled) {
+export function sendScheduledNow(message: Scheduled, resend = false): boolean {
+  if (message.fate === "doubtful" && !resend) {
     setState({ resending: message, modal: "send-again" });
     return true;
   }
-  const { roomId, threadRoot, text: body, mentions, roomConfirmed } = message;
-  const count = channelById(state, roomId)?.memberCount ?? 0;
-  if (mentions?.room && !roomConfirmed && count >= ROOM_NOTICE_MIN) {
-    setState({ roomNotice: { roomId, threadRoot, body, count, scheduled: message }, modal: "notify-room", modalRoom: roomId });
+  if (message.asksRoom) {
+    askScheduledRoom(message, resend);
     return true;
   }
-  void sendNow(message.key, doubled);
+  void sendNow(message.key, resend, false);
   return false;
+}
+
+/** Ce message programmé préviendrait tout un grand canal : on demande. */
+function askScheduledRoom(message: Scheduled, resend: boolean) {
+  const { key, roomId, threadRoot, text: body } = message;
+  const count = channelById(state, roomId)?.memberCount ?? 0;
+  setState({ roomNotice: { roomId, threadRoot, body, count, scheduled: { key, resend } }, modal: "notify-room", modalRoom: roomId });
 }
 
 /** L’agent le renvoie, sachant qu’il est peut-être déjà parti. */
@@ -2523,15 +2529,21 @@ export function confirmResend() {
   if (message) sendScheduledNow(message, true);
 }
 
-async function sendNow(key: string, confirmed: boolean) {
+async function sendNow(key: string, resend: boolean, notifyRoom: boolean) {
   const author = account();
   try {
-    const scheduled = await backend.scheduledSendNow(key, confirmed);
+    const scheduled = await backend.scheduledSendNow(key, resend, notifyRoom);
     if (account() !== author) return;
     setState({ scheduled });
     announce("Message envoyé.");
   } catch (e) {
-    if (account() === author) notify(errorText(e));
+    const scheduled = await backend.scheduledList().catch(() => state.scheduled);
+    if (account() !== author) return;
+    setState({ scheduled });
+    const kept = scheduled.find((m) => m.key === key);
+    // Le moteur a besoin d’une réponse : la question, plutôt qu’un échec. Jamais par-dessus une autre fenêtre.
+    if (kept?.asksRoom && !notifyRoom && !state.modal) askScheduledRoom(kept, resend);
+    else notify(errorText(e));
   }
 }
 
@@ -4333,7 +4345,7 @@ export function confirmRoomNotice() {
   setState({ roomNotice: null, modal: null, modalRoom: null });
   if (!notice) return;
   const { roomId, threadRoot, body, at, scheduled } = notice;
-  if (scheduled) void sendNow(scheduled.key, true);
+  if (scheduled) void sendNow(scheduled.key, scheduled.resend, true);
   else if (at) void scheduleMessage(at, true);
   else if (body === null) void saveEdit(tlKey(roomId, threadRoot), true);
   else void send(roomId, threadRoot, body, true);

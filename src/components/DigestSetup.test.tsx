@@ -555,6 +555,7 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
           fate: "doubtful",
           reason: null,
           roomConfirmed: false,
+          asksRoom: false,
         }),
     ],
     "do-not-disturb": [() => store.openModal("do-not-disturb")],

@@ -48,6 +48,7 @@ fn message(text: &str, at: u64) -> Scheduled {
         untold: false,
         room_confirmed: false,
         could_notify: false,
+        asks_room: false,
     }
 }
 
@@ -142,10 +143,10 @@ async fn une_heure_manquee_se_signale_et_ne_part_que_sur_demande() {
     assert!(sent(&server, 0).await.is_empty());
 
     let key = service.scheduled_list().await.unwrap()[0].key.clone();
-    assert!(service.clone().scheduled_send_now(&key, false).await.unwrap().is_empty());
+    assert!(service.clone().scheduled_send_now(&key, false, false).await.unwrap().is_empty());
     assert_eq!(sent(&server, 1).await, ["Bonjour"]);
     // Déjà parti : ni renvoyé, ni repris pour le modifier.
-    assert!(service.clone().scheduled_send_now(&key, false).await.is_err());
+    assert!(service.clone().scheduled_send_now(&key, false, false).await.is_err());
     assert!(service.scheduled_remove(&key).await.is_err());
 }
 
@@ -182,10 +183,10 @@ async fn interrompu_pendant_l_envoi_il_ne_repart_pas_seul() {
     assert!(announced(&bench).await.is_empty());
 
     // Le renvoyer se confirme : il est peut-être déjà dans la conversation.
-    let refused = service.clone().scheduled_send_now(&key, false).await.unwrap_err();
+    let refused = service.clone().scheduled_send_now(&key, false, false).await.unwrap_err();
     assert!(refused.to_string().contains("peut-être déjà parti"), "{refused:#}");
     assert!(sent(&server, 0).await.is_empty());
-    assert!(service.clone().scheduled_send_now(&key, true).await.unwrap().is_empty());
+    assert!(service.clone().scheduled_send_now(&key, true, false).await.unwrap().is_empty());
     assert_eq!(sent(&server, 1).await, ["Bonjour"]);
 }
 
@@ -239,7 +240,7 @@ async fn envoyer_maintenant_dit_son_echec() {
     let (server, bench) = open().await;
     let service = &bench.service;
     let key = service.scheduled_add(message("Bonjour", FAR + MINUTE), FAR).await.unwrap()[0].key.clone();
-    let now = async || service.clone().scheduled_send_now(&key, false).await.unwrap_err().to_string();
+    let now = async || service.clone().scheduled_send_now(&key, false, false).await.unwrap_err().to_string();
 
     // Serveur injoignable : pas parti, il garde son heure.
     let down = outage(&server, VERSIONS, ResponseTemplate::new(503)).await;
@@ -298,9 +299,18 @@ async fn room_se_reverifie_a_l_envoi() {
     assert_eq!(fates(&bench).await, [("@room grandi".into(), Fate::Refused)]);
     assert!(reason().await.contains("préviendrait maintenant les 20"), "{}", reason().await);
     assert_eq!(announced(&bench).await, [("@room grandi".into(), "Message programmé non envoyé")]);
-    assert!(service.clone().scheduled_send_now(&key, false).await.is_err());
+    assert!(service.clone().scheduled_send_now(&key, false, false).await.is_err());
     assert!(sent(&server, 0).await.is_empty());
-    assert!(service.clone().scheduled_send_now(&key, true).await.unwrap().is_empty());
+    assert!(service.clone().scheduled_send_now(&key, false, true).await.unwrap().is_empty());
+
+    // Demandé à la main avant son heure : la question se pose, et le message garde son heure.
+    let key = service.scheduled_add(everyone("@room plus tard", false), FAR).await.unwrap()[0].key.clone();
+    assert!(service.clone().scheduled_send_now(&key, false, false).await.is_err());
+    // Renvoyer un message douteux ne confirme pas « @room ».
+    assert!(service.clone().scheduled_send_now(&key, true, false).await.is_err());
+    let kept = service.scheduled_list().await.unwrap().remove(0);
+    assert_eq!((kept.fate, kept.asks_room, kept.untold), (Fate::Waiting, true, false));
+    service.scheduled_remove(&key).await.unwrap();
 
     // Confirmé à la programmation : il part.
     service.scheduled_add(everyone("@room confirmé", true), FAR).await.unwrap();
@@ -313,8 +323,9 @@ async fn room_se_reverifie_a_l_envoi() {
     fire().await;
     assert_eq!(fates(&bench).await, [("@room sans droit".into(), Fate::Refused)]);
     assert!(reason().await.contains("plus le droit"), "{}", reason().await);
-    // Il le sait : « Envoyer maintenant » l'envoie.
-    assert!(service.clone().scheduled_send_now(&key, false).await.unwrap().is_empty());
+    // Il le sait : « Envoyer maintenant » l'envoie, sans question.
+    assert!(!service.scheduled_list().await.unwrap()[0].asks_room);
+    assert!(service.clone().scheduled_send_now(&key, false, false).await.unwrap().is_empty());
     assert_eq!(sent(&server, 3).await, ["@room grandi", "@room confirmé", "@room sans droit"]);
 }
 
@@ -383,7 +394,7 @@ async fn manque_pendant_ne_pas_deranger_il_s_annonce_a_la_fin() {
 
     assert_eq!(asked(false).await, ["Bonjour", "Envoyé à la main"]);
     let key = service.scheduled_list().await.unwrap()[1].key.clone();
-    service.clone().scheduled_send_now(&key, false).await.unwrap();
+    service.clone().scheduled_send_now(&key, false, false).await.unwrap();
     assert_eq!(asked(true).await, ["Bonjour"]);
     assert!(asked(true).await.is_empty());
     assert_eq!(fates(&bench).await, [("Bonjour".into(), Fate::Missed)]);

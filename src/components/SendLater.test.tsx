@@ -15,7 +15,7 @@ import { RightPanel } from "./RightPanel";
 const faux = vi.hoisted(() => {
   // jsdom ne l’a pas ; le thème la lit dès son chargement.
   window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: () => {} })) as unknown as typeof window.matchMedia;
-  return { refus: "", renvois: [] as unknown[][], ajoutes: [] as unknown[], envoyes: [] as string[], poignees: null as unknown };
+  return { refus: "", renvois: [] as unknown[][], liste: null as Scheduled[] | null, ajoutes: [] as unknown[], envoyes: [] as string[], poignees: null as unknown };
 });
 
 vi.mock("../lib/demo", async (original) => {
@@ -38,6 +38,8 @@ vi.mock("../lib/demo", async (original) => {
         if (faux.refus) throw new Error(faux.refus);
         return scheduledRemove(key);
       };
+      const { scheduledList } = backend;
+      backend.scheduledList = async () => faux.liste ?? scheduledList();
       backend.scheduledSendNow = async (...args) => {
         faux.renvois.push(args);
         if (faux.refus) throw new Error(faux.refus);
@@ -73,7 +75,7 @@ beforeEach(async () => {
   vi.stubGlobal("CSS", { escape: (texte: string) => texte });
   // Vendredi 1er janvier 2027.
   vi.useFakeTimers({ now: new Date(2027, 0, 1, 15, 0) });
-  Object.assign(faux, { refus: "", renvois: [], ajoutes: [], envoyes: [] });
+  Object.assign(faux, { refus: "", renvois: [], liste: null, ajoutes: [], envoyes: [] });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -148,6 +150,7 @@ const programme = (fate: ScheduledFate, reason: string | null = null): Scheduled
   fate,
   reason,
   roomConfirmed: false,
+  asksRoom: false,
 });
 
 it("la liste dit pourquoi un message n’est pas parti", async () => {
@@ -183,8 +186,9 @@ const montrer = async (m: Scheduled) => {
 it("« Envoyer maintenant » qui échoue le dit dans la page", async () => {
   await montrer(programme("missed"));
   faux.refus = "Message non envoyé : le serveur ne répond pas.";
+  faux.liste = [programme("missed")];
   await cliquer("Envoyer maintenant");
-  expect(faux.renvois).toEqual([["p1", false]]);
+  expect(faux.renvois).toEqual([["p1", false, false]]);
   expect(getState().toast).toBe(faux.refus);
   expect(getState().scheduled).toHaveLength(1);
 });
@@ -197,26 +201,36 @@ it("peut-être déjà envoyé, le renvoyer se confirme", async () => {
   expect(faux.renvois).toEqual([]);
   await cliquer("Envoyer maintenant");
   await cliquer("Renvoyer");
-  expect(faux.renvois).toEqual([["p1", true]]);
+  expect(faux.renvois).toEqual([["p1", true, false]]);
   expect(getState().modal).toBe(null);
 });
 
-it("« @room » pas encore confirmé, dans un canal devenu grand : « Envoyer maintenant » le demande", async () => {
-  const tous = { ...programme("doubtful"), mentions: { plain: "@room", userIds: [], room: true } };
+it("« @room » à confirmer : la page le demande quand le moteur le dit, et seulement alors", async () => {
+  const tous = { ...programme("missed"), mentions: { plain: "@room", userIds: [], room: true } };
+  // Sans le droit de prévenir le canal, ou ce droit pas encore lu : le moteur envoie, rien à demander.
   await montrer(tous);
   await cliquer("Envoyer maintenant");
-  // Les deux questions, l’une après l’autre.
+  expect(getState().modal).toBe(null);
+  expect(faux.renvois).toEqual([["p1", false, false]]);
+
+  // Le moteur demande : la question, à la place de l’échec.
+  await act(async () => (faux.poignees as BackendEvents).scheduledMessages([tous]));
+  Object.assign(faux, { refus: "à confirmer", liste: [{ ...tous, asksRoom: true }] });
+  await cliquer("Envoyer maintenant");
+  expect(getState()).toMatchObject({ modal: "notify-room" });
+  expect(getState().toast).not.toBe("à confirmer");
+  faux.refus = "";
+  await cliquer("Envoyer");
+  expect(faux.renvois[faux.renvois.length - 1]).toEqual(["p1", false, true]);
+
+  // Douteux, et « @room » à confirmer : les deux questions, chacune avec sa réponse.
+  await act(async () => (faux.poignees as BackendEvents).scheduledMessages([{ ...tous, fate: "doubtful", asksRoom: true }]));
+  await cliquer("Envoyer maintenant");
   await cliquer("Renvoyer");
   expect(getState().modal).toBe("notify-room");
-  expect(faux.renvois).toEqual([]);
+  expect(faux.renvois).toHaveLength(3);
   await cliquer("Envoyer");
-  expect(faux.renvois).toEqual([["p1", true]]);
-
-  // Confirmé en programmant : rien de plus.
-  const confirme: Scheduled = { ...tous, fate: "waiting", roomConfirmed: true };
-  await act(async () => (faux.poignees as BackendEvents).scheduledMessages([confirme]));
-  await cliquer("Envoyer maintenant");
-  expect(faux.renvois).toHaveLength(2);
+  expect(faux.renvois[faux.renvois.length - 1]).toEqual(["p1", true, true]);
 });
 
 it("« Modifier » le reprend avant ce qui est déjà écrit ; « Envoyer maintenant » l’envoie une fois", async () => {

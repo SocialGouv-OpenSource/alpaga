@@ -158,7 +158,7 @@ export function createTauriBackend(): Backend {
     scheduledList: () => invoke<Scheduled[]>("scheduled_list"),
     scheduledAdd: (message) => invoke<Scheduled[]>("scheduled_add", { message }),
     scheduledRemove: (key) => invoke<Scheduled[]>("scheduled_remove", { key }),
-    scheduledSendNow: (key, confirmed) => invoke<Scheduled[]>("scheduled_send_now", { key, confirmed }),
+    scheduledSendNow: (key, resend, notifyRoom) => invoke<Scheduled[]>("scheduled_send_now", { key, resend, notifyRoom }),
     digestState: () => invoke<DigestState>("digest_state"),
     digestSeen: (ts) => invoke<DigestState>("digest_seen", { ts }),
     digestRunNow: () => invoke<DigestState>("digest_run_now"),

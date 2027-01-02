@@ -2121,7 +2121,7 @@ export function createDemoBackend(): Backend {
     // Messages programmés (#1776) : la démo les garde, sans les envoyer seule.
     scheduledList: async () => [...scheduled],
     scheduledAdd: async (message) => {
-      const added: Scheduled = { ...message, key: `later-${++counter}`, fate: "waiting", reason: null };
+      const added: Scheduled = { ...message, key: `later-${++counter}`, fate: "waiting", reason: null, asksRoom: false };
       scheduled = [...scheduled, added].sort((a, b) => a.at - b.at);
       return [...scheduled];
     },

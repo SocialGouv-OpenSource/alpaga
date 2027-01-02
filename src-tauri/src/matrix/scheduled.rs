@@ -117,6 +117,10 @@ pub struct Scheduled {
     /// « @room » préviendrait le canal, la dernière fois que l'agent l'a su. Posé par le moteur.
     #[serde(default)]
     pub could_notify: bool,
+    /// « @room » préviendrait un grand canal sans que l'agent l'ait confirmé : la page le demande
+    /// avant de l'envoyer. Posé par le moteur, seul à connaître les droits et les membres du moment.
+    #[serde(default)]
+    pub asks_room: bool,
 }
 
 /// Ce qu'a donné un essai.
@@ -129,6 +133,8 @@ enum Outcome {
     Unsure,
     /// Un autre essai ne passerait pas.
     Refused(String),
+    /// « @room » préviendrait tous ces membres, et l'agent ne l'a pas confirmé.
+    AsksRoom(u64),
     /// « @room » ne prévient plus le canal : l'agent l'apprend avant l'envoi.
     RightLost,
 }
@@ -156,8 +162,13 @@ pub async fn scheduled_remove(service: Service<'_>, key: String) -> Result<Vec<S
 
 #[cfg(not(sans_tauri))]
 #[tauri::command]
-pub async fn scheduled_send_now(service: Service<'_>, key: String, confirmed: bool) -> Result<Vec<Scheduled>, String> {
-    service.inner().clone().scheduled_send_now(&key, confirmed).await.map_err(crate::fail)
+pub async fn scheduled_send_now(
+    service: Service<'_>,
+    key: String,
+    resend: bool,
+    notify_room: bool,
+) -> Result<Vec<Scheduled>, String> {
+    service.inner().clone().scheduled_send_now(&key, resend, notify_room).await.map_err(crate::fail)
 }
 
 impl MatrixService {
@@ -176,7 +187,15 @@ impl MatrixService {
         }
         let could_notify = says_room(&message) && self.notifies_room(&message.room_id).await == Some(true);
         let key = TransactionId::new().to_string();
-        let message = Scheduled { key, fate: Fate::Waiting, reason: None, untold: false, could_notify, ..message };
+        let message = Scheduled {
+            key,
+            fate: Fate::Waiting,
+            reason: None,
+            untold: false,
+            could_notify,
+            asks_room: false,
+            ..message
+        };
         self.change_scheduled(|list| {
             list.push(message);
             list.sort_by_key(|kept| kept.at);
@@ -200,21 +219,26 @@ impl MatrixService {
     }
 
     /// Envoie un message sans attendre son heure, ou après l'avoir manquée. Rend la liste ; une
-    /// erreur dit pourquoi il n'est pas parti, à l'agent qui vient de le demander. `confirmed` : il
-    /// a répondu aux questions de la page, sur le doublon et sur « @room ».
-    pub async fn scheduled_send_now(self: Arc<Self>, key: &str, confirmed: bool) -> Result<Vec<Scheduled>> {
+    /// erreur dit pourquoi il n'est pas parti, à l'agent qui vient de le demander. `resend` : il
+    /// le renvoie, sachant qu'il est peut-être déjà parti. `notify_room` : il confirme « @room ».
+    pub async fn scheduled_send_now(
+        self: Arc<Self>,
+        key: &str,
+        resend: bool,
+        notify_room: bool,
+    ) -> Result<Vec<Scheduled>> {
         let doubtful = |kept: &Scheduled| kept.key == key && kept.fate == Fate::Doubtful;
-        if !confirmed && self.scheduled_list().await?.iter().any(doubtful) {
+        if !resend && self.scheduled_list().await?.iter().any(doubtful) {
             anyhow::bail!("Ce message est peut-être déjà parti\u{a0}: confirmez avant de le renvoyer.");
         }
         // Redemandé dans le même tour de la base : il a pu devenir douteux entre-temps.
-        let allowed: fn(Fate) -> bool = match confirmed {
+        let allowed: fn(Fate) -> bool = match resend {
             true => |fate| fate != Fate::Sending,
             false => |fate| !matches!(fate, Fate::Sending | Fate::Doubtful),
         };
         let message = self.take_scheduled(key, allowed).await?;
         let mut message = message.context("Ce message est déjà parti, ou en train de partir.")?;
-        message.room_confirmed |= confirmed;
+        message.room_confirmed |= notify_room;
         let outcome = match self.server_answers().await {
             true => self.clone().attempt(&message, now_ms() + ATTEMPT).await,
             false => Outcome::NotSent,
@@ -229,6 +253,7 @@ impl MatrixService {
                 )
             }
             Outcome::Refused(reason) => anyhow::bail!("Message non envoyé\u{a0}: {reason}"),
+            Outcome::AsksRoom(members) => anyhow::bail!("Message non envoyé\u{a0}: {}", asks_room(members)),
             Outcome::RightLost => anyhow::bail!("Message non envoyé\u{a0}: {}", right_lost()),
         }
     }
@@ -335,17 +360,15 @@ impl MatrixService {
                 _ => {
                     let members = self.members_of(&message.room_id).await;
                     if members >= ROOM_NOTICE_MIN && !message.room_confirmed {
-                        return Outcome::Refused(format!(
-                            "«\u{a0}@room\u{a0}» préviendrait maintenant les {members}\u{a0}membres du canal. \
-                             «\u{a0}Envoyer maintenant\u{a0}» vous demandera de confirmer."
-                        ));
+                        return Outcome::AsksRoom(members);
                     }
                 }
             }
         }
         // La requête est partie : sans réponse, le message est peut-être arrivé.
         let asked = Arc::new(AtomicBool::new(false));
-        let send = self.clone().send_directly(message.clone(), end, asked.clone());
+        // Hors de la pile : ouvrir la conversation, chiffrer et envoyer font une très grosse tâche.
+        let send = Box::pin(self.clone().send_directly(message.clone(), end, asked.clone()));
         let sent = tokio::select! {
             biased;
             () = past(end) => None,
@@ -426,12 +449,25 @@ impl MatrixService {
                         kept.reason = Some(reason.clone());
                         kept.untold = !by_hand;
                     }
+                    // L'agent là, rien d'autre ne change : il répond, ou le message garde son heure.
+                    Outcome::AsksRoom(members) => {
+                        kept.asks_room = true;
+                        kept.could_notify = true;
+                        if !by_hand {
+                            kept.fate = refused;
+                            kept.reason = Some(asks_room(*members));
+                            kept.untold = true;
+                        }
+                    }
                     Outcome::RightLost => {
-                        kept.fate = refused;
-                        kept.reason = Some(right_lost());
-                        kept.untold = !by_hand;
                         // Il le sait, maintenant : le prochain envoi part.
                         kept.could_notify = false;
+                        kept.asks_room = false;
+                        if !by_hand {
+                            kept.fate = refused;
+                            kept.reason = Some(right_lost());
+                            kept.untold = true;
+                        }
                     }
                 }
                 Ok(())
@@ -514,6 +550,13 @@ impl MatrixService {
 /// « @room » est dans le message.
 fn says_room(message: &Scheduled) -> bool {
     message.mentions.as_ref().is_some_and(|mentions| mentions.room)
+}
+
+fn asks_room(members: u64) -> String {
+    format!(
+        "«\u{a0}@room\u{a0}» préviendrait maintenant les {members}\u{a0}membres du canal. \
+         «\u{a0}Envoyer maintenant\u{a0}» vous demandera de confirmer."
+    )
 }
 
 fn right_lost() -> String {
