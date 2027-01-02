@@ -67,3 +67,58 @@ test("« Coller sans mise en forme », ou sans rien à garder : le navigateur co
   expect(await coller(page, "<b>mot</b>", "mot")).toBe(false);
   await expect(saisie(page)).toHaveValue("**mot**");
 });
+
+test("une adresse collée sur un texte sélectionné en fait un lien, qu'une annulation défait (#2005)", async ({ page, depart }) => {
+  const adresse = "https://exemple.fr/note";
+  await ouvrirDemo(page, depart);
+  await saisie(page).click();
+  // Un brouillon rendu au retour dans le canal : sous WebKit, sur Mac, une annulation enlèverait
+  // aussi le texte tapé ou collé juste avant.
+  await saisie(page).fill("Voir le **compte rendu**");
+  const canaux = page.getByRole("navigation", { name: "Canaux" });
+  await canaux.getByRole("button", { name: /^migration-tchap(,|$)/ }).first().click();
+  await expect(saisie(page)).toHaveValue("");
+  await canaux.getByRole("button", { name: /^général(,|$)/ }).first().click();
+  await expect(saisie(page)).toHaveValue("Voir le **compte rendu**");
+  await saisie(page).click();
+  const choisir = (de: number, a: number) =>
+    saisie(page).evaluate((zone, [de, a]) => (zone as HTMLTextAreaElement).setSelectionRange(de, a), [de, a] as const);
+  await choisir(5, 24);
+  // Un navigateur copie aussi l'adresse en HTML, sous le titre de la page.
+  expect(await coller(page, `<a href="${adresse}">Titre de la page</a>`, adresse)).toBe(false);
+  await expect(saisie(page)).toHaveValue(`Voir [le **compte rendu**](${adresse})`);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(saisie(page)).toHaveValue("Voir le **compte rendu**");
+
+  // « Coller sans mise en forme », ou rien de sélectionné : le navigateur colle l'adresse.
+  await choisir(5, 24);
+  await saisie(page).evaluate((zone) => {
+    zone.addEventListener("keydown", (e) => e.preventDefault(), { once: true });
+    zone.dispatchEvent(new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(await coller(page, "", adresse)).toBe(true);
+  await choisir(24, 24);
+  expect(await coller(page, "", adresse)).toBe(true);
+
+  await choisir(5, 24);
+  expect(await coller(page, "", adresse)).toBe(false);
+  await page.keyboard.press("Enter");
+  const lien = page.getByRole("main").locator(".msg[data-id]").last().getByRole("link", { name: "le compte rendu" });
+  await expect(lien).toHaveAttribute("href", adresse);
+});
+
+test("une adresse collée remplace une adresse, du code ou l'adresse d'un lien (#2005)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  for (const [texte, choix] of [
+    ["https://ancien.exemple.fr", "https://ancien.exemple.fr"],
+    ["lancer `ls -l` ici", "ls -l"],
+    ["[texte](url)", "url"],
+  ]) {
+    await saisie(page).fill(texte);
+    await saisie(page).evaluate((zone, choix) => {
+      const el = zone as HTMLTextAreaElement;
+      el.setSelectionRange(el.value.indexOf(choix), el.value.indexOf(choix) + choix.length);
+    }, choix);
+    expect(await coller(page, "", "https://exemple.fr/note"), texte).toBe(true);
+  }
+});
