@@ -653,6 +653,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
+        # Le journal de l'essai, pas son verdict : s'il ne part pas, la version se publie quand même (#2083).
+        continue-on-error: true
         with:
           name: demarrage-linux-${{ matrix.forme }}-${{ matrix.systeme }}
           path: resultat
@@ -966,6 +968,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
+        # Le journal de l'essai, pas son verdict : s'il ne part pas, la version se publie quand même (#2083).
+        continue-on-error: true
         with:
           name: demarrage-mac
           path: resultat
@@ -1014,6 +1018,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
+        # Le journal de l'essai, pas son verdict : s'il ne part pas, la version se publie quand même (#2083).
+        continue-on-error: true
         with:
           name: demarrage-windows
           path: resultat
