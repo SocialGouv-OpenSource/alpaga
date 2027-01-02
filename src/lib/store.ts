@@ -2376,6 +2376,7 @@ export async function addReminder(at: number) {
 export async function removeReminder(key: string) {
   try {
     setState({ reminders: await backend.reminderRemove(key) });
+    announce("Rappel annulé.");
   } catch (e) {
     notify(errorText(e));
   }
@@ -5212,20 +5213,29 @@ export function votePoll(roomId: string, threadRoot: string | null, message: Mes
   void backend.pollVote(roomId, threadRoot, message.eventId, answers).catch((e) => notify(errorText(e)));
 }
 
-export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍") {
+/** Réagit, ou ôte sa réaction. `say` : le dire aux lecteurs d’écran, si rien sous le focus ne le dit (#1960). */
+export function react(roomId: string, threadRoot: string | null, message: Message, key = "👍", say = false) {
   if (!message.eventId) return;
   // Réutilise la variante déjà présente (avec ou sans sélecteur de variante).
   const existing = message.reactions.find((r) => strip(r.key) === strip(key));
   const reaction = existing?.key ?? key;
-  void backend.toggleReaction(roomId, threadRoot, message.eventId, reaction).catch((e) => notify(errorText(e)));
+  const said = `Réaction ${reaction} ${existing?.mine ? "retirée" : "ajoutée"}.`;
+  void backend.toggleReaction(roomId, threadRoot, message.eventId, reaction).then(
+    () => say && announce(said),
+    (e) => notify(errorText(e)),
+  );
 }
 
 export const savedKey = (m: Message) => m.eventId ?? m.id;
 
+/**
+ * Enregistre un message, ou le retire. Au bureau, le bouton garde le focus et change de nom :
+ * seul le téléphone, dont la feuille se ferme, le dit en plus (#1960).
+ */
 export function toggleSaved(roomId: string, threadRoot: string | null, m: Message) {
   if (!savedReady()) return;
   const key = savedKey(m);
-  if (state.saved.some((x) => x.key === key)) return removeSaved(key);
+  if (state.saved.some((x) => x.key === key)) return removeSaved(key, IS_MOBILE);
   // Les autres appareils ne connaissent que les messages envoyés.
   if (!m.eventId) return notify("Message pas encore envoyé : enregistrez-le dans un instant.");
   const entry: SavedMessage = {
@@ -5239,13 +5249,13 @@ export function toggleSaved(roomId: string, threadRoot: string | null, m: Messag
     ts: m.ts,
   };
   setState({ saved: [entry, ...state.saved] });
-  writeSaved((target) => target.savedAdd(entry));
+  writeSaved((target) => target.savedAdd(entry), IS_MOBILE ? "Message enregistré." : null);
 }
 
-export function removeSaved(key: string) {
+export function removeSaved(key: string, say = true) {
   if (!savedReady()) return;
   setState({ saved: state.saved.filter((x) => x.key !== key) });
-  writeSaved((target) => target.savedRemove(key));
+  writeSaved((target) => target.savedRemove(key), say ? "Message retiré des enregistrés." : null);
 }
 
 /** Le journal des mentions de l’appareil (#629), lu à l’ouverture de la session. */
@@ -5397,8 +5407,9 @@ function resetSaved() {
  * Confie un ajout ou un retrait au moteur, l’un après l’autre. Il rend la liste du
  * compte : celle du dernier envoi remplace la copie affichée. Après un échec, ou
  * une liste venue d’un autre appareil pendant les envois, la liste est relue.
+ * `said` : la phrase des lecteurs d’écran, une fois l’envoi réussi.
  */
-function writeSaved(change: (target: Backend) => Promise<SavedMessage[]>) {
+function writeSaved(change: (target: Backend) => Promise<SavedMessage[]>, said: string | null) {
   const target = backend;
   const turn = savedTurn;
   savedPending += 1;
@@ -5407,6 +5418,7 @@ function writeSaved(change: (target: Backend) => Promise<SavedMessage[]>) {
     try {
       const saved = await change(target);
       if (turn === savedTurn && savedPending === 1) setState({ saved });
+      if (turn === savedTurn && said) announce(said);
     } catch (e) {
       notify(errorText(e));
       savedStale = true;
@@ -5503,6 +5515,7 @@ export async function answerTeamInvite(id: string, accept: boolean): Promise<str
 export async function declineInvite(roomId: string) {
   try {
     await backend.leave(roomId);
+    announce("Invitation refusée.");
     // La liste a pu arriver avant la réponse, et un autre canal s’ouvrir : il reste ouvert.
     if (state.channelId === roomId) setState({ channelId: null });
   } catch (e) {
