@@ -6,11 +6,30 @@ use alpaga_moteur::model::NotifyMode;
 use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::{
-    canaux::{AUTRES, Canal, Equipe},
-    etat::{Action, Appli, FilSuivi, Resultat},
+    canaux::{AUTRES, Canal, Equipe, Salons},
+    etat::{Action, Appli, FilSuivi, Resultat, Vue},
 };
 
+/// Marque les messages d'un canal dont le fil a de nouvelles réponses (#1886),
+/// comme au bureau. Dans un fil, rien ne renvoie vers un autre.
+pub(crate) fn marquer(salons: &Salons, vue: &mut Vue) {
+    let non_lus = match salons.canal(&vue.room_id) {
+        Some(canal) if vue.thread_root.is_none() => canal.unread_threads.as_slice(),
+        _ => &[],
+    };
+    for message in &mut vue.timeline.items {
+        message.fil_non_lu = message.event_id.as_ref().is_some_and(|id| non_lus.contains(id));
+    }
+}
+
 impl Appli {
+    /// Après une nouvelle liste des canaux : un fil lu, ici ou ailleurs, perd sa marque.
+    pub(crate) fn marquer_les_fils_non_lus(&mut self) {
+        if let Some(vue) = &mut self.canal_ouvert {
+            marquer(&self.salons, vue);
+        }
+    }
+
     /// Le canal qui dit de quelle équipe est un fil : un canal remplacé suit sa
     /// nouvelle version (#1139).
     fn canal_du_fil(&self, fil: &FilSuivi) -> Option<&Canal> {
@@ -144,6 +163,54 @@ mod tests {
 
     fn vus(appli: &Appli) -> Vec<&str> {
         appli.fils_affiches().iter().map(|f| f.room_id.as_str()).collect()
+    }
+
+    /// Dans le canal, le message dont le fil a de nouvelles réponses le dit
+    /// jusqu'à ce que le fil soit lu, ici ou ailleurs (#1886).
+    #[test]
+    fn nouvelles_reponses_dans_le_canal() {
+        let liste = |non_lus: &[&str]| {
+            json!({ "channels": [{ "id": "!s", "name": "salon", "kind": "team", "unreadThreads": non_lus }] })
+                .to_string()
+        };
+        let messages = |appli: &mut Appli, racine: Option<&str>| {
+            let items: Vec<Value> = ["$a", "$b"]
+                .iter()
+                .map(|id| {
+                    json!({ "id": format!("local {id}"), "eventId": id, "senderName": "Camille", "kind": "text",
+                            "body": format!("texte {id}"), "ts": 1_766_000_000_000u64, "thread": { "count": 2 } })
+                })
+                .collect();
+            let json = json!({ "roomId": "!s", "threadRoot": racine, "items": items });
+            appli.recevoir("timeline", &json.to_string());
+        };
+        let marques = |appli: &Appli| -> Vec<bool> {
+            appli.canal_ouvert.as_ref().unwrap().timeline.items.iter().map(|m| m.fil_non_lu).collect()
+        };
+        let mut appli = ouverte(json!({}), &[]);
+        touche(&mut appli, KeyCode::Esc);
+        appli.recevoir("rooms", &liste(&["$b"]));
+        touche(&mut appli, KeyCode::Enter);
+        messages(&mut appli, None);
+        assert_eq!(marques(&appli), [false, true]);
+        let vu = ecran(&appli);
+        assert_eq!(vu.matches("↳ 2 réponses dans le fil  Nouvelles réponses").count(), 1, "{vu}");
+
+        // Une réponse arrive dans l'autre fil, puis les deux sont lus.
+        appli.recevoir("rooms", &liste(&["$a", "$b"]));
+        assert_eq!(marques(&appli), [true, true]);
+        appli.recevoir("rooms", &liste(&[]));
+        assert_eq!(marques(&appli), [false, false]);
+        assert!(!ecran(&appli).contains("Nouvelles réponses"));
+
+        // Dans le fil ouvert, ses propres messages n'en portent pas.
+        appli.recevoir("rooms", &liste(&["$a"]));
+        for code in [KeyCode::Up, KeyCode::Up, KeyCode::Enter] {
+            touche(&mut appli, code);
+        }
+        messages(&mut appli, Some("$a"));
+        let fil = appli.fil_ouvert.as_ref().unwrap();
+        assert!(fil.timeline.items.len() == 2 && fil.timeline.items.iter().all(|m| !m.fil_non_lu));
     }
 
     #[test]

@@ -253,7 +253,9 @@ export function channelIntro(c: Channel, teamName: string, external: boolean | n
     c.kind === "team"
       ? sentence`Les membres de ${teamName} trouvent ce canal dans « Parcourir les canaux » et le rejoignent en un clic.`
       : c.kind === "forum"
-        ? "Forum ouvert à tous les agents de Tchap."
+        ? c.ownServerOnly
+          ? "Forum ouvert aux agents de votre serveur Tchap, et à eux seuls."
+          : "Forum ouvert à tous les agents de Tchap."
         : "Seules les personnes invitées voient ce canal.";
   const topic = c.topic ? sentence`${trimEndOf(c.topic, /[.\s]/)}. ` : "";
   const more = external ? " Des externes y sont invités nommément." : "";

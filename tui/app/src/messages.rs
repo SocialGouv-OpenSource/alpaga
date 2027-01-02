@@ -52,6 +52,9 @@ pub struct Message {
     pub epingle: bool,
     pub reactions: Vec<Reaction>,
     pub thread: Option<Fil>,
+    /// Des réponses pas encore lues dans son fil (#1886) : posé par la TUI, d'après la liste des canaux.
+    #[serde(skip)]
+    pub fil_non_lu: bool,
     /// `sending` ou `failed` tant que le message n'est pas parti.
     pub send_state: Option<String>,
     /// Qui s'est arrêté de lire à ce message (#1430) : les premiers, et combien en tout.
@@ -348,7 +351,11 @@ pub fn lignes(
     if !dans_un_fil && let Some(fil) = message.thread.as_ref().filter(|f| f.count > 0) {
         let n = fil.count;
         let reponses = if n > 1 { "réponses" } else { "réponse" };
-        sortie.push(Line::from(format!("{retrait}↳ {n} {reponses} dans le fil").cyan()));
+        let mut ligne = Line::from(format!("{retrait}↳ {n} {reponses} dans le fil").cyan());
+        if message.fil_non_lu {
+            ligne.push_span(Span::raw("  Nouvelles réponses").yellow().bold());
+        }
+        sortie.push(ligne);
     }
     match message.send_state.as_deref() {
         Some("failed") => sortie.push(Line::from(format!("{retrait}Échec de l’envoi").red())),
