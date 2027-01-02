@@ -10,7 +10,7 @@ import { RescueScreen } from "./components/Rescue";
 import { LoadingScreen, LoginScreen, RecoveryDialog, RecoveryScreen, SyncingScreen, WaitingBrowser } from "./components/Welcome";
 import { pageTitle, sessionScreen } from "./lib/a11y";
 import { closeDrawer, drawerOpen, useDrawer, useDrawerRules } from "./lib/drawer";
-import { focusChannelList, focusComposer } from "./lib/focus";
+import { focusChannelList, focusComposer, pickFilesForComposer } from "./lib/focus";
 import { stepHistory, useChannelHistory } from "./lib/history";
 import { useHoverBarEscape } from "./lib/hoverbar";
 import type { SessionState } from "./lib/types";
@@ -25,6 +25,8 @@ import {
   openModal,
   noteShortcut,
   quitApp,
+  railTeams,
+  selectTeam,
   start,
   startUpdateChecks,
   toggleRhs,
@@ -84,6 +86,24 @@ function useShortcuts() {
         e.preventDefault();
         focusComposer();
         return;
+      }
+      // ⌘1 à ⌘9 (Ctrl ailleurs) : l’équipe de ce rang ; ⌘U : joindre un fichier (#2008). La touche
+      // et non le caractère : sur un clavier français, les chiffres demandent Maj. Jamais avec
+      // Alt : Ctrl Alt y est AltGr, qui écrit « # » ou « { ».
+      // « Vérifier cette session » est une fenêtre aussi, et `s.modal` ne la connaît pas.
+      if (mod && !e.altKey && !e.shiftKey && !document.querySelector('[aria-modal="true"]')) {
+        const rank = /^Digit([1-9])$/.exec(e.code)?.[1];
+        if (rank) {
+          e.preventDefault();
+          const team = railTeams(s.teams, s.channels)[Number(rank) - 1];
+          if (team) selectTeam(team.id);
+          return;
+        }
+        if (e.key.toLowerCase() === "u") {
+          e.preventDefault();
+          if (!e.repeat) pickFilesForComposer();
+          return;
+        }
       }
       const back = IS_MAC
         ? mod && !e.altKey && !e.shiftKey && (e.key === "[" || e.code === "BracketLeft")
