@@ -179,6 +179,7 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 |---|---|
 | Entrée | ouvrir son fil |
 | `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
+| `+` | réagir avec un autre emoji : se joindre à une réaction du message, retirer la sienne, ou taper un nom en français |
 | `a` | répondre en citant le message ; Échap retire la citation |
 | `o` | ouvrir son lien dans le navigateur ; s'il en a plusieurs, ou si l'adresse n'est pas écrite dans le message, une fenêtre montre d'abord les adresses |
 | `c` | copier son texte |

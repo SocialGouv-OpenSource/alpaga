@@ -49,6 +49,7 @@ use crate::{
     panne::{self, Panne},
     partages::{self, Connus, Partages},
     rapports::{self, RAPPORTS, Rapports},
+    reactions::{ChoixDeReaction, telle_que_posee},
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
@@ -851,6 +852,8 @@ pub struct Appli {
     pub aller: Option<Aller>,
     /// « Transférer le message », ouvert par « t » (#1404).
     pub transfert: Option<Transfert>,
+    /// « + » : le choix d'une réaction (#1889).
+    pub reaction: Option<ChoixDeReaction>,
     /// La vue « Mentions », ouverte par « m » depuis la liste des canaux.
     pub mentions: Option<ListeMentions>,
     /// Une nouvelle conversation directe, ouverte par « n ».
@@ -947,6 +950,7 @@ impl Appli {
             fils: None,
             aller: None,
             transfert: None,
+            reaction: None,
             mentions: None,
             direct: None,
             quitter: false,
@@ -1165,6 +1169,7 @@ impl Appli {
                         self.mentionnables = None;
                         self.suppression = None;
                         self.transfert = None;
+                        self.reaction = None;
                         self.jointe = None;
                         self.position = None;
                         self.info = None;
@@ -1450,6 +1455,9 @@ impl Appli {
         }
         if ouverte && self.transfert.is_some() {
             return self.touche_transfert(cle, ctrl);
+        }
+        if ouverte && self.reaction.is_some() {
+            return self.touche_reaction(cle, ctrl);
         }
         // Ctrl+K, de partout : aller à un canal par son nom (#950).
         if ouverte && ctrl && cle.code == KeyCode::Char('k') {
@@ -2274,9 +2282,14 @@ impl Appli {
             }
             // Sur le message choisi, saisie vide : 1 à 6 basculent les réactions rapides.
             KeyCode::Char(c @ '1'..='6') if !ctrl && self.en_main().is_some() => {
-                let event_id = self.en_main()?.event_id.clone()?;
-                let cle = REACTIONS[usize::from(c as u8 - b'1')].to_owned();
+                let message = self.en_main()?;
+                let event_id = message.event_id.clone()?;
+                let cle = telle_que_posee(&message.reactions, REACTIONS[usize::from(c as u8 - b'1')]);
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
+            }
+            KeyCode::Char('+') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.proposer_une_reaction();
+                None
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
             KeyCode::Char('o') if ctrl => self.ouvrir_les_fichiers(room_id),
@@ -2542,6 +2555,11 @@ impl Appli {
                 transfert.aller.texte.push_str(texte.trim());
                 transfert.aller.choisi = 0;
             }
+            return None;
+        }
+        if let (Session::Ready { .. }, Some(choix)) = (&self.session, self.reaction.as_mut()) {
+            choix.aller.texte.push_str(texte.trim());
+            choix.aller.choisi = 0;
             return None;
         }
         if let (Session::Ready { .. }, Some(aller)) = (&self.session, self.aller.as_mut()) {

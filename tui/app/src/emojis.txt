@@ -1,0 +1,1922 @@
+# Produit par tui/emojis.mjs depuis emojibase-data 18.0.0 : ne pas modifier à la main.
+# Emoji, nom français, version d'Emoji, mots-clés et codes, séparés par des tabulations.
+#
+# MIT License
+#
+# Copyright (c) 2017-2019 Miles Johnson
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+😀	visage rieur	1	content dents grand sourire heureux joyeux rire super visage très souriant émoticône grinning
+😃	visage souriant avec de grands yeux	0.6	content dents formidable grand sourire heureux super visage très souriant avec la bouche ouverte émoticône smiley
+😄	visage très souriant aux yeux rieurs	0.6	content grand sourire heureux joyeux lol mdr rire mignon visage avec la bouche ouverte et les yeux souriants émoticône smile
+😁	visage souriant aux yeux rieurs	0.6	content dents grand sourire heureux de toutes ses super visage souriant avec yeux souriants émoticône grin
+😆	visage souriant avec yeux plissés	0.6	ahah bouche content lol mdr rire sourire visage souriant avec ouverte et yeux fermés émoticône laughing satisfied
+😅	visage souriant avec une goutte de sueur	0.6	excité froid goutte sourire nerveux stressé sueur sueurs froides émoticône sweat_smile
+🤣	se rouler par terre de rire	3	content drôle hilare joyeux larmes lol mdr pleurer de rire aux se rouler par terre tordre visage qui rit émoticône rolling_on_the_floor_laughing
+😂	visage riant aux larmes	0.6	content heureux joie larmes lol mdr pleurer de rire aux sourire émoticône joy
+🙂	visage avec un léger sourire	1	content heureux léger sourire visage souriant émoticône slightly_smiling_face
+🙃	tête à l’envers	1	incroyable renversée tête visage émoticône upside_down_face
+🫠	visage qui fond	14	disparaître fondre gêne liquide liquéfié sarcasme se dissoudre melting_face
+😉	visage faisant un clin d’œil	0.6	blague clin d œil flirter plaisanter sexy visage émoticône wink
+😊	visage souriant avec yeux rieurs	0.6	content heureux rougir satisfait sourire visage qui rougit souriant avec yeux souriants émoticône œil blush
+😇	visage souriant avec auréole	1	Bible ange angélique auréole béni heureux innocent paix sourire spirituel émoticône
+🥰	visage souriant avec cœurs	11	Je t aime adorer aimer amour béguin coeur cœurs j adore smiley avec 3 coeurs sourire smiling_face_with_3_hearts
+😍	visage souriant avec yeux en forme de cœur	0.6	amour amoureux cœur romantique sourire visage yeux émoticône œil heart_eyes
+🤩	visage avec des étoiles à la place des yeux	5	grand sourire heureux pressé surexcité tête avec étoiles visage wow yeux étoile dans les star-struck grinning_face_with_star_eyes
+😘	visage envoyant un bisou	0.6	amour baiser bise bisou et cœur bonjour bonne nuit embrasser je t aime visage qui fait une avec un émoticône kissing_heart
+😗	visage faisant un bisou	1	amour baiser bise bisou embrasser je t aime petit visage qui fait une émoticône kissing
+☺️	visage souriant	0.6	content décontracté détendu heureux sourire visage souriant avec les yeux fermés émoticône relaxed
+😚	visage faisant un bisou avec les yeux fermés	0.6	baiser bise bisou les yeux fermés embrasser rougir visage qui fait une avec rougissant émoticône kissing_closed_eyes
+😙	visage aux yeux rieurs faisant un bisou	1	amour baiser bise bisou embrasser gros je t aime sourire visage aux yeux souriants qui fait une fermés émoticône kissing_smiling_eyes
+🥲	visage souriant avec une larme	13	fier heureux larme reconnaissant smiley soulagé souriant touché ému smiling_face_with_tear
+😋	miam	0.6	bon content délicieux faim heureux langue manger savourer sourire visage souriant qui tire la émoticône yum
+😛	visage qui tire la langue	1	cool génial langue super visage émoticône stuck_out_tongue
+😜	visage qui tire la langue et fait un clin d’œil	0.6	amusant blague clin d œil fou langue loufoque marrant rigolo visage émoticône stuck_out_tongue_winking_eye
+🤪	tête de fou	5	grand large oeil petit tête folle yeux fous œil zany_face grinning_face_with_one_large_and_one_small_eye
+😝	visage qui tire la langue les yeux plissés	0.6	dégoûtant goût horrible langue omd on ne vit qu une fois peu importe visage qui tire la et ferme les yeux fermés émoticône œil stuck_out_tongue_closed_eyes
+🤑	argent dans les yeux et la bouche	1	argent bouche dollars yeux émoticône money_mouth_face
+🤗	visage qui fait un câlin	1	câlin gentil mains visage émoticône hugging_face
+🤭	visage avec une main sur la bouche	5	malin oops oups rigole secret surprise visage avec main devant la bouche face_with_hand_over_mouth smiling_face_with_smiling_eyes_and_hand_covering_mouth
+🫢	visage avec yeux ouverts et main sur la bouche	14	choqué embarrassé gêné impressionné stupéfait surpris étonné face_with_open_eyes_and_hand_over_mouth
+🫣	visage qui regarde entre ses doigts	14	captivé effrayé fasciné jeter un coup d œil regarder fixement se cacher timide face_with_peeking_eye
+🤫	visage avec un doigt sur la bouche	5	chut pas un bruit silence tête qui dit shushing_face face_with_finger_covering_closed_lips
+🤔	visage en pleine réflexion	1	hum méditer penser réflexion réfléchir visage émoticône thinking_face
+🫡	visage qui fait un salut militaire	14	OK armée bonne chance compris oui respect salut saluting_face
+🤐	visage avec bouche fermeture éclair	1	bouche cousue fermeture éclair motus se taire secret visage avec émoticône zipper_mouth_face
+🤨	visage avec les sourcils relevés	5	euh hein incrédule méfiant pas vrai quoi sceptique surprise tête avec sourcil levé face_with_raised_eyebrow face_with_one_eyebrow_raised
+😐	visage neutre	0.7	gêné neutre ni chaud froid pas drôle peu importe rester de marbre sans commentaires rire visage expression émoticône neutral_face
+😑	visage sans expression	1	inexpressif mécontent neutre peu importe sans expression visage émoticône expressionless
+😶	visage sans bouche	1	muet ne rien dire neutre sans commentaires expression voix se taire secret silence sourdine émoticône no_mouth
+🫥	visage en pointillés	14	disparaître déprimé introverti invisible se cacher dotted_line_face
+😶‍🌫️	visage dans les nuages	13.1	brouillard dans les nuages distrait visage le face_in_clouds
+😏	visage avec un sourire malin	0.6	arrogant charmeur malin ricaner rusé sourire suffisant suspicieux séducteur visage avec un émoticône smirk
+😒	visage blasé	0.6	bizarre blasé fâché jaloux pas content peu importe visage qui s ennuie émoticône énervé unamused
+🙄	visage roulant des yeux	1	agacé excédé incrédulité roulement visage qui lève les yeux au ciel roule des émoticône face_with_rolling_eyes
+😬	visage grimaçant	1	dents grimace gêné rien sourire visage émoticône grimacing
+😮‍💨	visage expirant	13.1	chuchoter découragé déçu expiration exténué fatigué siffler souffler soulagement soupir sursaut face_exhaling
+🤥	visage de menteur	3	mensonge menteur pinocchio visage dont le nez s allonge émoticône lying_face
+🫨	visage secoué	15	choc fou omg ouah panique secoué surprenant tremblement de terre vibration étourdi shaking_face
+🙂‍↔️	tête secouée horizontalement	15.1	non secouer head_shaking_horizontally
+🙂‍↕️	tête secouée verticalement	15.1	hochement de tête oui head_shaking_vertically
+😌	visage soulagé	0.6	calme soulagement sérénité visage zen émoticône relieved
+😔	visage pensif	0.6	abattu déçu horrible mort pensif perdu triste visage émoticône pensive
+😪	visage endormi	0.6	fatigué larme pleurer sommeil triste visage émoticône sleepy
+🤤	visage qui bave	3	baver délicieux mmh visage émoticône drooling_face
+😴	visage somnolent	1	bonne nuit coucher dormir endormi fatigué sieste sommeil visage zzz émoticône sleeping
+😷	visage avec masque	0.6	bactéries dentiste docteur germes malade masque chirurgical médecin rhume émoticône mask
+🤒	visage avec thermomètre	1	indisposé malade thermomètre visage face_with_thermometer
+🤕	visage avec bandage autour de la tête	1	aïe bandage blessure bobo pansement tête avec un visage émoticône face_with_head_bandage
+🤢	visage nauséeux	3	dégoûtant malade nausée visage vert qui a la vomir écœuré émoticône nauseated_face
+🤮	visage qui vomit	5	gerbe gerber malade tête qui vomit vomi vomissure face_vomiting face_with_open_mouth_vomiting
+🤧	visage qui éternue	3	atchoum fièvre grippe malade mouchoir rhume se moucher à tes souhaits émoticône éternuement éternuer sneezing_face
+🥵	visage rouge et chaud	11	chaleur chaud coup de fièvre sue suer toute rouge transpiration trop visage tout hot_face
+🥶	visage bleu et froid	11	bleu froid gel gelure gelé glacial glacé glaçon visage ça caille cold_face
+🥴	visage éméché	11	bouche ondulée bourré bourrée dans les vapes hébété pas clair pompette rond saoul souler tête qui tourne woozy_face
+😵	visage étourdi	0.6	fatigué malade mort tournis visage avec le émoticône dizzy_face
+😵‍💫	visage aux yeux en spirales	13.1	confusion hagard malade nausée ouh la tête qui tourne étourdi face_with_spiral_eyes
+🤯	tête qui explose	5	choc choqué surpris surprise tête choquée exploding_head shocked_face_with_exploding_head
+🤠	visage avec chapeau de cowboy	3	chapeau cowboy visage face_with_cowboy_hat
+🥳	visage festif	11	anniversaire chapeau pointu célébration fête heureux hourra joyeux sifflet visage de youpi émoticône partying_face
+🥸	visage déguisé	13	déguisement espion faux nez grimer incognito lunettes moustache postiche smiley sourcils ébouriffés disguised_face
+😎	visage avec lunettes de soleil	1	cool lunettes de soleil posé tranquille sunglasses
+🤓	visage de geek	1	doué futé geek idiot intelligent lunettes personne premier de la classe ringard surdoué tronche nerd_face
+🧐	visage avec un monocle	5	classe collet monté fortune monocle riche tête avec vieux jeu face_with_monocle
+😕	visage confus	1	confus désolé ennuyé je ne sais pas triste visage émoticône confused
+🫤	visage avec bouche en diagonale	14	bof confus déçu euh frustration incertain sceptique face_with_diagonal_mouth
+😟	visage inquiet	1	anxieux inquiet préoccupé stressé surpris triste visage émoticône worried
+🙁	visage légèrement mécontent	1	mécontent triste visage émoticône slightly_frowning_face
+☹️	visage mécontent	0.7	malheureux mécontent triste visage émoticône white_frowning_face
+😮	visage avec bouche ouverte	1	bouche bée ouverte choqué incroyable omd oubli surpris visage avec la étonné émoticône épaté open_mouth
+😯	visage ébahi	1	incroyable omd sans voix stupeur stupéfait surpris visage à la bouche ouverte émoticône hushed
+😲	visage stupéfait	0.6	choc choqué impossible incroyable omd stupéfait visage émoticône étonné astonished
+😳	visage qui rougit	0.6	chaud comment gêné impressionné incroyable incrédule quoi rouge ébahi émoticône étonné flushed
+🥺	visage implorant	11	embarrassé excuse gros yeux pardon pitié supplication supplie s il te plaît de chiens battus pleading_face
+🥹	visage retenant ses larmes	14	admiration fierté gratitude larmes de joie pleurs retenir ses triste ému face_holding_back_tears
+😦	visage mécontent avec bouche ouverte	1	bouche déçu effrayé ouverte peur pris au dépourvu surpris visage avec émoticône frowning
+😧	visage angoissé	1	angoisse comment hein mécontent oubli peur quoi stressé surpris terrifié émoticône anguished
+😨	visage effrayé	0.6	anxieux apeuré blême effrayé inquiet peur terrifié visage émoticône fearful
+😰	visage anxieux avec goutte de sueur	0.6	aah bleu bouche bée effrayé froid mince nerveux peur bleue sueurs froides terrifié visage en sueur ouverte émoticône cold_sweat
+😥	visage triste mais soulagé	0.6	déçu ouf pfiou soulagé sueur triste visage mais émoticône disappointed_relieved
+😢	visage qui pleure	0.6	horrible larme larmes malheureux pleurer triste émoticône cry
+😭	visage qui pleure à chaudes larmes	0.6	larme larmes malheureux pleurer pleurs sangloter triste visage émoticône sob
+😱	visage qui hurle de peur	0.6	Munch choqué cri effrayé omd peur surpris terreur visage scream
+😖	visage déconcerté	0.6	confus déconcerté frustré fâché irrité triste visage yeux fermés émoticône confounded
+😣	visage persévérant	0.6	concentré mal de tête migraine persévérant visage émoticône persevere
+😞	visage déçu	0.6	abattu affreux découragé déçu malheureux tort triste visage émoticône disappointed
+😓	visage démoralisé avec goutte de sueur	0.6	froide mal de tête migraine mince ouf peur sueur triste visage et sueurs froides émoticône sweat
+😩	visage épuisé	0.6	faim fatigué mécontent non pleurer sommeil triste visage las échec émoticône épuisé weary
+😫	visage fatigué	0.6	contrarié fatigue mécontent triste visage émoticône tired_face
+🥱	visage bâillant	12	bâille bâiller dormir ennui fatigant fatigue sieste émoticône yawning_face
+😤	visage avec fumée sortant des narines	0.6	colère fâché mécontent triomphe victoire visage émoticône énervé triumph
+😡	visage boudeur	0.6	colère exaspéré furieux fâché mécontent rageur rouge de sourcils froncés émoticône énervé rage
+😠	visage en colère	0.6	colère exaspéré frustré fâché mécontent rageur sourcils froncés émoticône angry
+🤬	visage avec des symboles dans la bouche	5	censuré colère gros mots insulter insultes jurer juron tête avec des symboles sur la bouche face_with_symbols_on_mouth serious_face_with_symbols_covering_mouth
+😈	visage souriant avec des cornes	1	cornes fantastique fâché sourire visage émoticône smiling_imp
+👿	visage en colère avec des cornes	0.6	diable diablotin démon fantastique malicieux mauvais visage émoticône imp
+💀	crâne	0.6	corps dead fantastique je suis mort squelette tête de visage yolo skull
+☠️	tête de mort	1	crâne mort os tête skull_and_crossbones
+💩	tas de crotte	0.6	BD bande dessinée caca crotte dessin excrément odeur popo puer sentir mauvais visage hankey poop shit
+🤡	visage de clown	3	clown maquillage visage émoticône clown_face
+👹	ogre	0.6	créature effrayant fantastique japonais masque monstre japanese_ogre
+👺	monstre japonais	0.6	colère créature fantastique farfadet japonais masque monstre méchant japanese_goblin
+👻	fantôme	0.6	Halloween blague bouh créature effrayant fantastique hanter monstre peur visage de fantôme ghost
+👽	alien	0.6	créature espace extraterrestre monstre ovni science fiction visage émoticône alien
+👾	monstre de l’espace	0.6	alien créature envahisseur espace extraterrestre fantastique jeu vidéo monstre ovni pixels space_invader
+🤖	robot	1	androïde automate machine monstre visage de robot robot_face
+😺	chat qui sourit	0.6	animal bouche ouverte chat sourire visage smiley_cat
+😸	chat qui sourit avec des yeux rieurs	0.6	animal chat avec un grand sourire visage yeux rieurs souriants smile_cat
+😹	chat qui pleure de joie	0.6	animal chat qui rit aux larmes joie lol mdr pleurer de rire joy_cat
+😻	chat souriant aux yeux en cœurs	0.6	amour amoureux chat souriant avec des coeurs dans les yeux cœur sourire heart_eyes_cat
+😼	chat avec sourire en coin	0.6	animal chat ironique narquois sourire en coin tête de visage smirk_cat
+😽	chat qui fait un bisou	0.6	animal baiser bise bisou chat qui embrasse fait une avec les yeux fermés embrasser tête de kissing_cat
+🙀	chat fatigué	0.6	animal chat fatigue inquiet oh surpris tête de avec la bouche ouverte visage scream_cat
+😿	chat qui pleure	0.6	animal chat larme pleurer triste tête de visage crying_cat_face
+😾	chat qui boude	0.6	animal bouder chat en colère désaccord ennui tête de visage pouting_cat
+🙈	singe ne rien voir	0.6	animal caché effrayé embarras geste gêne interdit ne pas voir non omd oubli peur rien vu entendu secret singe visage yeux see_no_evil
+🙉	singe ne rien entendre	0.6	animal geste interdit ne pas entendre non oreilles rien vu entendu secret singe sourd visage écouter hear_no_evil
+🙊	singe ne rien dire	0.6	animal bouche cousue chut geste interdit motus muet non parler se taire secret silence singe visage speak_no_evil
+💌	lettre d’amour	0.6	Saint Valentin amour cœur lettre love_letter
+💘	cœur et flèche	0.6	Cupidon amour coeur transpercé cœur flèche sentiment cupid
+💝	cœur avec ruban	0.6	Saint Valentin amour anniversaire cœur ruban sentiment gift_heart
+💖	cœur étincelant	0.6	amour cœur sentiment étincelles sparkling_heart
+💗	cœur grandissant	0.6	amour cœur battant qui bat pulsations sentiment heartpulse
+💓	cœur battant	0.6	amour cardio cœur qui bat pulsations sentiment heartbeat
+💞	cœurs qui tournent	0.6	amour anniversaire cœurs deux sentiment tourbillon revolving_hearts
+💕	deux cœurs	0.6	amour anniversaire cœurs deux roses petits rendez vous sentiment two_hearts
+💟	décoration avec cœur	0.6	amour cœur blanc décoré violet sentiment heart_decoration
+❣️	cœur point d’exclamation	1	amour cœur exclamation ponctuation heavy_heart_exclamation_mark_ornament
+💔	cœur brisé	0.6	amour cœur malheureux sentiment séparé triste broken_heart
+❤️‍🔥	cœur enflammé	13.1	amour désir feu passion heart_on_fire
+❤️‍🩹	cœur avec bandages	13.1	réconforter réparer soigner mending_heart
+❤️	cœur rouge	0.6	amour cœur sentiment heart
+🩷	cœur rose	15	143 adorable aimer amour cœur jtm mignon rose émotion pink_heart
+🧡	cœur orange	5	coeur orange orange_heart
+💛	cœur jaune	0.6	amour cœur sentiment yellow_heart
+💚	cœur vert	0.6	amour cœur sentiment vert green_heart
+💙	cœur bleu	0.6	amour cœur sentiment blue_heart
+🩵	cœur bleu clair	15	143 aimer amour bleu ciel clair cyan jtm mignon spécial émotion light_blue_heart
+💜	cœur violet	0.6	amour cœur sentiment violet purple_heart
+🤎	cœur marron	12	brun cœur marron brown_heart
+🖤	cœur noir	3	cœur noir black_heart
+🩶	cœur gris	15	143 amour ardoise argent argenté cœur gris jtm spécial émotion grey_heart
+🤍	cœur blanc	12	blanc cœur white_heart
+💋	trace de rouge à lèvres	0.6	baiser bise bisou bouche embrasser lèvres rendez vous rouge sexy kiss
+💯	cent points	0.6	100 cent score
+💢	symbole de colère	0.6	BD bande dessinée colère dessin furieux anger
+💥	explosion	0.6	BD bande dessinée bombe boum collision détonation étincelles boom
+💫	étourdissement	0.6	BD bande dessinée tournis voir des étoiles étincelles étoile filante dizzy
+💦	gouttes de sueur	0.6	BD bande dessinée eau effort entraînement gouttes sueur éclabousser éclaboussures sweat_drops
+💨	décamper	0.6	BD bande dessinée déguerpir détaler filer fumée nuage partir en courant pet vent vite dash
+🕳️	trou	0.7	trou hole
+💬	bulle de parole	0.6	BD SMS bande dessinée bulle dialogue message écrire speech_balloon
+👁️‍🗨️	œil dans une bulle de BD	2	BD bande dessinée bulle de témoin voir œil eye-in-speech-bubble
+🗨️	bulle de parole gauche	2	bulle à gauche dialogue left_speech_bubble
+🗯️	bulle colère droite	0.7	BD bande dessinée bulle colère crier droite hurler right_anger_bubble
+💭	bulle de pensée	1	BD bande dessinée bulle idée imaginer inventer invention penser pensée rêve rêver thought_balloon
+💤	endormi	0.6	BD bande dessinée bonne nuit dormir fatigué ronfler zzz
+👋	signe de la main	0.6	au revoir bonjour bye coucou hello il y a quelqu un main qui salue salut signe à bientôt plus tard wave
+🤚	dos de main levée	3	levée main raised_back_of_hand
+🖐️	main levée doigts écartés	0.7	doigts main paume stop raised_hand_with_fingers_splayed
+✋	main levée	0.6	feuille main paume de la stop tope là hand raised_hand
+🖖	salut vulcain	1	Spock Star Trek doigts main vulcain spock-hand
+🫱	main vers la droite	14	droite serrer la main tenir vers rightwards_hand
+🫲	main vers la gauche	14	gauche serrer la main tenir vers leftwards_hand
+🫳	main paume vers le bas	14	chasser choisir faire partir laisser tomber ouste rejeter palm_down_hand
+🫴	main paume vers le haut	14	appeler de la main attirer faire venir offre palm_up_hand
+🫷	main qui pousse vers la gauche	15	arrêter attendre bloquer gauche halte high five main pousser refuser stop tape m en cinq top là leftwards_pushing_hand
+🫸	main qui pousse vers la droite	15	arrêter attendre bloquer droite halte high five main pousser refuser stop tape m en cinq top là rightwards_pushing_hand
+👌	ok	0.6	OK compris d accord geste main nickel parfait super tout va bien ok_hand
+🤌	bout des doigts joints	13	agacement argumentation doigts geste interrogation main parler avec les mains patience silence pinched_fingers
+🤏	pouce et index rapprochés	12	petit petite quantité somme peu un à deux doigts pinching_hand
+✌️	V de la victoire	0.6	ciseaux doigts main paix et amour peace and love victoire v
+🤞	doigts croisés	3	bonne chance croisés doigts main crossed_fingers hand_with_index_and_middle_fingers_crossed
+🫰	main avec index et pouce croisés	14	amour argent cher claquer des doigts cœur hand_with_index_finger_and_thumb_crossed
+🤟	signe je t’aime	5	ILY amour geste pour je t aime main trois doigts i_love_you_hand_sign
+🤘	cornes avec les doigts	1	cornes du diable doigts main rock n roll yeah the_horns sign_of_the_horns
+🤙	signe appel téléphonique avec les doigts	3	appel main signe téléphone call_me_hand
+👈	main avec index pointant à gauche	0.6	doigt gauche index pointé vers la main point_left
+👉	main avec index pointant à droite	0.6	doigt droite index pointé vers la main point_right
+👆	main avec index pointant vers le haut	0.6	doigt haut index vers le main montrer point_up_2
+🖕	doigt d’honneur	1	doigt main majeur middle_finger reversed_hand_with_middle_finger_extended
+👇	main avec index pointant vers le bas	0.6	bas doigt index vers le main montrer point_down
+☝️	index pointant vers le haut	0.6	doigt haut index pointé vers le main moi point_up
+🫵	index pointant vers l’utilisateur	14	pointer toi index_pointing_at_the_viewer
+👍	pouce vers le haut	0.6	+1 OK bien compris d accord génial haut oui super thumbsup
+👎	pouce vers le bas	0.6	bas main mauvais non nul pouce baissé -1 thumbsdown
+✊	poing levé	0.6	main pierre poing serré solidarité fist
+👊	poing de face	0.6	absolument battre boum correct coup de poing d accord main mon pote serrer facepunch punch
+🤛	poing à gauche	3	fistbump gauche main poing left-facing_fist
+🤜	poing à droite	3	droite main poing right-facing_fist
+👏	applaudissements	0.6	bien joué bon travail bravo formidable félicitations geste mains qui applaudissent super clap
+🙌	mains levées	0.6	air geste hourra mains en l youpi raised_hands
+🫶	mains qui forment un cœur	14	amour cœur heart_hands
+👐	mains ouvertes	0.6	main mains écartées ouvert open_hands
+🤲	paume contre paume doigts vers le haut	5	espérer mains paumes des ensemble prier prière palms_up_together
+🤝	poignée de main	3	d accord main mains marché conclu poignée présentation rencontre serrer la handshake
+🙏	mains en prière	0.6	demander félicitations mains l une contre autre merci prier prière salut se taper dans la main s il te plaît vous tope là pray
+✍️	main qui écrit	0.7	main écrire writing_hand
+💅	vernis à ongles	0.6	cosmétiques manucure maquillage peu importe s ennuyer nail_care
+🤳	selfie	3	appareil photo téléphone selfie
+💪	biceps contracté	0.6	BD bande dessinée biceps bodybuilding contracté corps culturisme entraînement exercice force haltérophilie muscle muscles soulever
+🦾	bras mécanique	12	accessibilité bras robot handicap prothèse de mechanical_arm
+🦿	jambe mécanique	12	accessibilité handicap jambe artificielle robot prothèse de mechanical_leg
+🦵	jambe	11	coup de pied cuisse genou fléchi genoux membre leg
+🦶	pied	11	cheville coup de pied pas lourd foot
+👂	oreille	0.6	corps entendre ouïe son écouter ear
+🦻	oreille appareillée	12	accessibilité handicap malentendant prothèse auditive sonotone sourd surdité ear_with_hearing_aid
+👃	nez	0.6	corps narines odeur sentir nose
+🧠	cerveau	5	intelligent intelligente brain
+🫀	cœur	13	anatomie battement de coeur battements cardiologie organe pouls pulsation anatomical_heart
+🫁	poumons	13	anatomie expiration inspiration organe respiration respirer souffle lungs
+🦷	dent	11	carie dentiste émail diamant tooth
+🦴	os	11	chien halloween squelette bone
+👀	yeux	0.6	chercher corps coup d œil regarder visage voir eyes
+👁️	œil	0.7	corps eye
+👅	langue	0.6	corps lécher tongue
+👄	bouche	0.6	baiser beauté bise bisou corps embrasser lèvres rouge à lips
+🫦	lèvres qui se mordent	14	anxieux flirt inquiet lèvre mordue mal à l aise nerveux biting_lip
+👶	bébé	0.6	enceinte enfant nouveau né petit émoticône baby
+🧒	enfant	5	genre neutre jeune non genré child
+👦	garçon	0.6	enfant jeune personne émoticône boy
+👧	fille	0.6	couettes enfant grands yeux jeune nattes personne petite fille tresses vierge visage zodiaque émoticône girl
+🧑	adulte	5	genre neutre non genré adult
+👱	personne blonde	0.6	blond cheveux garçon homme humain tête visage person_with_blond_hair
+👨	homme	0.6	ami garçon personne petit pote man
+🧔	personne barbue	5	barbe barbu personne avec une bearded_person
+🧔‍♂️	homme barbu	13.1	barbe man_with_beard
+🧔‍♀️	femme barbue	13.1	barbe woman_with_beard
+👨‍🦰	homme : cheveux roux	11	ami cheveux roux garçon homme personne petit pote red_haired_man
+👨‍🦱	homme : cheveux bouclés	11	ami cheveux bouclés garçon homme personne petit pote curly_haired_man
+👨‍🦳	homme : cheveux blancs	11	ami cheveux blancs garçon homme personne petit pote white_haired_man
+👨‍🦲	homme : chauve	11	ami chauve garçon homme personne petit pote bald_man
+👩	femme	0.6	blonde coupe de cheveux personne woman
+👩‍🦰	femme : cheveux roux	11	blonde cheveux roux coupe de femme personne red_haired_woman
+🧑‍🦰	adulte : cheveux roux	12.1	adulte cheveux roux genre neutre non genré red_haired_person
+👩‍🦱	femme : cheveux bouclés	11	blonde cheveux bouclés coupe de femme personne curly_haired_woman
+🧑‍🦱	adulte : cheveux bouclés	12.1	adulte cheveux bouclés genre neutre non genré curly_haired_person
+👩‍🦳	femme : cheveux blancs	11	blonde cheveux blancs coupe de femme personne white_haired_woman
+🧑‍🦳	adulte : cheveux blancs	12.1	adulte cheveux blancs genre neutre non genré white_haired_person
+👩‍🦲	femme : chauve	11	blonde chauve coupe de cheveux femme personne bald_woman
+🧑‍🦲	adulte : chauve	12.1	adulte chauve genre neutre non genré bald_person
+👱‍♀️	femme blonde	4	blonde cheveux femme personne blond-haired-woman
+👱‍♂️	homme blond	4	blond cheveux blond-haired-man
+🧓	personne âgée	5	adulte genre neutre non genré âgé older_adult
+👴	homme âgé	0.6	chauve grand père homme papi personne âgée sage vieux monsieur âgé émoticône older_man
+👵	femme âgée	0.6	blonde dame femme grand mère mamie personne sage âgée émoticône older_woman
+🙍	personne fronçant les sourcils	0.6	contrariée déçue embêtée femme froncer geste gênée mécontente pas contente personne sourcils triste person_frowning
+🙍‍♂️	homme fronçant les sourcils	4	froncement geste homme mécontent renfrogné man-frowning
+🙍‍♀️	femme fronçant les sourcils	4	femme froncement geste woman-frowning
+🙎	personne qui boude	0.6	bouder déçue expression faire la tête femme froncer les sourcils fâchée geste inquiète moue personne énervée person_with_pouting_face
+🙎‍♂️	homme qui boude	4	boude bouder faire la moue geste homme man-pouting
+🙎‍♀️	femme qui boude	4	boude femme geste woman-pouting
+🙅	personne faisant un geste d’interdiction	0.6	aucune chance bloquer femme geste impossible interdit main niet non pas possible stop no_good
+🙅‍♂️	homme faisant un geste d’interdiction	4	geste homme interdit main non man-gesturing-no
+🙅‍♀️	femme faisant un geste d’interdiction	4	femme geste interdit main woman-gesturing-no
+🙆	personne faisant un geste d’acceptation	0.6	OK danser d accord exercice femme geste grandir lever les bras main personne ok_woman
+🙆‍♂️	homme faisant un geste d’acceptation	4	d accord geste homme faisant un main ok man-gesturing-ok
+🙆‍♀️	femme faisant un geste d’acceptation	4	femme geste d accord main ok woman-gesturing-ok
+💁	personne paume vers le haut	0.6	aide diva femme information insouciante main personne peu importe potins prétentieuse sarcastique sophistiqué information_desk_person
+💁‍♂️	homme paume vers le haut	4	aide apporter diva homme avec paume vers le haut informations insolent main peu importe potins sarcastique man-tipping-hand
+💁‍♀️	femme paume vers le haut	4	femme paume vers le haut woman-tipping-hand
+🙋	personne qui lève la main	0.6	compte sur moi content femme qui lève la main geste ici je sais levée participer présente raising_hand
+🙋‍♂️	homme qui lève la main	4	geste homme je sais main levée moi personne qui lève la répondre man-raising-hand
+🙋‍♀️	femme qui lève la main	4	femme geste main levée woman-raising-hand
+🧏	personne sourde	12	accessibilité entendre malentendant oreille sourd surdité deaf_person
+🧏‍♂️	homme sourd	12	accessibilité entendre malentendant oreille sourd deaf_man
+🧏‍♀️	femme sourde	12	accessibilité entendre malentendant oreille sourd deaf_woman
+🙇	personne qui s’incline	0.6	OK confus désolé excuses geste gronder incliné j ai compris pardon personne inclinée bow
+🙇‍♂️	homme qui s’incline	4	désolé geste homme incliné man-bowing
+🙇‍♀️	femme qui s’incline	4	désolée excuses femme qui se prosterne geste inclinée méditation méditer woman-bowing
+🤦	personne avec la paume sur le visage	3	drame exaspération femme avec paume sur visage geste incroyable incrédulité j en peux plus main pas possible de personne face_palm
+🤦‍♂️	homme avec la paume sur le visage	4	encore exaspération homme incroyable incrédulité main sur le visage oh non oubli paume personne man-facepalming
+🤦‍♀️	femme avec la paume sur le visage	4	encore exaspération femme incroyable incrédulité j y crois pas main sur le visage oh non oubli paume personne woman-facepalming
+🤷	personne qui hausse les épaules	3	aucune idée c est comme ça doute femme qui hausse les épaules haussement d ignorance indifférence je ne sais pas personne peut être que faire sait shrug
+🤷‍♂️	homme qui hausse les épaules	4	aucune idée doute haussement d épaules homme ignorance indifférence pas moi personne rien vu sais man-shrugging
+🤷‍♀️	femme qui hausse les épaules	4	aucune idée doute femme haussement d épaules ignorance indifférence je sais pas moi personne rien vu woman-shrugging
+🧑‍⚕️	professionnel de la santé (tous genres)	12.1	docteur infirmier médecin santé thérapeute health_worker
+👨‍⚕️	professionnel de la santé	4	docteur homme profession médicale infirmier médecin métier santé male-doctor
+👩‍⚕️	professionnelle de la santé	4	docteur docteure femme profession médicale infirmière médecin métier santé female-doctor
+🧑‍🎓	étudiant (tous genres)	12.1	diplôme étudiant étudiante student
+👨‍🎓	étudiant	4	diplômé homme male-student
+👩‍🎓	étudiante	4	diplômée femme female-student
+🧑‍🏫	personnel enseignant	12.1	enseignant enseignante formateur formatrice professeur teacher
+👨‍🏫	enseignant	4	homme instituteur instructeur métier professeur male-teacher
+👩‍🏫	enseignante	4	femme institutrice instructrice professeure female-teacher
+🧑‍⚖️	juge	12.1	balance judge
+👨‍⚖️	juge homme	4	balance homme juge justice métier male-judge
+👩‍⚖️	juge femme	4	balance femme juge justice métier female-judge
+🧑‍🌾	fermier (tous genres)	12.1	fermier fermière jardinier jardinière farmer
+👨‍🌾	fermier	4	agriculteur homme jardinier métier male-farmer
+👩‍🌾	fermière	4	agricultrice femme jardinière métier female-farmer
+🧑‍🍳	cuisinier (tous genres)	12.1	chef cuisinier cuisinière cook
+👨‍🍳	cuisinier	4	chef homme métier male-cook
+👩‍🍳	cuisinière	4	chef femme métier female-cook
+🧑‍🔧	mécanicien (tous genres)	12.1	artisan mécanicien mécanicienne plombier électricien électricienne mechanic
+👨‍🔧	mécanicien	4	homme mécanique métier ouvrier plombier électricien male-mechanic
+👩‍🔧	mécanicienne	4	femme mécanique métier ouvrière plombier électricienne female-mechanic
+🧑‍🏭	ouvrier (tous genres)	12.1	assemblage industrie ouvrier ouvrière usine factory_worker
+👨‍🏭	ouvrier	4	assemblage homme industrie montage métier usine male-factory-worker
+👩‍🏭	ouvrière	4	assemblage femme industrie montage métier usine female-factory-worker
+🧑‍💼	employé de bureau (tous genres)	12.1	affaires architecte bureau employé de employée office_worker
+👨‍💼	employé de bureau	4	affaires architecte bureau cadre directeur homme métier male-office-worker
+👩‍💼	employée de bureau	4	affaires architecte bureau cadre directrice femme métier female-office-worker
+🧑‍🔬	scientifique	12.1	chimiste scientist
+👨‍🔬	scientifique homme	4	biologiste chimiste homme ingénieur mathématicien métier physicien scientifique male-scientist
+👩‍🔬	scientifique femme	4	biologiste chimiste femme ingénieure mathématicienne métier physicienne scientifique female-scientist
+🧑‍💻	informaticien (tous genres)	12.1	développeur développeuse informaticien informaticienne logiciels technologie technologist
+👨‍💻	informaticien	4	codeur développeur homme inventeur logiciels métier technologie male-technologist
+👩‍💻	informaticienne	4	codeuse développeuse femme inventrice logiciels métier technologie female-technologist
+🧑‍🎤	chanteur (tous genres)	12.1	artiste chanteur chanteuse rock star singer
+👨‍🎤	chanteur	4	acteur artiste homme métier rock rockeur star male-singer
+👩‍🎤	chanteuse	4	actrice artiste femme métier rock rockeuse star female-singer
+🧑‍🎨	artiste	12.1	palette artist
+👨‍🎨	artiste homme	4	artiste homme métier palette peintre male-artist
+👩‍🎨	artiste femme	4	artiste femme métier palette peintre female-artist
+🧑‍✈️	pilote	12.1	avion pilot
+👨‍✈️	pilote homme	4	avion homme métier pilote male-pilot
+👩‍✈️	pilote femme	4	avion femme métier pilote female-pilot
+🧑‍🚀	astronaute	12.1	fusée astronaut
+👨‍🚀	astronaute homme	4	astronaute casque cosmonaute espace fusée homme métier spationaute male-astronaut
+👩‍🚀	astronaute femme	4	astronaute casque cosmonaute espace femme fusée métier spationaute female-astronaut
+🧑‍🚒	pompier	12.1	camion de pompiers firefighter
+👨‍🚒	pompier homme	4	camion de pompiers casque pompier homme métier male-firefighter
+👩‍🚒	pompier femme	4	camion de pompiers casque femme métier pompier female-firefighter
+👮	officier de police	0.6	autorité flic homme loi métier officier personne police policier tenue uniforme cop
+👮‍♂️	policier	4	flic homme officier police male-police-officer
+👮‍♀️	policière	4	autorité femme flic loi métier officier personne police tenue uniforme female-police-officer
+🕵️	détective	0.7	enquêteur espion homme sleuth_or_spy
+🕵️‍♂️	détective homme	4	détective enquêteur espion homme male-detective
+🕵️‍♀️	détective femme	4	détective enquêteuse enquêtrice espionne femme female-detective
+💂	garde	0.6	Buckingham Palace Londres casque garde homme guardsman
+💂‍♂️	garde homme	4	garde homme male-guard
+💂‍♀️	garde femme	4	Buckingham Palace Londres casque femme garde métier female-guard
+🥷	ninja	13	assassin combat furtif guerrier masqué personne sabre secret soldat ninja
+👷	personnel du bâtiment	0.6	BTP bâtiment casque chantier construction homme métier ouvrier personne réparer construction_worker
+👷‍♂️	ouvrier du bâtiment	4	bâtiment homme ouvrier male-construction-worker
+👷‍♀️	ouvrière du bâtiment	4	bâtiment casque de chantier femme métier ouvrier du ouvrière female-construction-worker
+🫅	personne avec une couronne	14	monarque noble royal royauté person_with_crown
+🤴	prince	3	couronne royal royauté prince
+👸	princesse	0.6	conte de fées couronne fantastique personne reine princess
+👳	personne en turban	0.6	homme avec turban oriental personne visage man_with_turban
+👳‍♂️	homme en turban	4	homme turban man-wearing-turban
+👳‍♀️	femme en turban	4	femme avec turban woman-wearing-turban
+👲	homme avec casquette chinoise	0.6	casquette mao chapeau homme man_with_gua_pi_mao
+🧕	femme avec foulard	5	bandana femme avec un voile foulard hijab mantilla tichel person_with_headscarf
+🤵	personne en smoking	3	homme marié personne mariée smoking élégant person_in_tuxedo
+🤵‍♂️	homme en smoking	13	homme smoking man_in_tuxedo
+🤵‍♀️	femme en smoking	13	femme smoking woman_in_tuxedo
+👰	personne mariée avec voile	0.6	mariage mariée avec voile bride_with_veil
+👰‍♂️	homme avec voile	13	homme voile man_with_veil
+👰‍♀️	femme avec voile	13	femme voile woman_with_veil
+🤰	femme enceinte	3	enceinte femme pregnant_woman
+🫃	homme enceint	14	enceinte grossesse homme personne trop mangé ventre pregnant_man
+🫄	personne enceinte	14	enceinte grossesse trop mangé ventre pregnant_person
+🤱	allaitement	5	bébé maman nourrice nourrir le sein soins breast-feeding
+👩‍🍼	femme allaitant un bébé	13	allaitement biberon bébé femme maman mère nounou nouveau né personne woman_feeding_baby
+👨‍🍼	homme allaitant un bébé	13	allaitement biberon bébé homme nouveau né papa personne père man_feeding_baby
+🧑‍🍼	personne allaitant un bébé	13	allaitement biberon bébé homme maman mère nounou nouveau né papa personne père person_feeding_baby
+👼	bébé ange	0.6	ailes ange auréole bébé fantastique visage église émoticône angel
+🎅	père Noël	0.6	Noël Santa Claus bonnet fêtes magie noël père tradition santa
+🤶	mère Noël	3	Noël Santa bonnet fêtes mère mrs_claus mother_christmas
+🧑‍🎄	santa	13	Noël Papa Père Saint Nicolas Santa joyeux noël personne mx_claus
+🦸	super-héros	11	bien cape force heroïne héros héroïne personnage sauver le monde super pouvoir superhéros superman vengeur voler superhero
+🦸‍♂️	super-héros homme	11	bien homme héros super pouvoir male_superhero
+🦸‍♀️	super-héroïne	11	bien femme héros héroïne super pouvoir female_superhero
+🦹	super-vilain	11	cape criminel diabolique déguisement mal mauvais méchant personnage super pouvoir vilain supervillain
+🦹‍♂️	super-vilain homme	11	criminel homme mal méchant super pouvoir male_supervillain
+🦹‍♀️	super-vilain femme	11	criminelle femme mal méchante super pouvoir female_supervillain
+🧙	mage	5	chapeau enchantement ensorceleur envoûtement jeu de rôle magicien personnage sorcier sorcière sortilège mage
+🧙‍♂️	mage homme	5	magicien sorcier male_mage
+🧙‍♀️	mage femme	5	ensorceleuse sorcière female_mage
+🧚	personnage féérique	5	Fée clochette Obéron Puck Titania ailes déguisement fée féerie magie voler fairy
+🧚‍♂️	féetaud	5	Obéron Puck male_fairy
+🧚‍♀️	fée	5	Titania female_fairy
+🧛	vampire	5	Dracula canines cape conte dents dracula déguisement halloween mort vivant personnage sang vampire
+🧛‍♂️	vampire homme	5	Dracula mort vivant male_vampire
+🧛‍♀️	vampire femme	5	morte vivante female_vampire
+🧜	créature aquatique	5	ariel folklore mer océan personnage petite sirène queue de poisson trident triton merperson
+🧜‍♂️	triton	5	Triton merman
+🧜‍♀️	sirène	5	sirène mermaid
+🧝	elfe	5	conte elf le seigneur des anneaux legolas magique oreilles personnage
+🧝‍♂️	elfe homme	5	magique male_elf
+🧝‍♀️	elfe femme	5	magique female_elf
+🧞	génie	5	aladin djinn homme génie lampe magique magie personnage souhait voeu vœu genie
+🧞‍♂️	génie homme	5	djinn male_genie
+🧞‍♀️	génie femme	5	djinn female_genie
+🧟	zombie	5	effrayant flippant halloween horreur mort vivant personnage peur zombie
+🧟‍♂️	zombie homme	5	mort vivant male_zombie
+🧟‍♀️	zombie femme	5	morte vivante female_zombie
+🧌	troll	14	conte de fées légende monstre mythe troller troll
+💆	personne qui se fait masser	0.6	détente femme qui se fait masser fermer les yeux massage relaxation repos salon thérapie tête visage zen
+💆‍♂️	homme qui se fait masser	4	apaiser homme qui se fait masser le visage mal de tête massage migraine relaxation salon tension man-getting-massage
+💆‍♀️	femme qui se fait masser	4	femme massage visage woman-getting-massage
+💇	personne qui se fait couper les cheveux	0.6	barbier beauté cheveux ciseaux coiffure coupe de couper femme qui se fait les personne salon style haircut
+💇‍♂️	homme qui se fait couper les cheveux	4	coiffeur coiffure coupe de cheveux couper les homme chez le salon man-getting-haircut
+💇‍♀️	femme qui se fait couper les cheveux	4	coiffure femme woman-getting-haircut
+🚶	personne qui marche	0.6	balade en route flâner homme marche marcher nonchalant personne piéton promenade se balader walking
+🚶‍♂️	homme qui marche	4	homme marche piéton man-walking
+🚶‍♀️	femme qui marche	4	femme marche marcher piétonne randonneuse woman-walking
+🚶‍➡️	personne qui marche : vers la droite	15.1	balade droite en route flâner homme la marche marcher nonchalant personne qui piéton promenade se balader vers person_walking_facing_right
+🚶‍♀️‍➡️	femme qui marche : vers la droite	15.1	droite femme qui marche la marcher piétonne randonneuse vers woman_walking_facing_right
+🚶‍♂️‍➡️	homme qui marche : vers la droite	15.1	droite homme qui marche la piéton vers man_walking_facing_right
+🧍	personne debout	12	debout standing_person
+🧍‍♂️	homme debout	12	debout homme man_standing
+🧍‍♀️	femme debout	12	debout femme woman_standing
+🧎	personne à genoux	12	prière religion à genoux kneeling_person
+🧎‍♂️	homme à genoux	12	homme à genoux man_kneeling
+🧎‍♀️	femme à genoux	12	femme à genoux woman_kneeling
+🧎‍➡️	personne à genoux : vers la droite	15.1	droite la personne à genoux prière religion vers person_kneeling_facing_right
+🧎‍♀️‍➡️	femme à genoux : vers la droite	15.1	droite femme à genoux la vers woman_kneeling_facing_right
+🧎‍♂️‍➡️	homme à genoux : vers la droite	15.1	droite homme à genoux la vers man_kneeling_facing_right
+🧑‍🦯	personne avec une canne blanche	12.1	accessibilité aveugle person_with_probing_cane
+🧑‍🦯‍➡️	personne avec une canne blanche : vers la droite	15.1	accessibilité aveugle droite la personne avec une canne blanche vers person_with_white_cane_facing_right
+👨‍🦯	homme avec canne blanche	12	accessibilité aveugle déficient visuel handicap homme malvoyant man_with_probing_cane
+👨‍🦯‍➡️	homme avec canne blanche : vers la droite	15.1	accessibilité aveugle droite déficient visuel handicap homme avec canne blanche la malvoyant vers man_with_white_cane_facing_right
+👩‍🦯	femme avec canne blanche	12	accessibilité aveugle déficiente visuelle femme handicap malvoyante woman_with_probing_cane
+👩‍🦯‍➡️	femme avec canne blanche : vers la droite	15.1	accessibilité aveugle droite déficiente visuelle femme avec canne blanche handicap la malvoyante vers woman_with_white_cane_facing_right
+🧑‍🦼	personne en fauteuil motorisé	12.1	accessibilité fauteuil roulant person_in_motorized_wheelchair
+🧑‍🦼‍➡️	personne en fauteuil motorisé : vers la droite	15.1	accessibilité droite fauteuil roulant la personne en motorisé vers person_in_motorized_wheelchair_facing_right
+👨‍🦼	homme en fauteuil motorisé	12	accessibilité fauteuil roulant handicap homme man_in_motorized_wheelchair
+👨‍🦼‍➡️	homme en fauteuil motorisé : vers la droite	15.1	accessibilité droite fauteuil roulant handicap homme en motorisé la vers man_in_motorized_wheelchair_facing_right
+👩‍🦼	femme en fauteuil motorisé	12	accessibilité fauteuil roulant femme handicap woman_in_motorized_wheelchair
+👩‍🦼‍➡️	femme en fauteuil motorisé : vers la droite	15.1	accessibilité droite fauteuil roulant femme en motorisé handicap la vers woman_in_motorized_wheelchair_facing_right
+🧑‍🦽	personne en fauteuil roulant manuel	12.1	accessibilité fauteuil roulant person_in_manual_wheelchair
+🧑‍🦽‍➡️	personne en fauteuil roulant manuel : vers la droite	15.1	accessibilité droite fauteuil roulant la personne en manuel vers person_in_manual_wheelchair_facing_right
+👨‍🦽	homme en fauteuil roulant manuel	12	accessibilité fauteuil roulant handicap homme man_in_manual_wheelchair
+👨‍🦽‍➡️	homme en fauteuil roulant manuel : vers la droite	15.1	accessibilité droite fauteuil roulant handicap homme en manuel la vers man_in_manual_wheelchair_facing_right
+👩‍🦽	femme en fauteuil roulant manuel	12	accessibilité fauteuil roulant femme handicap woman_in_manual_wheelchair
+👩‍🦽‍➡️	femme en fauteuil roulant manuel : vers la droite	15.1	accessibilité droite fauteuil roulant femme en manuel handicap la vers woman_in_manual_wheelchair_facing_right
+🏃	personne qui court	0.6	arriver coureur courir course à pied homme qui court jogging marathon marathonien pressé rapide sportif vite runner running
+🏃‍♂️	homme qui court	4	course à pied homme jogging marathon man-running
+🏃‍♀️	femme qui court	4	course à pied femme joggeuse jogging marathon running se dépêcher vite vitesse woman-running
+🏃‍➡️	personne qui court : vers la droite	15.1	arriver coureur courir course à pied droite homme qui court jogging la marathon marathonien personne pressé rapide sportif vers vite person_running_facing_right
+🏃‍♀️‍➡️	femme qui court : vers la droite	15.1	course à pied droite femme qui court joggeuse jogging la marathon running se dépêcher vers vite vitesse woman_running_facing_right
+🏃‍♂️‍➡️	homme qui court : vers la droite	15.1	course à pied droite homme qui court jogging la marathon vers man_running_facing_right
+💃	danseuse	0.6	danse femme qui flamenco fête rythme salsa sortir danser tango dancer
+🕺	danseur	3	danse femme flamenco fête homme qui rythme salsa man_dancing
+🕴️	homme d’affaires en lévitation	0.7	affaires costume homme man_in_business_suit_levitating
+👯	personnes avec des oreilles de lapin	0.6	amies bunny danseuse double déguisement femme femmes fille filles fête jumelles oreilles de lapin synchro dancers
+👯‍♂️	hommes avec des oreilles de lapin	4	amis danseur faire la fête homme oreilles de lapin men-with-bunny-ears-partying man-with-bunny-ears-partying
+👯‍♀️	femmes avec des oreilles de lapin	4	danseuse femme fête oreilles de lapin women-with-bunny-ears-partying woman-with-bunny-ears-partying
+🧖	personne au hammam	5	bien être chaud détente hammam personne dans un sauna relaxation spa vapeur person_in_steamy_room
+🧖‍♂️	homme au hammam	5	hammam sauna man_in_steamy_room
+🧖‍♀️	femme au hammam	5	hammam sauna woman_in_steamy_room
+🧗	personne qui grimpe	5	alpiniste escalader grimper grimpeur montagne personne qui escalade sport person_climbing
+🧗‍♂️	homme qui grimpe	5	alpiniste grimpeur man_climbing
+🧗‍♀️	femme qui grimpe	5	alpiniste grimpeuse woman_climbing
+🤺	escrimeur	3	escrime escrimeuse personne sport épée fencer
+🏇	course hippique	1	cheval course de chevaux jockey sport horse_racing
+⛷️	skieur	0.7	neige ski sport skier
+🏂	snowboardeur	0.6	homme neige ski snowboard sport snowboarder
+🏌️	joueur de golf	0.7	balle golf golfeur green homme personne pga pitch sport golfer
+🏌️‍♂️	golfeur	4	golf homme man-golfing
+🏌️‍♀️	golfeuse	4	femme golf practice sport woman-golfing
+🏄	personne faisant du surf	0.6	glisse homme mer océan personne plage planche sport surf vagues surfer
+🏄‍♂️	surfeur	4	homme surf man-surfing
+🏄‍♀️	surfeuse	4	femme mer océan plage sport surf vagues woman-surfing
+🚣	personne ramant dans une barque	1	barque bateau lac naviguer personne pêche ramer rameur rivière sport rowboat
+🚣‍♂️	rameur dans une barque	4	barque bateau homme man-rowing-boat
+🚣‍♀️	rameuse dans une barque	4	barque bateau femme lac navigation plaisance pêche ramer rivière sport woman-rowing-boat
+🏊	personne nageant	0.6	crawl eau exercice homme nage nageur natation personne piscine sport swimmer
+🏊‍♂️	nageur	4	homme nage man-swimming
+🏊‍♀️	nageuse	4	femme nage natation sport woman-swimming
+⛹️	personne avec ballon	0.7	athlétique ballon basket ball basketteur dribble joueur match personne rebond sport person_with_ball
+⛹️‍♂️	homme avec ballon	4	ballon homme man-bouncing-ball
+⛹️‍♀️	femme avec ballon	4	ballon basket ball basketteuse femme sport woman-bouncing-ball
+🏋️	haltérophile	0.7	bodybuilding entraînement force haltérophilie homme lever des poids muscles personne sport weight_lifter
+🏋️‍♂️	homme haltérophile	4	haltérophile homme man-lifting-weights
+🏋️‍♀️	femme haltérophile	4	entraînement exercice femme haltérophile sport woman-lifting-weights
+🚴	cycliste	1	course guidon homme personne pédaler rouler sport tour de france vélo bicyclist
+🚴‍♂️	cycliste homme	4	cyclisme cycliste homme vélo man-biking
+🚴‍♀️	cycliste femme	4	cyclisme cycliste femme sport vélo woman-biking
+🚵	personne en VTT	1	VTT coureur cyclisme grimper homme en montagne personne sport tour de France vélo mountain_bicyclist
+🚵‍♂️	homme en VTT	4	VTT cycliste homme vélo man-mountain-biking
+🚵‍♀️	femme en VTT	4	VTT VTTiste cycliste femme montagne sport vélo woman-mountain-biking
+🤸	personne faisant la roue	3	agilité athlète faire la roue femme faisant gymnaste gymnastique personne sport person_doing_cartwheel
+🤸‍♂️	homme faisant la roue	4	acrobatie content faire la roue garçon gymnastique homme personne souple sport man-cartwheeling
+🤸‍♀️	femme faisant la roue	4	acrobatie exercice faire la roue femme gymnaste gymnastique personne sport woman-cartwheeling
+🤼	personnes faisant de la lutte	3	bataille lutte lutteur lutteurs personnes sport wrestlers
+🤼‍♂️	lutteurs	4	athlètes bataille force hommes lutte personne personnes sport sur le ring man-wrestling
+🤼‍♀️	lutteuses	4	bataille combat duel femmes lutte lutteuse personne personnes sport woman-wrestling
+🤽	personne jouant au water-polo	3	ballon homme qui joue au water polo personne piscine sport water_polo
+🤽‍♂️	joueur de water-polo	4	ballon eau homme jeu match personne piscine sport water polo man-playing-water-polo
+🤽‍♀️	joueuse de water-polo	4	ballon femme nager personne piscine sport water polo woman-playing-water-polo
+🤾	personne jouant au handball	3	athlète ballon handball handballeur lancer personne sport
+🤾‍♂️	handballeur	4	handball homme sport man-playing-handball
+🤾‍♀️	handballeuse	4	athlète attaquante ballon femme handball personne sport tir woman-playing-handball
+🤹	personne qui jongle	3	artiste cirque gérer jongler jongleur multitâche juggling
+🤹‍♂️	jongleur	4	acrobatie artiste balles cirque homme jonglage multitâche personne man-juggling
+🤹‍♀️	jongleuse	4	femme jonglage multitâche woman-juggling
+🧘	personne dans la posture du lotus	5	détendu femme lotus méditation personne assise en position du relax relaxation tailleur yoga zen person_in_lotus_position
+🧘‍♂️	homme dans la posture du lotus	5	méditation position du lotus yoga man_in_lotus_position
+🧘‍♀️	femme dans la posture du lotus	5	méditation position du lotus yoga woman_in_lotus_position
+🛀	personne prenant un bain	0.6	baignoire bain personne qui prend un bath
+🛌	personne au lit	1	auberge bonne nuit coucher dodo dormir fatigué hôtel lit sieste sleeping_accommodation
+🧑‍🤝‍🧑	deux personnes se tenant la main	12	couple homosexuel gay main personne personnes se tenant par la poignée de tenir people_holding_hands
+👭	deux femmes se tenant la main	1	LGBT LGBTQ LGBTQIA amies amitié amoureuses couple deux femmes se donnant la main filles gay homosexuelles jumelles lesbiennes dans meilleures petite amie rendez vous sœurs two_women_holding_hands women_holding_hands
+👫	femme et homme se tenant la main	0.6	amis amoureux couple femme homme et se donnant la main dans petit ami petite amie rendez vous man_and_woman_holding_hands woman_and_man_holding_hands
+👬	deux hommes se tenant la main	1	Gémeaux LGBT amis amitié amoureux couple deux hommes se donnant la main fils frères gay homosexuels jumeaux dans meilleurs petit ami rendez vous zodiaque two_men_holding_hands men_holding_hands
+💏	bisou	0.6	amour anniversaire baiser couple femme homme couplekiss
+👩‍❤️‍💋‍👨	bisou : femme et homme	2	amour anniversaire baiser bisou couple femme homme woman-kiss-man
+👨‍❤️‍💋‍👨	bisou : homme et homme	2	amour anniversaire baiser bisou couple femme homme man-kiss-man
+👩‍❤️‍💋‍👩	bisou : femme et femme	2	amour anniversaire baiser bisou couple femme homme woman-kiss-woman
+💑	couple avec cœur	0.6	amour anniversaire couple cœur femme homme rendez vous couple_with_heart
+👩‍❤️‍👨	couple avec cœur : femme et homme	2	amour anniversaire couple avec cœur femme homme rendez vous woman-heart-man
+👨‍❤️‍👨	couple avec cœur : homme et homme	2	amour anniversaire couple avec cœur femme homme rendez vous man-heart-man
+👩‍❤️‍👩	couple avec cœur : femme et femme	2	amour anniversaire couple avec cœur femme homme rendez vous woman-heart-woman
+👨‍👩‍👦	famille : homme, femme et garçon	2	enfant famille avec un père une mère et fils femme garçon homme man-woman-boy
+👨‍👩‍👧	famille : homme, femme et fille	2	enfant famille avec un père une mère et fils femme fille garçon homme man-woman-girl
+👨‍👩‍👧‍👦	famille : homme, femme, fille et garçon	2	enfant famille avec un père une mère et fils femme fille garçon homme man-woman-girl-boy
+👨‍👩‍👦‍👦	famille : homme, femme, garçon et garçon	2	enfant famille avec un père une mère et fils femme garçon homme man-woman-boy-boy
+👨‍👩‍👧‍👧	famille : homme, femme, fille et fille	2	enfant famille avec un père une mère et fils femme fille garçon homme man-woman-girl-girl
+👨‍👨‍👦	famille : homme, homme et garçon	2	enfant famille avec un père une mère et fils femme garçon homme man-man-boy
+👨‍👨‍👧	famille : homme, homme et fille	2	enfant famille avec un père une mère et fils femme fille garçon homme man-man-girl
+👨‍👨‍👧‍👦	famille : homme, homme, fille et garçon	2	enfant famille avec un père une mère et fils femme fille garçon homme man-man-girl-boy
+👨‍👨‍👦‍👦	famille : homme, homme, garçon et garçon	2	enfant famille avec un père une mère et fils femme garçon homme man-man-boy-boy
+👨‍👨‍👧‍👧	famille : homme, homme, fille et fille	2	enfant famille avec un père une mère et fils femme fille garçon homme man-man-girl-girl
+👩‍👩‍👦	famille : femme, femme et garçon	2	enfant famille avec un père une mère et fils femme garçon homme woman-woman-boy
+👩‍👩‍👧	famille : femme, femme et fille	2	enfant famille avec un père une mère et fils femme fille garçon homme woman-woman-girl
+👩‍👩‍👧‍👦	famille : femme, femme, fille et garçon	2	enfant famille avec un père une mère et fils femme fille garçon homme woman-woman-girl-boy
+👩‍👩‍👦‍👦	famille : femme, femme, garçon et garçon	2	enfant famille avec un père une mère et fils femme garçon homme woman-woman-boy-boy
+👩‍👩‍👧‍👧	famille : femme, femme, fille et fille	2	enfant famille avec un père une mère et fils femme fille garçon homme woman-woman-girl-girl
+👨‍👦	famille : homme et garçon	4	enfant famille avec un père une mère et fils femme garçon homme man-boy
+👨‍👦‍👦	famille : homme, garçon et garçon	4	enfant famille avec un père une mère et fils femme garçon homme man-boy-boy
+👨‍👧	famille : homme et fille	4	enfant famille avec un père une mère et fils femme fille garçon homme man-girl
+👨‍👧‍👦	famille : homme, fille et garçon	4	enfant famille avec un père une mère et fils femme fille garçon homme man-girl-boy
+👨‍👧‍👧	famille : homme, fille et fille	4	enfant famille avec un père une mère et fils femme fille garçon homme man-girl-girl
+👩‍👦	famille : femme et garçon	4	enfant famille avec un père une mère et fils femme garçon homme woman-boy
+👩‍👦‍👦	famille : femme, garçon et garçon	4	enfant famille avec un père une mère et fils femme garçon homme woman-boy-boy
+👩‍👧	famille : femme et fille	4	enfant famille avec un père une mère et fils femme fille garçon homme woman-girl
+👩‍👧‍👦	famille : femme, fille et garçon	4	enfant famille avec un père une mère et fils femme fille garçon homme woman-girl-boy
+👩‍👧‍👧	famille : femme, fille et fille	4	enfant famille avec un père une mère et fils femme fille garçon homme woman-girl-girl
+🗣️	tête qui parle	0.7	parler silhouette speaking_head_in_silhouette
+👤	silhouette de buste	0.6	buste mystère ombre bust_in_silhouette
+👥	silhouettes de bustes	1	amis bff bustes gens meilleur ami meilleure amie meilleures amies meilleurs personnes silhouettes tout le monde busts_in_silhouette
+🫂	étreinte	13	accolade amitié au revoir bonjour câlin embrassades gratitude merci personne people_hugging
+👪	famille	0.6	enfant famille avec un père une mère et fils femme garçon homme family
+🧑‍🧑‍🧒	famille : adulte, adulte, enfant	15.1	adulte enfant famille family_adult_adult_child
+🧑‍🧑‍🧒‍🧒	famille : adulte, adulte, enfant, enfant	15.1	adulte enfant famille family_adult_adult_child_child
+🧑‍🧒	famille : adulte, enfant	15.1	enfant famille adulte monoparentale family_adult_child
+🧑‍🧒‍🧒	famille : adulte, enfant, enfant	15.1	enfant famille adulte monoparentale family_adult_child_child
+👣	traces de pas	0.6	empreintes pied pieds nus footprints
+🐵	tête de singe	0.6	Georges le petit curieux animal singe sourire visage monkey_face
+🐒	singe	0.6	animal primate monkey
+🦍	gorille	3	animal primate gorilla
+🦧	orang-outan	12	animal primate singe orangutan
+🐶	tête de chien	0.6	animal domestique chien chiot visage dog
+🐕	chien	0.7	aboyer animal domestique dog2
+🦮	chien guide	12	accessibilité animal aveugle guide malvoyant non voyant guide_dog
+🐕‍🦺	chien d’assistance	12	accessibilité aide animal assistance chien guide handicap service_dog
+🐩	caniche	0.6	animal chien poodle
+🐺	loup	0.6	animal louve tête de loup wolf
+🦊	renard	3	animal nature tête visage fox_face
+🦝	raton laveur	11	animal curieux sournois raccoon
+🐱	tête de chat	0.6	animal chat chaton miaou minou cat
+🐈	chat	0.7	animal domestique chaton miaou miauler cat2
+🐈‍⬛	chat noir	13	animal chat chaton félin halloween malchanceux matou miaou noir superstition black_cat
+🦁	tête de lion	1	animal astrologie crinière fort horoscope lion roi rugissement safari savane visage zodiaque lion_face
+🐯	tête de tigre	0.6	animal félin prédateur tigre visage tiger
+🐅	tigre	1	animal félin prédateur tigresse zoo tiger2
+🐆	léopard	1	animal félin prédateur zoo leopard
+🐴	tête de cheval	0.6	animal cheval dressage ferme jument équitation horse
+🫎	élan	15	animal bois cervidé mammifère orignal ramure moose
+🫏	âne	15	animal bourricot mammifère mule têtu donkey
+🐎	cheval	0.6	animal course hippique hippodrome tiercé racehorse
+🦄	licorne	1	animal licrone tête de licorne unicorn_face
+🦓	zèbre	5	animal noir et blanc rayure rayures zébrure zebra_face
+🦌	cerf	3	animal bois deer
+🦬	bison	13	animal buffle cornes herbivore nature troupeau bison
+🐮	tête de vache	0.6	animal lait meuh vache visage cow
+🐂	bœuf	1	animal astrologie ferme horoscope taureau zodiaque ox
+🐃	buffle	1	animal corne zoo water_buffalo
+🐄	vache	1	animal ferme lait meuh cow2
+🐷	tête de cochon	0.6	animal cochon ferme porc visage pig
+🐖	cochon	1	animal ferme gros jambon porc truie pig2
+🐗	sanglier	0.6	Game of Thrones animal boar
+🐽	groin	0.6	animal cochon ferme flair museau porc sentir tête de pig_nose
+🐏	bélier	1	animal astrologie corne ferme horoscope mouton zodiaque ram
+🐑	mouton	0.6	animal brebis bêler doux ferme laine lait sheep
+🐐	chèvre	1	Capricorne animal astrologie ferme fromage horoscope lait zodiaque goat
+🐪	dromadaire	1	animal bosse désert une dromedary_camel
+🐫	chameau	0.6	animal bosse chameau à deux bosses désert camel
+🦙	lama	11	alpaca alpaga animal guanaco laine llama pérou vicuña vigogne
+🦒	girafe	5	animal cou taches giraffe_face
+🐘	éléphant	0.6	animal pachyderme trompe elephant
+🦣	mammouth	13	animal défenses extinction grand géant laineux mammoth
+🦏	rhinocéros	3	animal corne rhinoceros
+🦛	hippopotame	11	animal hippo hippopotamus
+🐭	tête de souris	0.6	animal souris visage mouse
+🐁	souris	1	animal mouse2
+🐀	rat	1	animal rat
+🐹	hamster	0.6	animal domestique tête de hamster visage
+🐰	tête de lapin	0.6	animal domestique dents lapin rabbit
+🐇	lapin	1	animal domestique rabbit2
+🐿️	écureuil	0.7	animal noisettes chipmunk
+🦫	castor	13	animal barrage dents rongeur beaver
+🦔	hérisson	5	animal piquant porc épic épines épineux hedgehog
+🦇	chauve-souris	3	animal vampire bat
+🐻	ours	0.6	animal miel nounours ours brun teddy tête visage bear
+🐻‍❄️	ours polaire	13	arctique blanc ours polar_bear
+🐨	koala	0.6	Australie animal koala
+🐼	panda	0.6	animal tête de panda visage panda_face
+🦥	paresseux	12	animal aï endormi lent sloth
+🦦	loutre	12	animal joueur mignon pêcheur otter
+🦨	mouffette	12	animal odeur puer putois skunk
+🦘	kangourou	11	austalie joey kangoo marsupial marsupiaux saut kangaroo
+🦡	blaireau	11	animal ratel badger
+🐾	empreintes d’animaux	0.6	empreintes de pattes feet paw_prints
+🦃	dindon	1	action de grâces animal dinde oiseau thanksgiving volaille turkey
+🐔	poule	0.6	animal coq ferme oiseau poulet volaille chicken
+🐓	coq	1	animal oiseau volaille rooster
+🐣	poussin qui éclôt	0.6	animal bébé naissance naître nouveau né oiseau poussin éclosion œuf hatching_chick
+🐤	poussin	0.6	animal oiseau tête de poussin baby_chick
+🐥	poussin de face	0.6	animal bébé nouveau né oiseau poussin hatched_chick
+🐦	oiseau	0.6	animal ornithologie bird
+🐧	pingouin	0.6	Antarctique animal banquise manchot oiseau penguin
+🕊️	colombe	0.7	animal oiseau paix rameau voler dove_of_peace
+🦅	aigle	3	animal oiseau rapace eagle
+🦆	canard	3	animal coin oiseau duck
+🦢	cygne	11	animal jeune cygne oiseau vilain petit canard swan
+🦉	chouette	3	animal hibou oiseau sage owl
+🦤	dodo	13	Dronte Maurice animal espèce éteinte extinction grand oiseau dodo
+🪶	plume	13	léger oiseau plumage voler écrire écrivain feather
+🦩	flamant	12	animal oiseau rose tropical flamingo
+🦚	paon	11	animal bel oiseau coloré fier fière paonne prétentieux peacock
+🦜	perroquet	11	animal oiseau parle pirate répète parrot
+🪽	aile	15	angélique aviation céleste mythologie oiseau s envoler élever voler wing
+🐦‍⬛	oiseau noir	15	animal bec corbeau corneille corvidé croasser merle noir oiseau black_bird
+🪿	oie	15	animal bête cacarder canard jars oiseau troupeau volaille volée goose
+🐦‍🔥	phénix	15.1	ailes cendres feu gloire immortel mythologie oiseau renaissance renaître revivre transformation phoenix
+🐸	grenouille	0.6	animal crapaud tête de grenouille frog
+🐊	crocodile	1	alligator animal caïman reptile zoo crocodile
+🐢	tortue	0.6	animal carapace lentement reptile turtle
+🦎	lézard	3	animal reptile lizard
+🐍	serpent	0.6	animal reptile serpent à sonnette venin snake
+🐲	tête de dragon	0.6	animal dragon mythe tradition dragon_face
+🐉	dragon	1	Chine Game of Thrones animal chinois mythe tradition dragon
+🦕	sauropode	5	animal brachiosaure brontosaure dinosaure diplodocus sauropod
+🦖	T-Rex	5	T rex Tyrannosaurus Rex animal dinosaure tyrannosaure t-rex
+🐳	baleine soufflant par son évent	0.6	animal baleine avec évent mer océan plage souffle whale
+🐋	baleine	1	animal mer océan plage whale2
+🐬	dauphin	0.6	Flipper animal mer océan plage dolphin flipper
+🦭	phoque	13	animal lion de mer océan otarie seal
+🐟	poisson	0.6	Poissons alimentation animal astrologie horoscope manger nourriture poissons repas zodiaque fish
+🐠	poisson tropical	0.6	animal poisson tropical_fish
+🐡	poisson-lune	0.6	animal poisson blowfish
+🦈	requin	3	Dents de la mer animal poisson shark
+🐙	pieuvre	0.6	animal créature mer mollusque océan poulpe octopus
+🐚	coquille en spirale	0.6	animal conque coquillage coquille mer plage spirale shell
+🪸	corail	14	océan réchauffement climatique récif coral
+🪼	méduse	15	animal aquarium aïe brûlure gélatineux invertébré marin mer mou océan piqûre plancton tentacules vie marine jellyfish
+🦀	crabe	1	Cancer animal astrologie horoscope mer pinces plage zodiaque crab
+🦞	homard	11	animal bisque fruit de mer fruits pinces lobster
+🦐	crevette	3	aliment crustacé fruits de mer nourriture shrimp
+🦑	calamar	3	aliment animal encornet mollusque nourriture squid
+🦪	huître	12	coquillage coquille mollusque perle oyster
+🐌	escargot	0.6	animal jardin lentement nature snail
+🦋	papillon	3	animal insecte mignon printemps butterfly
+🐛	chenille	0.6	animal insecte jardin bug
+🐜	fourmi	0.6	animal insecte jardin ant
+🐝	abeille	0.6	animal bourdon guêpe insecte miel nature printemps bee honeybee
+🪲	scarabée	13	animal insecte beetle
+🐞	coccinelle	0.6	animal bête insecte jardin nature ladybug lady_beetle
+🦗	criquet	5	animal insecte sauterelle cricket
+🪳	cafard	13	animal blatte coquerelle insecte nuisible cockroach
+🕷️	araignée	0.7	animal insecte spider
+🕸️	toile d’araignée	0.7	araignée toile spider_web
+🦂	scorpion	1	animal astrologie désert horoscope zodiaque scorpion
+🦟	moustique	11	fièvre infection insecte maladie malaria piqûre virus mosquito
+🪰	mouche	13	animal asticot insecte maladie nuisible pourrissement puanteur putréfaction tsé fly
+🪱	lombric	13	animal annélide insecte parasite ver de terre worm
+🦠	microbe	11	amibe bactérie biologie microorganisme phagocytose pseudopode science virus microbe
+💐	bouquet	0.6	amoureux anniversaire fleur fleurs plante rendez vous roses bouquet
+🌸	fleur de cerisier	0.6	bourgeon fleur plante printemps cherry_blossom
+💮	fleur blanche	0.6	fleur white_flower
+🪷	lotus	14	beauté bouddhisme calme fleur hindouisme pureté sérénité lotus
+🏵️	rosette	0.7	plante rosette
+🌹	rose	0.6	Saint Valentin amour beauté fleur plante rouge rose
+🥀	fleur fanée	3	fanée fleur mort rose wilted_flower
+🌺	hibiscus	0.6	fleur plante hibiscus
+🌻	tournesol	0.6	champs fleur plante soleil sunflower
+🌼	bourgeon	0.6	bouton d or dent de lion fleur pissenlit plante printemps blossom
+🌷	tulipe	0.6	bourgeon fleur plante printemps tulip
+🪻	jacinthe	15	fleur fleurir indigo lavande lilas lupin mauve muflier plante printemps violet hyacinth
+🌱	jeune pousse	0.6	germe jeune plant plante plantule pousser printemps semis seedling
+🪴	plante en pot	13	décoration ennuyeux faire pousser intérieur nature plante prendre soin potted_plant
+🌲	conifère	1	arbre feuilles persistantes forêt pin plante sapin de Noël evergreen_tree
+🌳	arbre à feuilles caduques	1	arbre feuilles caduques feuillu forêt nature plante deciduous_tree
+🌴	palmier	0.6	arbre cocotier plage plante tropical tropiques palm_tree
+🌵	cactus	0.6	désert nature piquant plante sécheresse épines cactus
+🌾	plant de riz	0.6	grain plante riz ear_of_rice
+🌿	feuille	0.6	arbre feuilles plante herb
+☘️	trèfle	1	Irlande plante shamrock
+🍀	trèfle à quatre feuilles	0.6	4 Irlande chance feuilles plante porte bonheur quatre trèfle four_leaf_clover
+🍁	feuille d’érable	0.6	automne feuille morte tomber érable maple_leaf
+🍂	feuille morte	0.6	automne feuille feuilles mortes tomber fallen_leaf
+🍃	feuille virevoltante	0.6	bourrasque feuille souffle tourbillon de feuilles vent virevolter leaves
+🪹	nid vide	14	branches faire son nid maison empty_nest
+🪺	nid avec œufs	14	branches faire son nid oiseau nest_with_eggs
+🍄	champignon	0.6	Mario champignon vénéneux plante mushroom
+🍇	raisin	0.6	fruit nourriture grapes
+🍈	melon	0.6	fruit melon
+🍉	pastèque	0.6	fruit watermelon
+🍊	mandarine	0.6	agrume clémentine fruit nourriture orange vitamine C tangerine
+🍋	citron	1	acide agrume fruit nourriture zeste lemon
+🍋‍🟩	citron vert	15.1	acide agrume citron fruit lime mojito tropical vert zeste
+🍌	banane	0.6	fruit nourriture potassium banana
+🍍	ananas	0.6	fruit nourriture tropical pineapple
+🥭	mangue	11	fruit nourriture tropical tropique mango
+🍎	pomme rouge	0.6	fruit nourriture pomme apple
+🍏	pomme verte	0.6	fruit nourriture pomme green_apple
+🍐	poire	1	fruit nourriture pear
+🍑	pêche	0.6	fruit nourriture peach
+🍒	cerises	0.6	cerise fruit nourriture cherries
+🍓	fraise	0.6	fruit nourriture strawberry
+🫐	myrtilles	13	airelles baies bleu bleuets fruit nourriture violet blueberries
+🥝	kiwi	3	fruit nourriture kiwifruit
+🍅	tomate	0.6	fruit légume nourriture plante tomato
+🫒	olive	13	aliment apéritif apéro nourriture olivier rameau olive
+🥥	noix de coco	5	coco fruit nourriture palmier piña colada coconut
+🥑	avocat	3	fruit nourriture avocado
+🍆	aubergine	0.6	légume nourriture eggplant
+🥔	pomme de terre	3	légume nourriture patate purée potato
+🥕	carotte	3	légume nourriture carrot
+🌽	épi de maïs	0.6	ferme maïs nourriture épi corn
+🌶️	piment rouge	0.7	nourriture piment piquant hot_pepper
+🫑	poivron	13	légume piment poivron rouge vert bell_pepper
+🥒	concombre	3	cornichon légume nourriture cucumber
+🥬	légume à feuilles vertes	11	bok choy chou chinois frisé pommé kale laitue salade leafy_green
+🥦	brocoli	5	broccoli chou sauvage légume
+🧄	ail	12	aromate assaisonnement condiment légume vampire garlic
+🧅	oignon	12	assaisonnement condiment légume ognon onion
+🥜	cacahuètes	3	arachide cacahuète noisette nourriture peanuts
+🫘	haricots	14	haricot rouge légume légumineuse nourriture petit rognon beans
+🌰	châtaigne	0.6	marron nourriture plante chestnut
+🫚	racine de gingembre	15	bière gingembre naturel racine santé épice ginger_root
+🫛	cosse de petits pois	15	cosse edamame fève haricot légume légumineuse pois soja pea_pod
+🍄‍🟫	champignon marron	15.1	automne brun champignon cèpe fongus marron nature nourriture brown_mushroom
+🍞	pain	0.6	miche nourriture pain de mie bread
+🥐	croissant	3	nourriture pain petit déjeuner viennoiserie croissant
+🥖	baguette	3	nourriture pain baguette_bread
+🫓	galette	13	arepa gordita lavash naan nourriture pain plat pita flatbread
+🥨	bretzel	5	nourriture torsade pretzel
+🥯	bagel	11	boulangerie petit déjeuner sandwich schmear bagel
+🥞	pancakes	3	crêpe goûter nourriture pancake petit déjeuner pancakes
+🧇	gaufre	12	brunch gourmandise goûter moule petit déjeuner pâtisserie waffle
+🧀	part de fromage	1	fromage nourriture cheese_wedge
+🍖	viande sur un os	0.6	nourriture os viande meat_on_bone
+🍗	cuisse de poulet	0.6	cuisse dinde nourriture os poulet volaille poultry_leg
+🥩	morceau de viande	5	côtelette de porc d agneau nourriture steak viande rouge cut_of_meat
+🥓	lard	3	bacon nourriture porc viande
+🍔	hamburger	0.6	burger cheeseburger fast food nourriture hamburger
+🍟	frites	0.6	fast food potatoes potatœs fries
+🍕	pizza	0.6	fromage nourriture part pepperoni tranche pizza
+🌭	hot dog	1	nourriture saucisse de Francfort hotdog
+🥪	sandwich	5	nourriture pain de mie pique nique sandwich
+🌮	taco	1	mexicain nourriture taco
+🌯	burrito	1	kebab mexicain wrap burrito
+🫔	tamal	13	mexicain nourriture pamonha papillote tamale
+🥙	kebab	3	falafel nourriture pain pita stuffed_flatbread
+🧆	falafels	12	boulette boulettes falafel pois chiches seitan soja viande
+🥚	œuf	3	nourriture egg
+🍳	œuf au plat	0.6	cuisine friture nourriture petit déjeuner poêle à frire se faire cuire un œuf fried_egg cooking
+🥘	plat mitonné	3	Espagne casserole paella plat poêle riz shallow_pan_of_food
+🍲	marmite	0.6	nourriture ragoût stew
+🫕	fondue	13	Suisse bourguignonne chocolat fromage plat poêlon savoyarde ski suisse fondue
+🥣	bol avec cuillère	5	bol avec une cuillère congee céréales déjeuner petit soupe bowl_with_spoon
+🥗	salade verte	3	nourriture salade verte green_salad
+🍿	pop-corn	1	cinéma nourriture popcorn
+🧈	beurre	12	gras produit laitier butter
+🧂	sel	11	condiment salière salé saveur salt
+🥫	aliments en conserve	5	boîte de conserve nourriture canned_food
+🍱	boîte déjeuner	0.6	bento boîte déjeuner nourriture
+🍘	galette de riz	0.6	cracker nourriture riz rice_cracker
+🍙	boulette de riz	0.6	japonais nourriture onigiri plat riz rice_ball
+🍚	bol de riz	0.6	nourriture riz rice
+🍛	riz au curry	0.6	curry nourriture riz
+🍜	bol fumant	0.6	bol nouilles nourriture ramen vapeur
+🍝	spaghetti	0.6	italien nourriture pâtes restaurant sauce bolognaise spaghetti
+🍠	patate douce	0.6	nourriture patate douce au four sweet_potato
+🍢	brochette de poisson	0.6	brochette fruits de mer nourriture restaurant oden
+🍣	sushi	0.6	japonais nourriture poisson riz sushi
+🍤	beignet de crevette	0.6	crevette fried_shrimp
+🍥	croquette de poisson	0.6	gâteau narutomaki nourriture poisson restaurant surimi fish_cake
+🥮	gâteau de lune	11	automne festival moon cake yuèbǐng moon_cake
+🍡	brochette de bonbons	0.6	bonbons dango dessert japonais nourriture
+🥟	boulette de pâte	5	dumpling empanada gyoza jiaozi pierogi potsticker ravioli
+🥠	biscuit chinois	5	nourriture prophétie fortune_cookie
+🥡	boîte à emporter	5	baguettes carton chinois nourriture à emporter takeout_box
+🍦	glace italienne	0.6	cornet de glace dessert nourriture sucré icecream
+🍧	granité	0.6	coupe de glace crème glacée dessert nourriture restaurant sucré shaved_ice
+🍨	glace	0.6	coupe de glace crème glacée dessert nourriture restaurant sucré ice_cream
+🍩	doughnut	0.6	dessert donut goûter nourriture sucrerie sucré doughnut
+🍪	cookie	0.6	biscuit dessert goûter gâteau nourriture pépites de chocolat sucré cookie
+🎂	gâteau d’anniversaire	0.6	anniversaire bougies dessert fête goûter gâteau joyeux nourriture pâtisserie birthday
+🍰	gâteau sablé	0.6	dessert goûter gâteau nourriture pâtisserie sucré cake
+🧁	cupcake	11	dessert muffin pâtisserie sucre sucrerie cupcake
+🥧	tarte	5	décoration garniture gâteau nourriture pâte à tarte pâtisserie aux fruits tourte pie
+🍫	barre chocolatée	0.6	barre chocolat dessert goûter nourriture sucré chocolate_bar
+🍬	bonbon	0.6	dessert goûter nourriture sucrerie sucré candy
+🍭	sucette	0.6	dessert goûter nourriture sucrerie sucré lollipop
+🍮	crème renversée	0.6	dessert flan nourriture pudding sucré custard
+🍯	pot de miel	0.6	miel nourriture ours pot sucré honey_pot
+🍼	biberon	1	boisson bébé lait naissance nouveau né tétine baby_bottle
+🥛	verre de lait	3	boisson lait verre glass_of_milk
+☕	boisson chaude	0.6	boisson café caféine matin thé coffee
+🫖	théière	13	boisson chaude infusion thé teapot
+🍵	tasse	0.6	boisson tasse de thé sans anse tea
+🍶	saké	0.6	boisson bouteille et verre restaurant sake
+🍾	bouteille de champagne	1	alcool boisson bouchon bouteille champagne félicitations fête pop
+🍷	verre de vin	0.6	alcool bar boisson club restaurant verre à vin wine_glass
+🍸	cocktail	0.6	alcool bar boisson club martini verre à cocktail pied
+🍹	cocktail tropical	0.6	alcool bar boîte cocktail fête tequila sunrise verre tropical_drink
+🍺	chope	0.6	alcool bar bière boisson chope de oktoberfest picoler pinte santé beer
+🍻	chopes de bière	0.6	alcool bière boisson santé tchin trinquer beers
+🥂	trinquer	3	alcool champagne célébrer fêter santé tchin verre verres clinking_glasses
+🥃	verre tumbler	3	alcool liqueur tumbler verre whisky tumbler_glass
+🫗	verser un liquide	14	accident boisson eau oups renverser verre verser vider pouring_liquid
+🥤	gobelet avec paille	5	boisson eau jus de fruit fruits soda verre avec une paille cup_with_straw
+🧋	thé aux perles	13	boba boisson bubble tea bulle lait paille perle thé aux bulles froid zenzou bubble_tea
+🧃	briquette de jus	12	boisson carton jus de fruits paille beverage_box
+🧉	maté	12	boisson mate_drink
+🧊	glaçon	12	cube froid glace iceberg ice_cube
+🥢	baguettes	5	hashi chopsticks
+🍽️	fourchette et couteau avec assiette	0.7	assiette et couverts couteau cuisine fourchette restaurant table knife_fork_plate
+🍴	fourchette et couteau	0.6	couteau et fourchette couverts faim manger nourriture repas restaurant fork_and_knife
+🥄	cuillère	3	couvert manger spoon
+🔪	couteau de cuisine	0.6	arme chef couteau cuisine outil hocho knife
+🫙	bocal	14	condiments conserver pot rien récipient sauce vide jar
+🏺	amphore	1	Grèce Verseau astrologie cuisine grec horoscope vase zodiaque amphora
+🌍	globe tourné sur l’Afrique et l’Europe	0.7	Afrique Europe Terre afrique espace europe globe présentant l et monde planète earth_africa
+🌎	globe tourné sur les Amériques	0.7	Amérique Terre amérique espace globe présentant l monde planète earth_americas
+🌏	globe tourné sur l’Asie et l’Australie	0.6	Asie Australie Terre asie australie espace globe présentant l et monde planète earth_asia
+🌐	globe avec méridiens	1	Internet globe terrestre monde méridiens net toile globe_with_meridians
+🗺️	carte du monde	0.7	carte monde planisphère voyage world_map
+🗾	carte du Japon	0.6	carte japon voyage japan
+🧭	boussole	11	compas direction magnétique navigation orientation compass
+🏔️	montagne enneigée	0.7	froid montagne neige sommet voyage snow_capped_mountain
+⛰️	montagne	0.7	nature sommet voyage mountain
+🌋	volcan	0.6	lave nature éruption volcano
+🗻	mont Fuji	0.6	montagne nature sommet voyage mount_fuji
+🏕️	camping	0.7	nature tente avec un sapin voyage camping
+🏖️	plage avec parasol	0.7	parasol plage voyage beach_with_umbrella
+🏜️	désert	0.7	voyage desert
+🏝️	île déserte	0.7	cocotier palmier voyage île desert_island
+🏞️	parc national	0.7	nature voyage national_park
+🏟️	stade	0.7	stade stadium
+🏛️	monument classique	0.7	colonnes monument voyage classical_building
+🏗️	construction d’un bâtiment	0.7	chantier construction grue building_construction
+🧱	brique	11	argile briques mortier mur de the wall voie 9 3 4 bricks
+🪨	rocher	13	caillou dur lourd pierre roc roche solide rock
+🪵	bois	13	arbre bûche bûcheron rondins tronc wood
+🛖	hutte	13	abri case maison maisonnette yourte hut
+🏘️	maisons	0.7	bâtiment bâtiments maison pavillons house_buildings
+🏚️	maison abandonnée	0.7	maison derelict_house_building
+🏠	maison	0.6	bâtiment foyer maison simple pavillon résidentiel house
+🏡	maison avec jardin	0.6	foyer jardin maison pavillon résidentiel house_with_garden
+🏢	immeuble de bureaux	0.6	bureaux immeuble ville office
+🏣	bureau de poste japonais	0.6	Japon bâtiment poste japonaise voyage post_office
+🏤	bureau de poste	1	bâtiment européen poste european_post_office
+🏥	hôpital	0.6	bâtiment docteur médecin urgences hospital
+🏦	banque	0.6	bâtiment bank
+🏨	hôtel	0.6	bâtiment voyage hotel
+🏩	love hotel	0.6	amour bâtiment cœur hôtel voyage love_hotel
+🏪	supérette	0.6	24h 24 bâtiment magasin supermarché épicerie convenience_store
+🏫	école	0.6	bâtiment school
+🏬	grand magasin	0.6	bâtiment centre commercial magasin department_store
+🏭	usine	0.6	bâtiment factory
+🏯	château japonais	0.6	bâtiment château japonais voyage japanese_castle
+🏰	château	0.6	bâtiment européen voyage european_castle
+💒	mariage	0.6	amour chapelle cœur église wedding
+🗼	tour de Tokyo	0.6	Japon Tokyo tour voyage tokyo_tower
+🗽	statue de la Liberté	0.6	New York liberté statue de la voyage statue_of_liberty
+⛪	église	0.6	bâtiment chapelle chrétien croix religion voyage church
+🕌	mosquée	1	islam musulman musulmane religion voyage mosque
+🛕	temple hindou	12	bouddhisme hindou pagode religion stupa temple bouddhiste hindu_temple
+🕍	synagogue	1	judaïsme juif juive religion temple voyage synagogue
+⛩️	sanctuaire shinto	0.7	religion shinto voyage shinto_shrine
+🕋	kaaba	1	Kaaba islam musulman musulmane religion voyage kaaba
+⛲	fontaine	0.6	eau fountain
+⛺	tente	0.6	camping nature voyage tent
+🌁	brume	0.6	brouillard voyage foggy
+🌃	nuit étoilée	0.6	nuit ville voyage étoiles night_with_stars
+🏙️	ville	0.7	bâtiment voyage cityscape
+🌄	soleil levant derrière les montagnes	0.6	lever de soleil matin nature voyage sunrise_over_mountains
+🌅	soleil levant	0.6	lever de soleil matin nature voyage sunrise
+🌆	ville au crépuscule	0.6	coucher de soleil crépuscule immeubles soir tombée la nuit ville voyage city_sunset
+🌇	coucher de soleil	0.6	coucher de soleil en ville crépuscule soir tombée la nuit voyage city_sunrise
+🌉	pont de nuit	0.6	nuit pont bridge_at_night
+♨️	sources chaudes	0.6	chaud source vapeur hotsprings
+🎠	cheval de manège	0.6	cheval manège carousel_horse
+🛝	toboggan	14	aire de jeu glissade jouer playground_slide
+🎡	grande roue	0.6	attractions parc d roue ferris_wheel
+🎢	montagnes russes	0.6	attractions montagnes parc d russes roller_coaster
+💈	enseigne de barbier	0.6	barbier coiffeur coiffure enseigne salon barber
+🎪	chapiteau	0.6	cirque circus_tent
+🚂	locomotive	1	chemin de fer machine à vapeur moyen transport rail tchou train voyage steam_locomotive
+🚃	wagon	0.6	chemin de fer moyen transport rail train tram tramway voiture voyage railway_car
+🚄	TGV	0.6	chemin de fer moyen transport rail rapide train à grande vitesse voyage bullettrain_side
+🚅	train à grande vitesse	0.6	TGV chemin de fer moyen transport rail rapide train voyage bullettrain_front
+🚆	train	1	arrivée chemin de fer moyen transport rail voyage train2
+🚇	métro	0.6	moyen de transport metro
+🚈	métro léger	1	RER monorail moyen de transport métro rail light_rail
+🚉	gare	0.6	RER chemin de fer moyen transport rail train station
+🚊	tramway	1	RER moyen de transport tram trolley trolleybus
+🚝	monorail	1	moyen de transport véhicule monorail
+🚞	train de montagne	1	chemin de fer moyen transport rail train voyage wagon mountain_railway
+🚋	wagon de tramway	1	moyen de transport tram trolleybus voiture voyage train
+🚌	bus	0.6	moyen de transport véhicule école bus
+🚍	bus de face	0.7	bus qui arrive car moyen de transport oncoming_bus
+🚎	trolleybus	1	bus moyen de transport tram tramway trolley trolleybus
+🚐	minibus	1	bus moyen de transport navette véhicule minibus
+🚑	ambulance	0.6	urgences véhicule ambulance
+🚒	camion de pompier	0.6	pin pon pompier fire_engine
+🚓	voiture de police	0.6	flic patrouille police véhicule police_car
+🚔	voiture de police de face	0.7	police voiture de qui arrive véhicule oncoming_police_car
+🚕	taxi	0.6	moyen de transport taxi jaune uber véhicule
+🚖	taxi de face	1	joe le taxi new york jaune uber voiture oncoming_taxi
+🚗	voiture	0.6	automobile conduire moyen de transport voyage véhicule car red_car
+🚘	voiture de face	0.7	automobile conduire moyen de transport voiture qui arrive voyage véhicule oncoming_automobile
+🚙	véhicule utilitaire sport	0.6	automobile conduire loisirs moyen de transport voiture voyage véhicule blue_car
+🛻	pick-up	13	auto camion benne camionnette pickup plateau poids lourd transports véhicule pickup_truck
+🚚	camion de livraison	0.6	camion camionnette moyen de transport véhicule truck
+🚛	semi-remorque	1	camion moyen de transport poids lourd semi véhicule articulated_lorry
+🚜	tracteur	1	moyen de transport véhicule tractor
+🏎️	voiture de course	0.7	course automobile formule 1 voiture racing_car
+🏍️	moto	0.7	course racing_motorcycle
+🛵	scooter	3	scooter motor_scooter
+🦽	fauteuil roulant manuel	12	accessibilité fauteuil roulant handicap manual_wheelchair
+🦼	fauteuil motorisé	12	accessibilité fauteuil roulant motorisé handicap motorized_wheelchair
+🛺	tuk tuk	12	rickshaw taxi thaï tricycle auto_rickshaw
+🚲	vélo	0.6	bicyclette cyclisme moyen de transport voyage bike
+🛴	trottinette	3	trottinette scooter
+🛹	planche à roulettes	11	glisse longboard roulettes skate skateboard
+🛼	patin à roulettes	13	derby roller roulette roulettes sport roller_skate
+🚏	arrêt de bus	0.6	bus busstop
+🛣️	autoroute	0.7	route voyage motorway
+🛤️	voie ferrée	0.7	chemin de fer rail train voyage railway_track
+🛢️	baril de pétrole	0.7	baril pétrole oil_drum
+⛽	pompe à essence	0.6	diesel essence gazole station fuelpump
+🛞	roue	14	cercle pneu tourner voiture véhicule wheel
+🚨	gyrophare	0.6	alarme alerte lumière police sirène urgences voiture rotating_light
+🚥	feu tricolore horizontal	0.6	carrefour croisement feu de circulation tricolore traffic_light
+🚦	feu tricolore vertical	1	carrefour croisement feu de circulation tricolore vertical_traffic_light
+🛑	stop	3	octogonal panneau signe octagonal_sign
+🚧	travaux	0.6	barrière construction
+⚓	ancre	0.6	bateau outil voyage anchor
+🛟	bouée de sauvetage	14	flotter sauver sauveteur secours sécurité ring_buoy
+⛵	voilier	0.6	bateau mer moyen de transport plaisance voyage yacht boat sailboat
+🛶	canoë	3	bateau rame ramer canoe
+🚤	hors-bord	0.6	bateau luxe moyen de transport vedette voyage été speedboat
+🛳️	paquebot	0.7	bateau croisière voyage passenger_ship
+⛴️	ferry	0.7	bateau moyen de transport voyage ferry
+🛥️	bateau à moteur	0.7	bateau motor_boat
+🚢	navire	0.6	Titanic bateau croisière moyen de transport paquebot voyage ship
+✈️	avion	0.6	avion en vol jet moyen de transport voyage véhicule airplane
+🛩️	petit avion	0.7	avion moyen de transport voyage small_airplane
+🛫	avion au décollage	1	avion décollage départ moyen de transport voyage airplane_departure
+🛬	avion à l’atterrissage	1	arrivée atterrissage avion moyen de transport voyage airplane_arriving
+🪂	parachute	12	chute libre parachute ascensionnel parapente sensations fortes
+💺	siège	0.6	chaise fauteuil place seat
+🚁	hélicoptère	1	hélico moyen de transport véhicule helicopter
+🚟	train suspendu	1	moyen de transport train voyage suspension_railway
+🚠	téléphérique	1	montagne moyen de transport ski télécabine mountain_cableway
+🚡	tramway aérien	1	moyen de transport tramway télécabine aerial_tramway
+🛰️	satellite	0.7	espace satellite
+🚀	fusée	0.6	décollage espace moyen de transport voyage rocket
+🛸	soucoupe volante	5	OVNI alien extraterrestre ovni flying_saucer
+🛎️	cloche de comptoir	0.7	cloche clochette hôtel réception sonnette bellhop_bell
+🧳	bagage	11	valise voyage luggage
+⌛	sablier	0.6	chronomètre minuteur sable temps hourglass
+⏳	sablier avec sable qui coule	0.6	attendre chronomètre minuteur sable sablier temps hourglass_flowing_sand
+⌚	montre	0.6	heure watch
+⏰	réveil	0.6	alarme attendre dring heure matin retard sonnerie alarm_clock
+⏱️	chronomètre	1	heure temps stopwatch
+⏲️	horloge	1	heure minuteur temps timer_clock
+🕰️	pendule	0.7	horloge posée mantelpiece_clock
+🕛	midi/minuit	0.6	0 h 12 heure horloge midi pile minuit clock12
+🕧	midi/minuit et demie	0.7	00 h 30 12 heure horloge midi et demi minuit clock1230
+🕐	une heure	0.6	1 h 13 heure horloge treize heures clock1
+🕜	une heure et demie	0.7	1 h 30 13 heure horloge treize heures trente clock130
+🕑	deux heures	0.6	14 h 2 heure horloge quatorze heures clock2
+🕝	deux heures et demie	0.7	14 h 30 2 heure horloge quatorze heures trente clock230
+🕒	trois heures	0.6	15 h 3 heure horloge quinze heures clock3
+🕞	trois heures et demie	0.7	15 h 30 3 heure horloge quinze heures trente clock330
+🕓	quatre heures	0.6	16 h 4 seize heures clock4
+🕟	quatre heures et demie	0.7	16 h 30 4 heure horloge seize heures trente clock430
+🕔	cinq heures	0.6	17 h 5 dix sept heures heure horloge clock5
+🕠	cinq heures et demie	0.7	17 h 30 5 dix sept heures trente heure horloge clock530
+🕕	six heures	0.6	18 h 6 dix huit heures heure horloge clock6
+🕡	six heures et demie	0.7	18 h 30 6 dix huit heures trente heure horloge clock630
+🕖	sept heures	0.6	19 h 7 dix neuf heures heure horloge clock7
+🕢	sept heures et demie	0.7	19 h 30 7 dix neuf heures trente heure horloge clock730
+🕗	huit heures	0.6	20 h 8 heure horloge vingt heures clock8
+🕣	huit heures et demie	0.7	20 h 30 8 heure horloge vingt heures trente clock830
+🕘	neuf heures	0.6	21 h 9 clock9
+🕤	neuf heures et demie	0.7	21 h 30 9 heure horloge vingt et une heures trente clock930
+🕙	dix heures	0.6	10 h 22 heure horloge vingt deux heures clock10
+🕥	dix heures et demie	0.7	10 h 30 22 heure horloge vingt deux heures trente clock1030
+🕚	onze heures	0.6	11 h 23 heure horloge vingt trois heures clock11
+🕦	onze heures et demie	0.7	11 h 30 23 heure horloge vingt trois heures trente clock1130
+🌑	nouvelle lune	0.6	espace lune sombre new_moon
+🌒	lune croissante	1	espace lune nuit waxing_crescent_moon
+🌓	premier quartier de lune	0.6	espace lune nuit premier quartier first_quarter_moon
+🌔	lune gibbeuse croissante	0.6	croissant espace gibbeux lune nuit moon waxing_gibbous_moon
+🌕	pleine lune	0.6	espace lune nuit full_moon
+🌖	lune gibbeuse décroissante	1	décroissant espace gibbeux lune nuit waning_gibbous_moon
+🌗	dernier quartier de lune	1	dernier quartier espace lune last_quarter_moon
+🌘	lune décroissante	1	croissant de lune espace descendante nuit waning_crescent_moon
+🌙	croissant de lune	0.6	Ramadan croissant espace lune nuit crescent_moon
+🌚	nouvelle lune avec visage	1	espace lune nouvelle à visage nuit new_moon_with_face
+🌛	premier quartier de lune avec visage	0.6	croissant de lune espace à visage nuit premier quartier first_quarter_moon_with_face
+🌜	dernier quartier de lune avec visage	0.7	croissant de lune dernier quartier à visage nuit last_quarter_moon_with_face
+🌡️	thermomètre	0.7	météo thermometer
+☀️	soleil	0.6	beau temps brillant espace grand soleil météo rayons sunny
+🌝	pleine lune avec visage	1	lune à visage nuit pleine sourire full_moon_with_face
+🌞	soleil avec visage	1	chaleur chaud ensoleillé jour lumière météo plage rayon de soleil à visage éclatant sun_with_face
+🪐	planète à anneaux	12	anneaux saturne saturnien saturnienne ringed_planet
+⭐	étoile	0.6	astronomie nuit star
+🌟	étoile brillante	0.6	nuit étoilée succès éclat étincelant étincelle étoile star2
+🌠	étoile filante	0.6	espace nuit étoile stars
+🌌	voie lactée	0.6	espace milky_way
+☁️	nuage	0.6	gris météo cloud
+⛅	soleil derrière les nuages	0.6	caché météo nuage nuageux soleil derrière nuages partly_sunny
+⛈️	nuage avec éclair et pluie	0.7	météo nuage orage pluie éclair thunder_cloud_and_rain
+🌤️	soleil derrière un petit nuage	0.7	caché météo nuage soleil derrière petit mostly_sunny sun_small_cloud
+🌥️	soleil derrière un gros nuage	0.7	caché météo nuage soleil derrière gros barely_sunny sun_behind_cloud
+🌦️	soleil derrière un nuage de pluie	0.7	caché gouttes météo nuage pluie soleil derrière un partly_sunny_rain sun_behind_rain_cloud
+🌧️	nuage avec pluie	0.7	averse gouttes mauvais temps météo nuage de pluie rain_cloud
+🌨️	nuage avec neige	0.7	flocons froid hiver météo neige nuage de snow_cloud
+🌩️	nuage avec éclair	0.7	nuage avec un éclair orage orageux temps lightning lightning_cloud
+🌪️	tornade	0.7	cyclone météo nuage tourbillon tornado tornado_cloud
+🌫️	brouillard	0.7	brume fog météo nuage
+🌬️	vent avec visage	0.7	météo nuage souffle vent visage du wind_blowing_face
+🌀	cyclone	0.6	spirale tourbillon typhon vertige cyclone
+🌈	arc-en-ciel	0.6	Gay Pride LGBTQIA bisexuelle homosexuelle lesbienne météo nature pluie transgenre rainbow
+🌂	parapluie fermé	0.6	météo parapluie pluie closed_umbrella
+☂️	parapluie ouvert	0.7	parapluie pluie umbrella
+☔	parapluie avec gouttes de pluie	0.6	gouttes météo parapluie avec pluie umbrella_with_rain_drops
+⛱️	parasol sur le sol	0.7	météo parapluie au sol parasol plage pluie soleil voyage umbrella_on_ground
+⚡	haute tension	0.6	courant danger nature orage symbole haute tension vitesse éclair électricité zap
+❄️	flocon	0.6	flocon de neige froid météo snowflake
+☃️	bonhomme de neige	0.7	bonhomme de neige avec flocons snowman
+⛄	bonhomme de neige sans neige	0.6	bonhomme de neige sans flocons froid snowman_without_snow
+☄️	comète	1	espace météore comet
+🔥	feu	0.6	allumer brûler chaud flamme fournaise incendie fire
+💧	goutte d’eau	0.6	BD eau froid goutte larme météo nature pluie sueurs froides tristesse droplet
+🌊	vague	0.6	Kanagawa eau lame large marée mer nature océan remous rouleau surf ocean
+🎃	citrouille	0.6	Halloween halloween lanterne jack_o_lantern
+🎄	sapin de Noël	0.6	Noël Sapin de arbre fête fêtes guirlandes christmas_tree
+🎆	feu d’artifice	0.6	14 juillet artifice fête fireworks
+🎇	cierge magique	0.6	14 juillet artifice feu d fête étincelle étincelles sparkler
+🧨	pétard	11	dynamite explosif explosive feu d artifice tnt étincelle firecracker
+✨	étincelles	0.6	magie nuit étoilée scintiller étoile étoiles sparkles
+🎈	ballon gonflable	0.6	anniversaire ballon de baudruche fête balloon
+🎉	cotillons	0.6	anniversaire fête super tada
+🎊	confettis	0.6	anniversaire fête confetti_ball
+🎋	arbre à vœux	0.6	Japon Tanabata arbre fête prières vœux tanabata_tree
+🎍	bambou décoratif	0.6	bambou fête japonais plante bamboo
+🎎	poupées japonaises	0.6	Japon festival poupées dolls
+🎏	koinobori	0.6	carpe fête flags
+🎐	carillon éolien	0.6	carillon clochette fête vent wind_chime
+🎑	cérémonie de la lune	0.6	cérémonie lune rice_scene
+🧧	enveloppe rouge	11	argent bonne chance cadeau hóngbāo lai see red_envelope
+🎀	ruban	0.6	fête nœud ruban rose ribbon
+🎁	cadeau	0.6	Noël anniversaire cadeau emballé fête nœud surprise gift
+🎗️	ruban de mémoire	0.7	mémoire ruban souvenir reminder_ribbon
+🎟️	billet d’entrée	0.7	place spectacle admission_tickets
+🎫	billet	0.6	place spectacle ticket
+🎖️	médaille militaire	0.7	médaille medal
+🏆	trophée	0.6	champion championne coupe gagner prix victoire trophy
+🏅	médaille sportive	1	champion championne médaille d or sport vainqueur victoire sports_medal
+🥇	médaille d’or	3	1er médaille or premier first_place_medal
+🥈	médaille d’argent	3	2e argent deuxième médaille second_place_medal
+🥉	médaille de bronze	3	3e bronze médaille troisième third_place_medal
+⚽	ballon de football	0.6	balle ballon football sport soccer
+⚾	baseball	0.6	balle de baseball sport
+🥎	softball	11	balle gant sports softball
+🏀	basket	0.6	ballon basket ball panier sport basketball
+🏐	volley-ball	1	ballon jeu match sport volley volleyball
+🏈	football américain	0.6	Super Bowl ballon sport football
+🏉	rugby	1	ballon sport rugby_football
+🎾	tennis	0.6	balle de tennis sport
+🥏	disque volant	11	discoplane disque volant frisbee sport ultimate ultime passe flying_disc
+🎳	bowling	0.6	boule jeu partie quilles sport strike bowling
+🏏	cricket	1	balle de cricket batte jeu match sport cricket_bat_and_ball
+🏑	hockey sur gazon	1	balle crosse hockey sport field_hockey_stick_and_ball
+🏒	hockey sur glace	1	crosse hockey palet sport ice_hockey_stick_and_puck
+🥍	crosse	11	balle but lacrosse raquette sport
+🏓	ping-pong	1	balle jeu partie raquette sport tennis de table table_tennis_paddle_and_ball
+🏸	badminton	1	jeu match raquette sport volant badminton_racquet_and_shuttlecock
+🥊	gant de boxe	3	boxe gant sport boxing_glove
+🥋	tenue d’arts martiaux	3	arts martiaux judo karaté kimono sport taekwondo tenue martial_arts_uniform
+🥅	cage	3	but filet sport goal_net
+⛳	drapeau de golf	0.6	golf sport trou
+⛸️	patin à glace	0.7	glace patin patiner patinoire sport ice_skate
+🎣	pêche à la ligne	0.6	canne à pêche sport fishing_pole_and_fish
+🤿	masque de plongée	12	apnée masque et tuba plonger plongée snorkeling diving_mask
+🎽	maillot de course	0.6	athlétisme course à pied jogging running sport tee shirt de running_shirt_with_sash
+🎿	ski	0.6	neige sport ski
+🛷	luge	5	glisser neige traîneau sled
+🥌	pierre de curling	5	curling granit jeu match partie pierre sport curling_stone
+🎯	dans le mille	0.6	cible fléchettes jeu dart
+🪀	yoyo	12	descendre jouet monter osciller yo-yo
+🪁	cerf-volant	12	planer voler kite
+🔫	pistolet à eau	0.6	arme à feu flingue pistolet revolver gun
+🎱	boule de billard	0.6	8 billard boule magique huit jeu pool 8ball
+🔮	boule de cristal	0.6	avenir cristal magie voyant voyante crystal_ball
+🪄	baguette magique	13	abracadabra magicien magie sorcier sorcière sort tour de magic_wand
+🎮	jeu vidéo	0.6	joystick manette playstation xbox video_game
+🕹️	manette de jeu	0.7	jeu vidéo joystick
+🎰	machine à sous	0.6	casino jeu slot_machine
+🎲	dés	0.6	dé hasard jeu game_die
+🧩	pièce de puzzle	11	assemblage indice interloqué pièce manquante puzzle énigme jigsaw
+🧸	ours en peluche	11	jeu jouet nounours ours peluche teddy_bear
+🪅	piñata	13	5 mai bonbons cinco de mayo confiseries fête mexicain pinata
+🪩	boule à facettes	14	briller danse disco fête soirée mirror_ball
+🪆	poupées russes	13	emboîté empiler jouet matriochka poupée gigogne russe russie nesting_dolls
+♠️	pique	0.6	carte couleur jeu spades
+♥️	cœur cartes	0.6	cartes à jouer couleur cœur jeu rouge hearts
+♦️	carreau	0.6	carreaux carte couleur jeu diamonds
+♣️	trèfle cartes	0.6	cartes à jouer couleur jeu noir trèfle clubs
+♟️	pion d’échec	11	duper sacrifiable échec chess_pawn
+🃏	carte Joker	0.6	Joker cartes à jouer jeu black_joker
+🀄	dragon rouge mahjong	0.6	jeu mah jong mahjong rouge
+🎴	jeu des fleurs	0.6	carte à jouer fleur fleurs japonais jeu flower_playing_cards
+🎭	spectacle vivant	0.6	acteur actrice art masque spectacle théâtre performing_arts
+🖼️	cadre avec image	0.7	art image musée peinture tableau encadré frame_with_picture
+🎨	palette de peinture	0.6	art artiste couleurs musée de peinture peindre peintre
+🧵	bobine de fil	11	aiguille bobine coudre couture ficelle fil thread
+🪡	aiguille à coudre	13	broderie coudre couture fil à points suture tailleur sewing_needle
+🧶	fil	11	boule crochet laine pelote tricot yarn
+🪢	nœud	13	attacher corde entrelacer lien noué tordre knot
+👓	lunettes de vue	0.6	accessoire lunettes vêtements yeux œil eyeglasses
+🕶️	lunettes de soleil	0.7	lunettes noires soleil dark_sunglasses
+🥽	lunettes	11	lunettes de chimiste labo piscine protection soudage soudure masque natation des yeux goggles
+🥼	blouse blanche	11	blouse docteur expérience expérimentation labo laboratoire manteau blanc médecin scientifique vêtements lab_coat
+🦺	gilet de sécurité	12	chantier fluo gilet jaune orange sécurité sûreté visibilité safety_vest
+👔	cravate	0.6	chemise travail vêtements necktie
+👕	T-shirt	0.6	bleu chemise courses décontracté polo shopping tee shirt vêtements week end tshirt
+👖	jean	0.6	bleu courses denim pantalon shopping vêtements week end jeans
+🧣	foulard	5	cou froid glagla vêtements écharpe scarf
+🧤	gants	5	gant main vêtements gloves
+🧥	manteau	5	froid glagla veste vêtements coat
+🧦	chaussettes	5	pieds vêtements socks
+👗	robe	0.6	courses jolie shopping vêtements élégante dress
+👘	kimono	0.6	vêtements kimono
+🥻	sari	12	inde mode robe traditionnel vêtement sari
+🩱	maillot de bain une pièce	12	maillot de bain une pièce one-piece_swimsuit
+🩲	slip	12	maillot de bain slip sous vêtement une pièce briefs
+🩳	short	12	baignade caleçon maillot de bain piscine plage short sous vêtement shorts
+👙	bikini	0.6	maillot de bain nager piscine plage vêtements bikini
+👚	vêtements de femme	0.6	chemise chemisier courses femme shopping vêtements womans_clothes
+🪭	éventail	15	agiter chaleur charmer chaud danse danser rafraîchir timide éventer folding_hand_fan
+👛	porte-monnaie	0.6	accessoire courses monnaie sac à main shopping vêtements purse
+👜	sac à main	0.6	accessoire courses sac shopping vêtements handbag
+👝	pochette	0.6	accessoire sac à main trousse vêtements pouch
+🛍️	sacs de shopping	0.7	achats courses sac sacs shopping shopping_bags
+🎒	cartable	0.6	sac à dos école school_satchel
+🩴	tong	13	claquettes mer plage sandales de tatanes tongs été thong_sandal
+👞	chaussure d’homme	0.6	accessoire chaussure coup de pied courses homme marron shopping vêtements mans_shoe shoe
+👟	chaussure de sport	0.6	accessoire athlétisme basket chaussure coup de pied courir courses shopping tennis vite vêtements athletic_shoe
+🥾	chaussure de randonnée	11	camping chaussure de marche chaussures chantier montagne sécurité marron rando randonnée timberland vêtements hiking_boot
+🥿	chaussure plate	11	ballerine chaussure sans lacets chaussures plates mule vêtements womans_flat_shoe
+👠	chaussure à talon haut	0.6	accessoire chaussure de femme à talon courses mode shopping stilletto aiguille haut vêtements high_heel
+👡	sandale de femme	0.6	chaussure de femme à talon sandale haut vêtements sandal
+🩰	chaussons de danse	12	ballerines ballet chaussures classique danse ballet_shoes
+👢	botte de femme	0.6	accessoire botte chaussure courses femme shopping vêtements boot
+🪮	peigne afro	15	afro cheveux démêler démêloir peigne peigner hair_pick
+👑	couronne	0.6	accessoire famille royale monarchie monarque reine roi royauté succès vêtements crown
+👒	chapeau de femme	0.6	chapeau femme vêtements womans_hat
+🎩	haut de forme	0.6	accessoire chapeau haut de forme magie vêtements élégant tophat
+🎓	toque universitaire	0.6	accessoire chapeau diplôme université vêtements étudiant mortar_board
+🧢	casquette américaine	5	baseball cap casquette de chapeau vêtements billed_cap
+🪖	casque militaire	13	armée casque guerre guerrier militaire protection soldat équipement military_helmet
+⛑️	casque de secouriste	0.7	assistance casque croix blanche de sauveteur secours helmet_with_white_cross
+📿	chapelet	1	accessoire collier perles prière religion vêtements prayer_beads
+💄	rouge à lèvres	0.6	cosmétiques maquillage rendez vous lipstick
+💍	bague	0.6	alliance amour brillant diamant fiançailles mariage solitaire étincelant ring
+💎	pierre précieuse	0.6	argent bijou diamant fiançailles joyau mariage romantique gem
+🔇	muet	1	chut enceinte haut parleur barré d silence son sourdine mute
+🔈	volume des enceintes faible	0.7	enceinte haut parleur d son volume bas speaker
+🔉	volume des enceintes moyen	1	enceinte haut parleur d son volume moyen sound
+🔊	volume des enceintes élevé	0.6	enceinte fort haut parleur d musique son volume élevé loud_sound
+📢	haut-parleur	0.6	communication fort message mégaphone son loudspeaker
+📣	porte-voix	0.6	encourager hourra manifestation mégaphone mega
+📯	cor postal	1	cor de facteur poste postal_horn
+🔔	cloche	0.6	clochette sonner bell
+🔕	alarme désactivée	1	barrée cloche silence no_bell
+🎼	partition	0.6	musique note musical_score
+🎵	note de musique	0.6	musique note musical_note
+🎶	notes de musique	0.6	musique note notes partition
+🎙️	micro de studio	0.7	chant enregistrement micro microphone musique studio studio_microphone
+🎚️	curseur de niveau	0.7	curseur musique niveau level_slider
+🎛️	boutons de réglage	0.7	boutons de commande contrôle musique réglages control_knobs
+🎤	micro	0.6	chanter karaoke karaoké microphone musique
+🎧	casque	0.6	musique son écouteur écouteurs headphones
+📻	radio	0.6	actualités communication loisirs musique vidéo radio
+🎷	saxophone	0.6	instrument musique saxophone
+🎺	trompette	0.6	instrument musique trumpet
+🪗	accordéon	13	bandonéon concert concertina instrument musique mélodie piano à bretelles accordion
+🎸	guitare	0.6	guitare électrique instrument musique guitar
+🎹	piano	0.6	clavier instrument musique touches musical_keyboard
+🎻	violon	0.6	instrument musique violin
+🪕	banjo	12	cordes instrument à musique banjo
+🥁	batterie	3	baguette baguettes musique tambour drum_with_drumsticks
+🪘	djembé	13	battement conga instrument musique percussions rythme tambour long_drum
+🪇	maracas	15	cha danse danser fête hochet instrument musique percussion secouer maracas
+🪈	flûte	15	bois fanfare fifre flûte à bec flûtiste instrument musique orchestre piccolo flute
+📱	téléphone portable	0.6	communication smartphone téléphone iphone
+📲	appel entrant	0.6	appel communication recevoir un smartphone téléphone portable avec une flèche calling
+☎️	téléphone	0.6	téléphone rouge phone telephone
+📞	combiné téléphonique	0.6	communication téléphone telephone_receiver
+📟	bipeur	0.6	bip communication pager
+📠	fax	0.6	communication télécopieur fax
+🔋	pile	0.6	pile battery
+🪫	pile faible	14	batterie faible déchargé électronique énergie low_battery
+🔌	câble avec fiche électrique	0.6	branché prise électrique électricité electric_plug
+💻	ordinateur portable	0.6	bureau ordinateur travail computer
+🖥️	ordinateur de bureau	0.7	moniteur ordinateur desktop_computer
+🖨️	imprimante	0.7	imprimer ordinateur printer
+⌨️	clavier	1	informatique ordinateur keyboard
+🖱️	souris d’ordinateur	0.7	informatique souris three_button_mouse
+🖲️	boule de commande	0.7	informatique ordinateur souris à boule trackball
+💽	disque d’ordinateur	0.6	disque minidisc
+💾	disquette	0.6	disque informatique ordinateur floppy_disk
+💿	CD	0.6	DVD blu ray disque cd
+📀	DVD	0.6	CD blu ray disque dvd
+🧮	abaque	11	boulier calcul calculation math mathématiques abacus
+🎥	caméra	0.6	cinéma film filmer réalisateur réalisatrice vidéo movie_camera
+🎞️	pellicule	0.7	bande cinéma film film_frames
+📽️	projecteur cinématographique	0.7	cinéma film projecteur vidéo film_projector
+🎬	clap	0.6	action film ça tourne clapper
+📺	téléviseur	0.6	TV petit écran télé télévision tv
+📷	appareil photo	0.6	photo selfie vidéo camera
+📸	appareil photo avec flash	1	appareil photo flash camera_with_flash
+📹	caméscope	0.6	caméra filmer vidéo video_camera
+📼	cassette vidéo	0.6	magnétoscope vhs vidéocassette vintage
+🔍	loupe orientée à gauche	0.6	agrandir chercher détective loupe gauche recherche mag
+🔎	loupe orientée à droite	0.6	agrandir chercher détective loupe droite recherche mag_right
+🕯️	bougie	0.7	chandelle lumière candle
+💡	ampoule	0.6	BD allumer bande dessinée dessin idée lampe lumière bulb
+🔦	torche	0.6	lampe torche électrique lumière outil flashlight
+🏮	lampion rouge	0.6	japonais lanterne lumière restaurant rouge izakaya_lantern lantern
+🪔	diya	12	Diwali fête inde huile lampe à beurre ārtī diya_lamp
+📔	carnet avec couverture	0.6	cahier carnet livre école écrire notebook_with_decorative_cover
+📕	livre fermé	0.6	apprendre enseignement lire littérature livre rouge manuel scolaire savoir école closed_book
+📖	livre ouvert	0.6	apprendre bibliothèque enseignement lecture lire littérature manuel scolaire roman savoir école étudier book open_book
+📗	livre vert	0.6	apprendre bibliothèque enseignement lecture lire littérature livre manuel scolaire savoir école étudier green_book
+📘	livre bleu	0.6	apprendre lecture lire littérature livre manuel scolaire roman école éducation blue_book
+📙	livre orange	0.6	apprendre lecture lire littérature livre manuel scolaire roman école éducation orange_book
+📚	livres	0.6	apprendre bibliothèque enseignement lecture lire littérature manuels scolaires roman savoir école étudier books
+📓	carnet	0.6	cahier écrire notebook
+📒	carnet de compte	0.6	cahier classeur grand livre ledger
+📃	page enroulée	0.6	document page page_with_curl
+📜	parchemin	0.6	papier scroll
+📄	page	0.6	document page_facing_up
+📰	journal	0.6	actualités communication gros titres presse une newspaper
+🗞️	journal roulé	0.7	actualités journal presse rolled_up_newspaper
+📑	signets	0.6	marque marqueur onglets signet bookmark_tabs
+🔖	marque-page	0.6	marqueur signet bookmark
+🏷️	étiquette	0.7	étiquette label
+🪙	pièce	13	argent euro fortune métal or pièce de monnaie riche sou trésor coin
+💰	sac plein d’argent	0.6	argent avare banque dollar parier payer sac d moneybag
+💴	billet en yens	0.6	argent billet de banque payer yens yen
+💵	billet en dollars	0.6	argent billet de banque dollar payer
+💶	billet en euros	1	argent billet de banque euros payer euro
+💷	billet en livres	1	argent billet de banque livres payer pound
+💸	billet avec des ailes	0.6	ailes argent billet de banque dollars payer money_with_wings
+💳	carte bancaire	0.6	argent bancaire banque carte de crédit payer credit_card
+🧾	reçu	11	compta comptabilité comptable facture faire les comptes justificatif preuve ticket de caisse receipt
+💹	courbe avec yen en hausse	0.6	banque croissance devise graphique hausse marché monnaie tendance yen chart
+✉️	enveloppe	0.6	courrier électronique e mail lettre message email envelope
+📧	e-mail	0.6	courriel courrier électronique lettre message e-mail
+📨	message reçu	0.6	courriel courrier électronique e mail enveloppe envoyer lettre message recevoir incoming_envelope
+📩	enveloppe avec flèche	0.6	communication courriel courrier électronique e mail enveloppe envoi envoyer flèche message envoyé envelope_with_arrow
+📤	boîte d’envoi	0.6	courriel courrier électronique e mail envoyer flèche lettre message outbox_tray
+📥	boîte de réception	0.6	courriel courrier électronique e mail flèche lettre message recevoir inbox_tray
+📦	colis	0.6	boîte livraison paquet package
+📫	boîte aux lettres fermée drapeau levé	0.6	boîte aux lettres courrier mailbox
+📪	boîte aux lettres fermée drapeau baissé	0.6	boîte aux lettres courrier mailbox_closed
+📬	boîte aux lettres ouverte drapeau levé	0.7	boîte aux lettres courrier mailbox_with_mail
+📭	boîte aux lettres ouverte drapeau baissé	0.7	boîte aux lettres courrier mailbox_with_no_mail
+📮	boîte aux lettres	0.6	courrier poste postbox
+🗳️	urne électorale	0.7	a voté bulletin de vote urne électorale avec un voter ballot_box_with_ballot
+✏️	crayon	0.6	crayon à papier gomme mine pencil2
+✒️	stylo plume noir	0.6	stylo écrire black_nib
+🖋️	stylo plume	0.7	stylo écrire lower_left_fountain_pen
+🖊️	stylo	0.7	stylo bille écrire lower_left_ballpoint_pen
+🖌️	pinceau	0.7	peinture lower_left_paintbrush
+🖍️	crayon pastel	0.7	pastel rouge lower_left_crayon
+📝	mémo	0.6	bloc notes crayon écrire memo pencil
+💼	porte-documents	0.6	accessoire bureau cartable briefcase
+📁	dossier	0.6	fichier répertoire file_folder
+📂	dossier ouvert	0.6	dossier ouvrir le répertoire open_file_folder
+🗂️	intercalaires	0.7	classement classeur index intercalaire card_index_dividers
+📅	calendrier	0.6	date
+📆	éphéméride	0.6	agenda calendrier date planning calendar
+🗒️	bloc-notes à spirale	0.7	bloc notes à spirales cahier spiral_note_pad
+🗓️	calendrier à spirale	0.7	bloc notes calendrier à spirales spiral_calendar_pad
+📇	carnet d’adresses	0.6	carte fiche index rolodex vintage card_index
+📈	graphique en hausse	0.6	croissance données graphique hausse haut tendance chart_with_upwards_trend
+📉	graphique en baisse	0.6	baisse bas chute données graphique négatif tendance chart_with_downwards_trend
+📊	graphiques à barres	0.6	données graphique bar_chart
+📋	porte-bloc	0.6	fournitures liste presse papiers clipboard
+📌	punaise	0.6	fournitures pushpin
+📍	épingle	0.6	carte emplacement fournitures punaise ronde round_pushpin
+📎	trombone	0.6	fournitures paperclip
+🖇️	trombones	0.7	fournitures linked_paperclips
+📏	règle	0.6	fournitures mathématiques règle plate straight_ruler
+📐	équerre	0.6	fournitures mathématiques triangular_ruler
+✂️	ciseaux	0.6	couper découper fournitures papier scissors
+🗃️	boîte à dossiers	0.7	classeur dossier card_file_box
+🗄️	meuble à dossiers	0.7	classement classer classeur dossier meuble file_cabinet
+🗑️	corbeille à papiers	0.7	corbeille poubelle wastebasket
+🔒	cadenas fermé	0.6	cadenas privé verrouiller verrouillé lock
+🔓	cadenas ouvert	0.6	cadenas déverrouiller ouvert ouvrir unlock
+🔏	cadenas fermé avec stylo	0.6	cadenas avec un stylo plume confidentiel privé verrouillé lock_with_ink_pen
+🔐	cadenas fermé avec clé	0.6	cadenas avec une clé fermé privé sécurisé verrouillé closed_lock_with_key
+🔑	clé	0.6	mot de passe ouvrir serrure key
+🗝️	clé ancienne	0.7	clé fermer indice serrure verrouiller old_key
+🔨	marteau	0.6	outil réparer travaux hammer
+🪓	hache	12	bois bûcheron fendre hachette axe
+⛏️	pioche	0.7	mine outil pick
+⚒️	marteau et pioche	1	burin marteau et outil outils pioche hammer_and_pick
+🛠️	marteau et clé à molette	0.7	clé à molette marteau outil outils hammer_and_wrench
+🗡️	dague	0.7	arme couteau poignard dagger_knife
+⚔️	épées croisées	1	arme armes croisées épées crossed_swords
+💣	bombe	0.6	BD bande dessinée boum danger dessin explosion bomb
+🪃	boomerang	13	aborigène australie jeu outil retour répercussion boomerang
+🏹	arc et flèche	1	Sagittaire arc archer astrologie flèche horoscope sport tir à l zodiaque bow_and_arrow
+🛡️	bouclier	0.7	arme shield
+🪚	scie	13	bois outil scie à égoïne scier carpentry_saw
+🔧	clé à molette	0.6	clé outil travaux wrench
+🪛	tournevis	13	outil outillage vis screwdriver
+🔩	vis et écrou	0.6	boulon outil travaux vis écrou nut_and_bolt
+⚙️	roue dentée	1	engrenage outil gear
+🗜️	serre-joint	0.7	compresser comprimer outil serre joints compression
+⚖️	balance à poids	1	astrologie balance horoscope justice poids zodiaque scales
+🦯	canne blanche	12	accessibilité aveugle déficient visuel malvoyant probing_cane
+🔗	chaînons	0.6	chaîne maillons mousqueton link
+⛓️‍💥	chaîne brisée	15.1	chaîne cassée rompue liberté broken_chain
+⛓️	chaînes	0.7	chaîne chains
+🪝	crochet	13	accrocher appâter attraper capitaine ferrer hameçon hameçonner hook
+🧰	boîte à outils	11	caisse à outils coffre mécanique mécano outil toolbox
+🧲	aimant	11	aimanter attirer attraction fer à cheval magnet magnétique positif négatif
+🪜	échelle	13	ascension barreau escabeau grimper monter échelon ladder
+⚗️	alambic	1	chimie outil alembic
+🧪	tube à essai	11	chimie chimiste expérience expérimentation labo laboratoire réaction science sciences test_tube
+🧫	boîte de pétri	11	bactérie bactériologie biologie biologiste boîte de petri culture labo laboratoire micro organismes microbiologie science petri_dish
+🧬	adn	11	biologie biologiste gène génétique science vie évolution dna
+🔬	microscope	1	expérience laboratoire outil science microscope
+🔭	télescope	1	astronomie espace outil planètes science telescope
+📡	antenne satellite	0.6	antenne parabolique parabole satellite science satellite_antenna
+💉	seringue	0.6	aiguille docteur malade médecine piqûre vaccin vaccination syringe
+🩸	goutte de sang	12	don du sang menstruation menstruations médecine règles drop_of_blood
+💊	pilule	0.6	docteur gélule malade médecine médicament vitamines pill
+🩹	sparadrap	12	bandage bobo médecine pansement premiers secours adhesive_bandage
+🩼	béquille	14	accident aide blessé boiter canne handicap crutch
+🩺	stéthoscope	12	cœur diagnostic docteur médecin médecine poumons stethoscope
+🩻	radiographie	14	cage thoracique docteur médical os rayons X squelette x-ray
+🚪	porte	0.6	placard porte d entrée door
+🛗	ascenseur	13	accessibilité descente monte charge personnes montée elevator
+🪞	miroir	13	beauté glace image maquillage psyché reflet mirror
+🪟	fenêtre	13	air frais cadre carreaux ouverture transparent vitre vue window
+🛏️	lit	0.7	dormir hôtel bed
+🛋️	canapé et lampe	0.7	canapé avec une lampe couch_and_lamp
+🪑	chaise	12	assis siège chair
+🚽	toilettes	0.6	WC cabinets toilet
+🪠	ventouse	13	bouché déboucheur dégorgement outil plombier succion toilettes plunger
+🚿	douche	1	eau pommeau de douche shower
+🛁	baignoire	1	bain mousse bathtub
+🪤	tapette à souris	13	appât apât fromage leurre piège à souris rat tapette mouse_trap
+🪒	rasoir	12	coupant lame raser tranchant razor
+🧴	bouteille de lotion	11	après shampoing crème hydratante pour le corps solaire flacon hydratant lotion shampooing lotion_bottle
+🧷	épingle de sûreté	11	couche imperdable lange punk rock épingle de nourrice à safety_pin
+🧹	balai	11	balais balayage ménage nettoie nettoyage nettoyer nettoyé sorcière broom
+🧺	panier	11	agriculture cueillette lessive linge pique nique basket
+🧻	rouleau de papier	11	essuie tout papier hygiénique toilette rouleau de pq roll_of_paper
+🪣	seau	13	conteneur plage bucket
+🧼	savon	11	bain bulles lavage laver me lave mousse pain de savon porte se soap
+🫧	bulles	14	bulle propre savon sous l eau bubbles
+🪥	brosse à dents	13	brosse brosser les dents dentaire hygiène laver salle de bain toothbrush
+🧽	éponge	11	absorbante absorbe laver nettoyage nettoyer poreuse savonner sponge
+🧯	extincteur	11	chaud feu fire incendie éteindre fire_extinguisher
+🛒	chariot	3	caddie courses panier shopping supermarché shopping_trolley
+🚬	cigarette	0.6	cigarette allumée fumer fumeur signe Fumeur smoking
+⚰️	cercueil	1	enterrement mort obsèques vampire coffin
+🪦	pierre tombale	13	RIP cimetière enterrement funérailles mort mémorial stèle sépulture tombe headstone
+⚱️	urne funéraire	1	cendres mort obsèques urne funeral_urn
+🧿	mauvais œil	11	amulette l oeil bleu mauvais nazar boncuk nazarboncuk perle superstition talisman turc œil nazar_amulet
+🪬	main de Fatma	14	Fatma Myriam amulette chance hamsa khamsa protection
+🗿	moai	0.6	moaï monolithe statue voyage île de Pâques moyai
+🪧	pancarte	13	affiche grève manifestation panneau protestation signe écriteau placard
+🪪	carte d’identité	14	justificatif papiers permis de conduire pièce d identité sécurité identification_card
+🏧	distributeur de billets	0.6	argent banque dab distributeur automatiques de billets guichet automatique retrait atm
+🚮	icône Poubelle	1	corbeille déchets jeter poubelle put_litter_in_its_place
+🚰	eau potable	1	eau du robinet potable_water
+♿	symbole Accès handicapés	0.6	accès handicapés fauteuil roulant mobilité réduite wheelchair
+🚹	symbole Toilettes hommes	0.6	WC homme symbole Homme toilettes mens
+🚺	symbole Toilettes femmes	0.6	WC femme symbole Femme toilettes womens
+🚻	panneau Toilettes	0.6	WC toilettes restroom
+🚼	symbole Bébé	0.6	bébé espace de change baby_symbol
+🚾	WC	0.6	toilettes wc
+🛂	contrôle des passeports	1	contrôle passeport passport_control
+🛃	douane	1	douanes customs
+🛄	retrait des bagages	1	arrivée avion aéroport bagages valise voyage baggage_claim
+🛅	consigne	1	bagages casier clé valise left_luggage
+⚠️	symbole d’avertissement	0.6	attention avertissement warning
+🚸	traversée d’enfants	1	circulation enfants piétons école children_crossing
+⛔	sens interdit	0.6	circulation entrée interdite interdiction interdit non panneau no_entry
+🚫	symbole d’interdiction	0.6	entrée interdite interdiction interdit no_entry_sign
+🚳	vélos interdits	1	bicyclette interdiction interdit vélo no_bicycles
+🚭	interdiction de fumer	0.6	cigarette barrée fumer interdiction interdit de no_smoking
+🚯	dépôt d’ordures interdit	1	déchets interdiction interdit ne pas jeter do_not_litter
+🚱	eau non potable	1	eau imbuvable interdiction interdit ne pas boire non-potable_water
+🚷	interdit aux piétons	1	interdiction interdit no_pedestrians
+📵	téléphones portables interdits	1	interdiction interdit portable téléphone no_mobile_phones
+🔞	18 ans et plus	0.6	dix huit interdiction interdit aux mineurs moins de ans limite d âge majorité mineur underage
+☢️	radioactif	1	radioactivité symbole radioactive_sign
+☣️	danger biologique	1	danger symbole biohazard_sign
+⬆️	flèche haut	0.6	direction flèche nord sens arrow_up
+↗️	flèche haut droite	0.6	direction flèche nord est sens arrow_upper_right
+➡️	flèche droite	0.6	direction droite est flèche sens arrow_right
+↘️	flèche bas droite	0.6	direction flèche sens sud est arrow_lower_right
+⬇️	flèche bas	0.6	direction flèche sens sud arrow_down
+↙️	flèche bas gauche	0.6	direction flèche sens sud ouest arrow_lower_left
+⬅️	flèche gauche	0.6	direction flèche ouest sens arrow_left
+↖️	flèche haut gauche	0.6	direction flèche nord ouest sens arrow_upper_left
+↕️	flèche haut bas	0.6	flèche dans les deux sens arrow_up_down
+↔️	flèche gauche droite	0.6	flèche left_right_arrow
+↩️	flèche courbe gauche	0.6	flèche leftwards_arrow_with_hook
+↪️	flèche courbe droite	0.6	flèche arrow_right_hook
+⤴️	flèche courbe haut	0.6	flèche courbe vers la droite et le haut arrow_heading_up
+⤵️	flèche courbe bas	0.6	bas flèche arrow_heading_down
+🔃	flèches dans le sens horaire	0.6	actualiser flèche sens des aiguilles d une montre horaire symbole Recharger arrows_clockwise
+🔄	flèches dans le sens antihoraire	1	actualiser flèche flèches retour sens antihoraire contraire des aiguilles d une montre horaire inverse arrows_counterclockwise
+🔙	flèche Retour	0.6	flèche vers la gauche retour back
+🔚	flèche Fin	0.6	fin flèche vers la gauche end
+🔛	flèche Activé	0.6	activé droite et gauche flèche dans les deux sens on
+🔜	flèche Bientôt	0.6	bientôt flèche soon
+🔝	flèche En haut	0.6	flèche vers le haut top
+🛐	lieu de culte	1	culte prier religion place_of_worship
+⚛️	symbole de l’atome	1	athée atome atom_symbol
+🕉️	om	0.7	hindou religion om_symbol
+✡️	étoile de David	0.7	David Juif judaïsme juif juive religion étoile star_of_david
+☸️	roue du Dharma	0.7	bouddhisme bouddhiste dharma religion roue de wheel_of_dharma
+☯️	yin yang	0.7	complémentaire religion tao taoïsme yang yin yin_yang
+✝️	croix latine	0.7	chrétien chrétienne croix religion latin_cross
+☦️	croix orthodoxe	1	chrétien chrétienne croix religion orthodox_cross
+☪️	lune et étoile	0.7	islam lune musulman musulmane ramadan religion étoile star_and_crescent
+☮️	symbole de paix	1	paix et amour peace and love peace_symbol
+🕎	chandelier à sept branches	1	Hanoucca Hanoukka candélabre chandelier judaïsme juif juive menora menorah religion menorah_with_nine_branches
+🔯	étoile à 6 branches	0.6	chance judaïsme juif juive étoile six_pointed_star
+🪯	khanda	15	deg tegh fateh foi khalsa religion sikh sikhisme khanda
+♈	bélier zodiaque	0.6	Bélier astrologie horoscope zodiaque aries
+♉	taureau	0.6	Taureau astrologie horoscope zodiaque taurus
+♊	gémeaux	0.6	Gémeaux astrologie horoscope zodiaque gemini
+♋	cancer	0.6	Cancer astrologie crabe horoscope zodiaque cancer
+♌	lion	0.6	Lion astrologie horoscope zodiaque leo
+♍	vierge	0.6	Vierge astrologie horoscope zodiaque virgo
+♎	balance	0.6	Balance astrologie horoscope justice zodiaque libra
+♏	scorpion zodiaque	0.6	Scorpion astrologie horoscope zodiaque scorpius
+♐	sagittaire	0.6	Sagittaire astrologie horoscope zodiaque sagittarius
+♑	capricorne	0.6	Capricorne astrologie chèvre horoscope zodiaque capricorn
+♒	verseau	0.6	Verseau astrologie eau horoscope zodiaque aquarius
+♓	poissons	0.6	Poissons astrologie horoscope zodiaque pisces
+⛎	serpentaire	0.6	Ophiuchus ophiuchus serpent zodiaque
+🔀	bouton lecture aléatoire	1	flèche flèches croisées lecture aléatoire twisted_rightwards_arrows
+🔁	bouton répétition	1	bouton répéter flèche flèches en cercle sens des aiguilles d une montre horaire repeat
+🔂	bouton répétition de la piste	1	flèche flèches en cercle avec n 1 répéter une fois sens des aiguilles d montre horaire repeat_one
+▶️	bouton lecture	0.6	droite flèche lecture lire triangle arrow_forward
+⏩	bouton avance rapide	0.6	avance rapide bouton double flèche Avance fast_forward
+⏭️	bouton piste suivante	0.7	bouton suivant double flèche piste suivante scène triangle black_right_pointing_double_triangle_with_vertical_bar
+⏯️	bouton lecture/pause	1	flèche lecture pause triangle black_right_pointing_triangle_with_double_vertical_bar
+◀️	bouton retour	0.6	flèche gauche retour triangle arrow_backward
+⏪	bouton retour rapide	0.6	bouton double flèche Retour rapide retour rewind
+⏮️	bouton piste précédente	0.7	bouton précédent flèche piste précédente scène triangle black_left_pointing_double_triangle_with_vertical_bar
+🔼	petit triangle haut	0.6	bouton haut flèche arrow_up_small
+⏫	double flèche vers le haut	0.6	flèche double vers le haut rapide arrow_double_up
+🔽	petit triangle bas	0.6	bas bouton flèche arrow_down_small
+⏬	double flèche vers le bas	0.6	bas flèche double vers le rapide arrow_double_down
+⏸️	bouton pause	0.7	pause double_vertical_bar
+⏹️	bouton stop	0.7	carré stop black_square_for_stop
+⏺️	bouton enregistrer	0.7	cercle enregistrement enregistrer point blanc black_circle_for_record
+⏏️	bouton éjecter	1	éjecter eject
+🎦	cinéma	0.6	caméra film cinema
+🔅	luminosité faible	1	brillance luminosité lumière soleil low_brightness
+🔆	luminosité élevée	1	brillance luminosité lumière soleil high_brightness
+📶	barres de réseau	0.6	communication couverture portable réception réseau téléphone signal_strength
+🛜	sans fil	15	Wi Fi connexion haut débit hotspot internet ordinateur routeur réseau smartphone wifi wlan wireless
+📳	mode vibreur	0.6	communication portable téléphone vibreur vibration_mode
+📴	téléphone éteint	0.6	portable téléphone éteindre mobile_phone_off
+♀️	symbole de la femme	4	femme female_sign
+♂️	symbole de l’homme	4	homme male_sign
+⚧️	symbole de la communauté transgenre	13	transgenre transgender_symbol
+✖️	signe multiplier	0.6	annuler croix noire multiplication multiplier non x heavy_multiplication_x
+➕	plus	0.6	+ addition ajouter arithmétique mathématiques signe Plus plus somme heavy_plus_sign
+➖	moins	0.6	arithmétique mathématiques signe Moins moins soustraction soustraire heavy_minus_sign
+➗	signe diviser	0.6	algèbre diviser division math mathématique mathématiques signe heavy_division_sign
+🟰	signe égal gras	14	mathématiques réponse égal égalité heavy_equals_sign
+♾️	infini	11	illimité universel éternité infinity
+‼️	double point d’exclamation	0.6	exclamation point ponctuation surprise bangbang
+⁉️	points d’exclamation et d’interrogation	0.6	exclamation interrogation point d et ponctuation question surprise interrobang
+❓	point d’interrogation rouge	0.6	interrogation point d ponctuation question
+❔	point d’interrogation blanc	0.6	interrogation ponctuation question grey_question
+❕	point d’exclamation blanc	0.6	exclamation ponctuation surprise grey_exclamation
+❗	point d’exclamation rouge	0.6	exclamation point d ponctuation heavy_exclamation_mark
+〰️	ligne ondulée	0.6	ponctuation tiret trait d union ondulé vague wavy_dash
+💱	conversion de devise	0.6	argent banque change conversion devise currency_exchange
+💲	symbole dollar	0.6	argent devise dollar espèces payer heavy_dollar_sign
+⚕️	caducée	4	Esculape docteur médecine personnel medical_symbol staff_of_aesculapius
+♻️	symbole Recyclage	0.6	recyclage recycle
+⚜️	fleur de lys	1	blason fleur de lis reine roi royauté française fleur_de_lis
+🔱	trident	0.6	Poséidon ancre bateau fourche mer trident
+📛	badge nominatif	0.6	badge nom name_badge
+🔰	symbole japonais de débutant	0.6	chevron jaune et vert débutant symbole japonais beginner
+⭕	cercle rouge	0.6	0 O anneau cercle gros o rouge
+✅	bouton coché	0.6	OK carré coche blanche marque oui sélection terminé voilà white_check_mark
+☑️	case cochée	0.6	OK bouton carré coche oui sélection terminé voilà ballot_box_with_check
+✔️	coche	0.6	OK coche noire oui sélection terminé voilà heavy_check_mark
+❌	croix	0.6	annuler croix rouge multiplication multiplier x
+❎	bouton croix	0.6	croix multiplier vert x negative_squared_cross_mark
+➰	boucle	0.6	bouclette curly_loop
+➿	double boucle	1	boucle loop
+〽️	alternance	0.6	symbole part_alternation_mark
+✳️	astérisque huit branches	0.6	astérique huit branches astérisque étoile eight_spoked_asterisk
+✴️	étoile huit branches	0.6	astérisque huit étoile eight_pointed_black_star
+❇️	éclat	0.6	briller scintiller étinceler étincelle sparkle
+©️	symbole copyright	0.6	c copyright droits d auteur propriété intellectuelle symbole Copyright
+®️	marque déposée	0.6	marque commerciale r registered
+™️	marque commerciale déposée	0.6	TM marque déposée tm
+#️⃣	touches : #	0.6	touches hash
+*️⃣	touches : *	2	touches keycap_star
+0️⃣	touches : 0	0.6	0 touches zéro zero
+1️⃣	touches : 1	0.6	1 touches un one
+2️⃣	touches : 2	0.6	2 deux touches two
+3️⃣	touches : 3	0.6	3 touches trois three
+4️⃣	touches : 4	0.6	4 quatre touches four
+5️⃣	touches : 5	0.6	5 cinq touches five
+6️⃣	touches : 6	0.6	6 six touches
+7️⃣	touches : 7	0.6	7 sept touches seven
+8️⃣	touches : 8	0.6	8 huit touches eight
+9️⃣	touches : 9	0.6	9 neuf touches nine
+🔟	touches : 10	0.6	touches keycap_ten
+🔠	majuscules	0.6	ABCD alphabet latin lettres latines saisie en majuscules capital_abcd
+🔡	minuscules	0.6	abcd alphabet latin lettre lettres latines saisie de minuscules
+🔢	saisie de chiffres	0.6	1234 chiffres saisie
+🔣	saisie de symboles	0.6	saisie symboles symbols
+🔤	alphabet latin	0.6	abc alphabet lettres saisie de
+🅰️	groupe sanguin A	0.6	A groupe sanguin a
+🆎	groupe sanguin AB	0.6	AB groupe sanguin ab
+🅱️	groupe sanguin B	0.6	B groupe sanguin b
+🆑	bouton Effacer	0.6	CL effacer icône Effacer cl
+🆒	bouton Cool	0.6	cool icône Cool
+🆓	bouton Gratuit	0.6	gratuit icône Gratuit free
+ℹ️	source d’informations	0.6	guichet d informations i information_source
+🆔	bouton Identifiant	0.6	ID bouton icône Identifiant identifiant id
+Ⓜ️	m encerclé	0.6	cercle m
+🆕	bouton Nouveau	0.6	icône Nouveau nouveau nouveauté new
+🆖	bouton Pas bien	0.6	NG bouton interdit mauvais ng
+🅾️	groupe sanguin O	0.6	O groupe sanguin o2
+🆗	bouton OK	0.6	OK icône ok
+🅿️	bouton P	0.6	P bouton panneau parking
+🆘	bouton SOS	0.6	SOS au secours icône à l aide sos
+🆙	bouton Vers le haut	0.6	icône Nouveauté nouveau nouveauté up
+🆚	bouton VS	0.6	contre icône Contre versus vs
+🈁	bouton ici en japonais	0.6	ici idéogramme katakana japonais koko
+🈂️	bouton frais de service en japonais	0.6	frais de service idéogramme katakana japonais sa
+🈷️	bouton montant mensuel en japonais	0.6	idéogramme japonais montant mensuel u6708
+🈶	bouton pas gratuit en japonais	0.6	idéogramme japonais pas gratuit payant u6709
+🈯	bouton réservé en japonais	0.6	idéogramme japonais réservé u6307
+🉐	bouton bonne affaire en japonais	0.6	bonne affaire idéogramme avantage japonais ideograph_advantage
+🈹	bouton réduction en japonais	0.6	idéogramme japonais rabais réduction u5272
+🈚	bouton gratuit en japonais	0.6	gratuit idéogramme japonais u7121
+🈲	bouton interdit en japonais	0.6	idéogramme interdit japonais u7981
+🉑	bouton accepter en japonais	0.6	acceptable accepter idéogramme japonais accept
+🈸	bouton application en japonais	0.6	application idéogramme appliquer japonais u7533
+🈴	bouton note pour réussir en japonais	0.6	idéogramme japonais note de passage pour réussir u5408
+🈳	bouton chambres disponibles en japonais	0.6	chambres disponibles idéogramme vide japonais u7a7a
+㊗️	bouton félicitations en japonais	0.6	félicitations idéogramme japonais congratulations
+㊙️	bouton secret en japonais	0.6	idéogramme japonais secret
+🈺	bouton ouvert pour affaires en japonais	0.6	idéogramme japonais ouvert pour affaires u55b6
+🈵	bouton complet en japonais	0.6	complet idéogramme plénitude japonais u6e80
+🔴	disque rouge	0.6	cercle forme géométrique géométrie rond rouge red_circle
+🟠	disque orange	12	cercle forme géométrique géométrie orange rond large_orange_circle
+🟡	disque jaune	12	cercle forme géométrique géométrie jaune rond large_yellow_circle
+🟢	disque vert	12	cercle forme géométrique géométrie rond vert large_green_circle
+🔵	disque bleu	0.6	bleu cercle forme géométrique géométrie rond large_blue_circle
+🟣	disque violet	12	cercle forme géométrique géométrie rond violet large_purple_circle
+🟤	disque marron	12	brun cercle disque forme géométrique géométrie marron rond large_brown_circle
+⚫	disque noir	0.6	cercle forme géométrique géométrie noir rond black_circle
+⚪	disque blanc	0.6	blanc cercle forme géométrique géométrie rond white_circle
+🟥	carré rouge	12	carré forme géométrique géométrie rouge large_red_square
+🟧	carré orange	12	carré forme géométrique géométrie orange large_orange_square
+🟨	carré jaune	12	carré forme géométrique géométrie jaune large_yellow_square
+🟩	carré vert	12	carré forme géométrique géométrie vert large_green_square
+🟦	carré bleu	12	bleu carré forme géométrique géométrie large_blue_square
+🟪	carré violet	12	carré forme géométrique géométrie violet large_purple_square
+🟫	carré marron	12	carré brun forme géométrique géométrie marron large_brown_square
+⬛	grand carré noir	0.6	carré forme géométrique géométrie black_large_square
+⬜	grand carré blanc	0.6	carré forme géométrie white_large_square
+◼️	carré moyen noir	0.6	carré forme géométrique géométrie black_medium_square
+◻️	carré moyen blanc	0.6	carré forme géométrique géométrie white_medium_square
+◾	carré petit moyen noir	0.6	carré forme géométrie black_medium_small_square
+◽	carré petit moyen blanc	0.6	carré forme géométrie white_medium_small_square
+▪️	petit carré noir	0.6	carré forme géométrique géométrie black_small_square
+▫️	petit carré blanc	0.6	carré forme géométrique géométrie white_small_square
+🔶	grand losange orange	0.6	forme géométrique géométrie losange large_orange_diamond
+🔷	grand losange bleu	0.6	forme géométrique grand losange orange géométrie large_blue_diamond
+🔸	petit losange orange	0.6	forme géométrique géométrie losange small_orange_diamond
+🔹	petit losange bleu	0.6	forme géométrique géométrie losange small_blue_diamond
+🔺	triangle rouge pointant vers le haut	0.6	flèche forme géométrique géométrie rouge triangle haut pointé vers le small_red_triangle
+🔻	triangle rouge pointant vers le bas	0.6	bas flèche forme géométrie rouge triangle pointé vers le small_red_triangle_down
+💠	diamant avec un point	0.6	BD bande dessinée dessin diamant géométrie géométrique intérieur diamond_shape_with_a_dot_inside
+🔘	bouton radio	0.6	bouton forme géométrie géométrique radio rond radio_button
+🔳	carré blanc	0.6	bouton carré forme géométrie white_square_button
+🔲	carré noir	0.6	bouton carré forme géométrie black_square_button
+🏁	drapeau à damier	0.6	course automobile damier drapeau formule 1 ligne d arrivée sport vainqueur checkered_flag
+🚩	drapeau triangulaire	0.6	drapeau rouge fanion golf triangular_flag_on_post
+🎌	drapeaux croisés	0.6	drapeaux japonais crossed_flags
+🏴	drapeau noir	1	drapeau qui flotte au vent waving_black_flag
+🏳️	drapeau blanc	0.7	drapeau qui flotte au vent waving_white_flag
+🏳️‍🌈	drapeau arc-en-ciel	4	arc en ciel drapeau lgbt rainbow-flag
+🏳️‍⚧️	drapeau transgenre	13	blanc bleu clair rose transgenre transgender_flag
+🏴‍☠️	drapeau de pirate	11	pillage piller pirate trésor pirate_flag
+🇦🇨	drapeau : Île de l’Ascension	2	AC drapeau flag-ac
+🇦🇩	drapeau : Andorre	2	AD drapeau flag-ad
+🇦🇪	drapeau : Émirats arabes unis	2	AE drapeau flag-ae
+🇦🇫	drapeau : Afghanistan	2	AF drapeau flag-af
+🇦🇬	drapeau : Antigua-et-Barbuda	2	AG drapeau flag-ag
+🇦🇮	drapeau : Anguilla	2	AI drapeau flag-ai
+🇦🇱	drapeau : Albanie	2	AL drapeau flag-al
+🇦🇲	drapeau : Arménie	2	AM drapeau flag-am
+🇦🇴	drapeau : Angola	2	AO drapeau flag-ao
+🇦🇶	drapeau : Antarctique	2	AQ drapeau flag-aq
+🇦🇷	drapeau : Argentine	2	AR drapeau flag-ar
+🇦🇸	drapeau : Samoa américaines	2	AS drapeau flag-as
+🇦🇹	drapeau : Autriche	2	AT drapeau flag-at
+🇦🇺	drapeau : Australie	2	AU drapeau flag-au
+🇦🇼	drapeau : Aruba	2	AW drapeau flag-aw
+🇦🇽	drapeau : Îles Åland	2	AX drapeau flag-ax
+🇦🇿	drapeau : Azerbaïdjan	2	AZ drapeau flag-az
+🇧🇦	drapeau : Bosnie-Herzégovine	2	BA drapeau flag-ba
+🇧🇧	drapeau : Barbade	2	BB drapeau flag-bb
+🇧🇩	drapeau : Bangladesh	2	BD drapeau flag-bd
+🇧🇪	drapeau : Belgique	2	BE drapeau flag-be
+🇧🇫	drapeau : Burkina Faso	2	BF drapeau flag-bf
+🇧🇬	drapeau : Bulgarie	2	BG drapeau flag-bg
+🇧🇭	drapeau : Bahreïn	2	BH drapeau flag-bh
+🇧🇮	drapeau : Burundi	2	BI drapeau flag-bi
+🇧🇯	drapeau : Bénin	2	BJ drapeau flag-bj
+🇧🇱	drapeau : Saint-Barthélemy	2	BL drapeau flag-bl
+🇧🇲	drapeau : Bermudes	2	BM drapeau flag-bm
+🇧🇳	drapeau : Brunei	2	BN drapeau flag-bn
+🇧🇴	drapeau : Bolivie	2	BO drapeau flag-bo
+🇧🇶	drapeau : Pays-Bas caribéens	2	BQ drapeau flag-bq
+🇧🇷	drapeau : Brésil	2	BR drapeau flag-br
+🇧🇸	drapeau : Bahamas	2	BS drapeau flag-bs
+🇧🇹	drapeau : Bhoutan	2	BT drapeau flag-bt
+🇧🇻	drapeau : Île Bouvet	2	BV drapeau flag-bv
+🇧🇼	drapeau : Botswana	2	BW drapeau flag-bw
+🇧🇾	drapeau : Biélorussie	2	BY drapeau flag-by
+🇧🇿	drapeau : Belize	2	BZ drapeau flag-bz
+🇨🇦	drapeau : Canada	2	CA drapeau flag-ca
+🇨🇨	drapeau : Îles Cocos	2	CC drapeau flag-cc
+🇨🇩	drapeau : Congo-Kinshasa	2	CD drapeau flag-cd
+🇨🇫	drapeau : République centrafricaine	2	CF drapeau flag-cf
+🇨🇬	drapeau : Congo-Brazzaville	2	CG drapeau flag-cg
+🇨🇭	drapeau : Suisse	2	CH drapeau flag-ch
+🇨🇮	drapeau : Côte d’Ivoire	2	CI drapeau flag-ci
+🇨🇰	drapeau : Îles Cook	2	CK drapeau flag-ck
+🇨🇱	drapeau : Chili	2	CL drapeau flag-cl
+🇨🇲	drapeau : Cameroun	2	CM drapeau flag-cm
+🇨🇳	drapeau : Chine	0.6	CN drapeau cn flag-cn
+🇨🇴	drapeau : Colombie	2	CO drapeau flag-co
+🇨🇵	drapeau : Île Clipperton	2	CP drapeau flag-cp
+🇨🇷	drapeau : Costa Rica	2	CR drapeau flag-cr
+🇨🇺	drapeau : Cuba	2	CU drapeau flag-cu
+🇨🇻	drapeau : Cap-Vert	2	CV drapeau flag-cv
+🇨🇼	drapeau : Curaçao	2	CW drapeau flag-cw
+🇨🇽	drapeau : Île Christmas	2	CX drapeau flag-cx
+🇨🇾	drapeau : Chypre	2	CY drapeau flag-cy
+🇨🇿	drapeau : Tchéquie	2	CZ drapeau flag-cz
+🇩🇪	drapeau : Allemagne	0.6	DE drapeau de flag-de
+🇩🇬	drapeau : Diego Garcia	2	DG drapeau flag-dg
+🇩🇯	drapeau : Djibouti	2	DJ drapeau flag-dj
+🇩🇰	drapeau : Danemark	2	DK drapeau flag-dk
+🇩🇲	drapeau : Dominique	2	DM drapeau flag-dm
+🇩🇴	drapeau : République dominicaine	2	DO drapeau flag-do
+🇩🇿	drapeau : Algérie	2	DZ drapeau flag-dz
+🇪🇦	drapeau : Ceuta et Melilla	2	EA drapeau flag-ea
+🇪🇨	drapeau : Équateur	2	EC drapeau flag-ec
+🇪🇪	drapeau : Estonie	2	EE drapeau flag-ee
+🇪🇬	drapeau : Égypte	2	EG drapeau flag-eg
+🇪🇭	drapeau : Sahara occidental	2	EH drapeau flag-eh
+🇪🇷	drapeau : Érythrée	2	ER drapeau flag-er
+🇪🇸	drapeau : Espagne	0.6	ES drapeau es flag-es
+🇪🇹	drapeau : Éthiopie	2	ET drapeau flag-et
+🇪🇺	drapeau : Union européenne	2	EU drapeau flag-eu
+🇫🇮	drapeau : Finlande	2	FI drapeau flag-fi
+🇫🇯	drapeau : Fidji	2	FJ drapeau flag-fj
+🇫🇰	drapeau : Îles Malouines	2	FK drapeau flag-fk
+🇫🇲	drapeau : Micronésie	2	FM drapeau flag-fm
+🇫🇴	drapeau : Îles Féroé	2	FO drapeau flag-fo
+🇫🇷	drapeau : France	0.6	FR drapeau fr flag-fr
+🇬🇦	drapeau : Gabon	2	GA drapeau flag-ga
+🇬🇧	drapeau : Royaume-Uni	0.6	GB drapeau gb uk flag-gb
+🇬🇩	drapeau : Grenade	2	GD drapeau flag-gd
+🇬🇪	drapeau : Géorgie	2	GE drapeau flag-ge
+🇬🇫	drapeau : Guyane française	2	GF drapeau flag-gf
+🇬🇬	drapeau : Guernesey	2	GG drapeau flag-gg
+🇬🇭	drapeau : Ghana	2	GH drapeau flag-gh
+🇬🇮	drapeau : Gibraltar	2	GI drapeau flag-gi
+🇬🇱	drapeau : Groenland	2	GL drapeau flag-gl
+🇬🇲	drapeau : Gambie	2	GM drapeau flag-gm
+🇬🇳	drapeau : Guinée	2	GN drapeau flag-gn
+🇬🇵	drapeau : Guadeloupe	2	GP drapeau flag-gp
+🇬🇶	drapeau : Guinée équatoriale	2	GQ drapeau flag-gq
+🇬🇷	drapeau : Grèce	2	GR drapeau flag-gr
+🇬🇸	drapeau : Géorgie du Sud-et-les Îles Sandwich du Sud	2	GS drapeau flag-gs
+🇬🇹	drapeau : Guatemala	2	GT drapeau flag-gt
+🇬🇺	drapeau : Guam	2	GU drapeau flag-gu
+🇬🇼	drapeau : Guinée-Bissau	2	GW drapeau flag-gw
+🇬🇾	drapeau : Guyana	2	GY drapeau flag-gy
+🇭🇰	drapeau : R.A.S. chinoise de Hong Kong	2	HK drapeau flag-hk
+🇭🇲	drapeau : Îles Heard-et-MacDonald	2	HM drapeau flag-hm
+🇭🇳	drapeau : Honduras	2	HN drapeau flag-hn
+🇭🇷	drapeau : Croatie	2	HR drapeau flag-hr
+🇭🇹	drapeau : Haïti	2	HT drapeau flag-ht
+🇭🇺	drapeau : Hongrie	2	HU drapeau flag-hu
+🇮🇨	drapeau : Îles Canaries	2	IC drapeau flag-ic
+🇮🇩	drapeau : Indonésie	2	ID drapeau flag-id
+🇮🇪	drapeau : Irlande	2	IE drapeau flag-ie
+🇮🇱	drapeau : Israël	2	IL drapeau flag-il
+🇮🇲	drapeau : Île de Man	2	IM drapeau flag-im
+🇮🇳	drapeau : Inde	2	IN drapeau flag-in
+🇮🇴	drapeau : Territoire britannique de l’océan Indien	2	IO drapeau flag-io
+🇮🇶	drapeau : Irak	2	IQ drapeau flag-iq
+🇮🇷	drapeau : Iran	2	IR drapeau flag-ir
+🇮🇸	drapeau : Islande	2	IS drapeau flag-is
+🇮🇹	drapeau : Italie	0.6	IT drapeau it flag-it
+🇯🇪	drapeau : Jersey	2	JE drapeau flag-je
+🇯🇲	drapeau : Jamaïque	2	JM drapeau flag-jm
+🇯🇴	drapeau : Jordanie	2	JO drapeau flag-jo
+🇯🇵	drapeau : Japon	0.6	JP drapeau jp flag-jp
+🇰🇪	drapeau : Kenya	2	KE drapeau flag-ke
+🇰🇬	drapeau : Kirghizstan	2	KG drapeau flag-kg
+🇰🇭	drapeau : Cambodge	2	KH drapeau flag-kh
+🇰🇮	drapeau : Kiribati	2	KI drapeau flag-ki
+🇰🇲	drapeau : Comores	2	KM drapeau flag-km
+🇰🇳	drapeau : Saint-Christophe-et-Niévès	2	KN drapeau flag-kn
+🇰🇵	drapeau : Corée du Nord	2	KP drapeau flag-kp
+🇰🇷	drapeau : Corée du Sud	0.6	KR drapeau kr flag-kr
+🇰🇼	drapeau : Koweït	2	KW drapeau flag-kw
+🇰🇾	drapeau : Îles Caïmans	2	KY drapeau flag-ky
+🇰🇿	drapeau : Kazakhstan	2	KZ drapeau flag-kz
+🇱🇦	drapeau : Laos	2	LA drapeau flag-la
+🇱🇧	drapeau : Liban	2	LB drapeau flag-lb
+🇱🇨	drapeau : Sainte-Lucie	2	LC drapeau flag-lc
+🇱🇮	drapeau : Liechtenstein	2	LI drapeau flag-li
+🇱🇰	drapeau : Sri Lanka	2	LK drapeau flag-lk
+🇱🇷	drapeau : Liberia	2	LR drapeau flag-lr
+🇱🇸	drapeau : Lesotho	2	LS drapeau flag-ls
+🇱🇹	drapeau : Lituanie	2	LT drapeau flag-lt
+🇱🇺	drapeau : Luxembourg	2	LU drapeau flag-lu
+🇱🇻	drapeau : Lettonie	2	LV drapeau flag-lv
+🇱🇾	drapeau : Libye	2	LY drapeau flag-ly
+🇲🇦	drapeau : Maroc	2	MA drapeau flag-ma
+🇲🇨	drapeau : Monaco	2	MC drapeau flag-mc
+🇲🇩	drapeau : Moldavie	2	MD drapeau flag-md
+🇲🇪	drapeau : Monténégro	2	ME drapeau flag-me
+🇲🇫	drapeau : Saint-Martin	2	MF drapeau flag-mf
+🇲🇬	drapeau : Madagascar	2	MG drapeau flag-mg
+🇲🇭	drapeau : Îles Marshall	2	MH drapeau flag-mh
+🇲🇰	drapeau : Macédoine du Nord	2	MK drapeau flag-mk
+🇲🇱	drapeau : Mali	2	ML drapeau flag-ml
+🇲🇲	drapeau : Myanmar (Birmanie)	2	MM drapeau flag-mm
+🇲🇳	drapeau : Mongolie	2	MN drapeau flag-mn
+🇲🇴	drapeau : R.A.S. chinoise de Macao	2	MO drapeau flag-mo
+🇲🇵	drapeau : Îles Mariannes du Nord	2	MP drapeau flag-mp
+🇲🇶	drapeau : Martinique	2	MQ drapeau flag-mq
+🇲🇷	drapeau : Mauritanie	2	MR drapeau flag-mr
+🇲🇸	drapeau : Montserrat	2	MS drapeau flag-ms
+🇲🇹	drapeau : Malte	2	MT drapeau flag-mt
+🇲🇺	drapeau : Maurice	2	MU drapeau flag-mu
+🇲🇻	drapeau : Maldives	2	MV drapeau flag-mv
+🇲🇼	drapeau : Malawi	2	MW drapeau flag-mw
+🇲🇽	drapeau : Mexique	2	MX drapeau flag-mx
+🇲🇾	drapeau : Malaisie	2	MY drapeau flag-my
+🇲🇿	drapeau : Mozambique	2	MZ drapeau flag-mz
+🇳🇦	drapeau : Namibie	2	NA drapeau flag-na
+🇳🇨	drapeau : Nouvelle-Calédonie	2	NC drapeau flag-nc
+🇳🇪	drapeau : Niger	2	NE drapeau flag-ne
+🇳🇫	drapeau : Île Norfolk	2	NF drapeau flag-nf
+🇳🇬	drapeau : Nigeria	2	NG drapeau flag-ng
+🇳🇮	drapeau : Nicaragua	2	NI drapeau flag-ni
+🇳🇱	drapeau : Pays-Bas	2	NL drapeau flag-nl
+🇳🇴	drapeau : Norvège	2	NO drapeau flag-no
+🇳🇵	drapeau : Népal	2	NP drapeau flag-np
+🇳🇷	drapeau : Nauru	2	NR drapeau flag-nr
+🇳🇺	drapeau : Niue	2	NU drapeau flag-nu
+🇳🇿	drapeau : Nouvelle-Zélande	2	NZ drapeau flag-nz
+🇴🇲	drapeau : Oman	2	OM drapeau flag-om
+🇵🇦	drapeau : Panama	2	PA drapeau flag-pa
+🇵🇪	drapeau : Pérou	2	PE drapeau flag-pe
+🇵🇫	drapeau : Polynésie française	2	PF drapeau flag-pf
+🇵🇬	drapeau : Papouasie-Nouvelle-Guinée	2	PG drapeau flag-pg
+🇵🇭	drapeau : Philippines	2	PH drapeau flag-ph
+🇵🇰	drapeau : Pakistan	2	PK drapeau flag-pk
+🇵🇱	drapeau : Pologne	2	PL drapeau flag-pl
+🇵🇲	drapeau : Saint-Pierre-et-Miquelon	2	PM drapeau flag-pm
+🇵🇳	drapeau : Îles Pitcairn	2	PN drapeau flag-pn
+🇵🇷	drapeau : Porto Rico	2	PR drapeau flag-pr
+🇵🇸	drapeau : Territoires palestiniens	2	PS drapeau flag-ps
+🇵🇹	drapeau : Portugal	2	PT drapeau flag-pt
+🇵🇼	drapeau : Palaos	2	PW drapeau flag-pw
+🇵🇾	drapeau : Paraguay	2	PY drapeau flag-py
+🇶🇦	drapeau : Qatar	2	QA drapeau flag-qa
+🇷🇪	drapeau : La Réunion	2	RE drapeau flag-re
+🇷🇴	drapeau : Roumanie	2	RO drapeau flag-ro
+🇷🇸	drapeau : Serbie	2	RS drapeau flag-rs
+🇷🇺	drapeau : Russie	0.6	RU drapeau ru flag-ru
+🇷🇼	drapeau : Rwanda	2	RW drapeau flag-rw
+🇸🇦	drapeau : Arabie saoudite	2	SA drapeau flag-sa
+🇸🇧	drapeau : Îles Salomon	2	SB drapeau flag-sb
+🇸🇨	drapeau : Seychelles	2	SC drapeau flag-sc
+🇸🇩	drapeau : Soudan	2	SD drapeau flag-sd
+🇸🇪	drapeau : Suède	2	SE drapeau flag-se
+🇸🇬	drapeau : Singapour	2	SG drapeau flag-sg
+🇸🇭	drapeau : Sainte-Hélène	2	SH drapeau flag-sh
+🇸🇮	drapeau : Slovénie	2	SI drapeau flag-si
+🇸🇯	drapeau : Svalbard et Jan Mayen	2	SJ drapeau flag-sj
+🇸🇰	drapeau : Slovaquie	2	SK drapeau flag-sk
+🇸🇱	drapeau : Sierra Leone	2	SL drapeau flag-sl
+🇸🇲	drapeau : Saint-Marin	2	SM drapeau flag-sm
+🇸🇳	drapeau : Sénégal	2	SN drapeau flag-sn
+🇸🇴	drapeau : Somalie	2	SO drapeau flag-so
+🇸🇷	drapeau : Suriname	2	SR drapeau flag-sr
+🇸🇸	drapeau : Soudan du Sud	2	SS drapeau flag-ss
+🇸🇹	drapeau : Sao Tomé-et-Principe	2	ST drapeau flag-st
+🇸🇻	drapeau : Salvador	2	SV drapeau flag-sv
+🇸🇽	drapeau : Saint-Martin (partie néerlandaise)	2	SX drapeau flag-sx
+🇸🇾	drapeau : Syrie	2	SY drapeau flag-sy
+🇸🇿	drapeau : Eswatini	2	SZ drapeau flag-sz
+🇹🇦	drapeau : Tristan da Cunha	2	TA drapeau flag-ta
+🇹🇨	drapeau : Îles Turques-et-Caïques	2	TC drapeau flag-tc
+🇹🇩	drapeau : Tchad	2	TD drapeau flag-td
+🇹🇫	drapeau : Terres australes françaises	2	TF drapeau flag-tf
+🇹🇬	drapeau : Togo	2	TG drapeau flag-tg
+🇹🇭	drapeau : Thaïlande	2	TH drapeau flag-th
+🇹🇯	drapeau : Tadjikistan	2	TJ drapeau flag-tj
+🇹🇰	drapeau : Tokelau	2	TK drapeau flag-tk
+🇹🇱	drapeau : Timor oriental	2	TL drapeau flag-tl
+🇹🇲	drapeau : Turkménistan	2	TM drapeau flag-tm
+🇹🇳	drapeau : Tunisie	2	TN drapeau flag-tn
+🇹🇴	drapeau : Tonga	2	TO drapeau flag-to
+🇹🇷	drapeau : Turquie	2	TR drapeau flag-tr
+🇹🇹	drapeau : Trinité-et-Tobago	2	TT drapeau flag-tt
+🇹🇻	drapeau : Tuvalu	2	TV drapeau flag-tv
+🇹🇼	drapeau : Taïwan	2	TW drapeau flag-tw
+🇹🇿	drapeau : Tanzanie	2	TZ drapeau flag-tz
+🇺🇦	drapeau : Ukraine	2	UA drapeau flag-ua
+🇺🇬	drapeau : Ouganda	2	UG drapeau flag-ug
+🇺🇲	drapeau : Îles mineures éloignées des États-Unis	2	UM drapeau flag-um
+🇺🇳	drapeau : Nations Unies	4	UN drapeau flag-un
+🇺🇸	drapeau : États-Unis	0.6	US drapeau us flag-us
+🇺🇾	drapeau : Uruguay	2	UY drapeau flag-uy
+🇺🇿	drapeau : Ouzbékistan	2	UZ drapeau flag-uz
+🇻🇦	drapeau : État de la Cité du Vatican	2	VA drapeau flag-va
+🇻🇨	drapeau : Saint-Vincent-et-les Grenadines	2	VC drapeau flag-vc
+🇻🇪	drapeau : Venezuela	2	VE drapeau flag-ve
+🇻🇬	drapeau : Îles Vierges britanniques	2	VG drapeau flag-vg
+🇻🇮	drapeau : Îles Vierges des États-Unis	2	VI drapeau flag-vi
+🇻🇳	drapeau : Viêt Nam	2	VN drapeau flag-vn
+🇻🇺	drapeau : Vanuatu	2	VU drapeau flag-vu
+🇼🇫	drapeau : Wallis-et-Futuna	2	WF drapeau flag-wf
+🇼🇸	drapeau : Samoa	2	WS drapeau flag-ws
+🇽🇰	drapeau : Kosovo	2	XK drapeau flag-xk
+🇾🇪	drapeau : Yémen	2	YE drapeau flag-ye
+🇾🇹	drapeau : Mayotte	2	YT drapeau flag-yt
+🇿🇦	drapeau : Afrique du Sud	2	ZA drapeau flag-za
+🇿🇲	drapeau : Zambie	2	ZM drapeau flag-zm
+🇿🇼	drapeau : Zimbabwe	2	ZW drapeau flag-zw
+🏴󠁧󠁢󠁥󠁮󠁧󠁿	drapeau : Angleterre	5	drapeau gbeng flag-england
+🏴󠁧󠁢󠁳󠁣󠁴󠁿	drapeau : Écosse	5	drapeau gbsct flag-scotland
+🏴󠁧󠁢󠁷󠁬󠁳󠁿	drapeau : Pays de Galles	5	drapeau gbwls flag-wales
