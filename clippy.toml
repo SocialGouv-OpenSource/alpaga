@@ -2,4 +2,5 @@
 disallowed-methods = [
   { path = "matrix_sdk::Room::leave", reason = "quitte aussi les anciennes versions du salon : passer par MatrixService::leave (#1153)" },
   { path = "matrix_sdk_ui::spaces::leave::LeaveSpaceHandle::leave", reason = "appelle Room::leave pour chaque salon de l'équipe (#1153)" },
+  { path = "tauri::AppHandle::restart", reason = "hors du fil principal, endort pour toujours un fil du moteur, et l'app peut rester figée : request_restart (#1899)" },
 ]

@@ -6,11 +6,12 @@ import { errorText, plural } from "../lib/format";
 import { directPeople, keepShown, knownPeople, restOfDirectory, stillFound, type KnownPerson } from "../lib/people";
 import { isExternalUser } from "../lib/permalinks";
 import { announce, byRecency, loadKnownPeople, onOtherServer, searchPeople, useStore } from "../lib/store";
-import type { Person } from "../lib/types";
+import type { Channel, Person } from "../lib/types";
 
 /** En dessous, l’annuaire ne cherche pas. */
 const MIN_LENGTH = 2;
 const NOBODY: Person[] = [];
+const NO_CHANNELS: Channel[] = [];
 const anyone = () => true;
 
 /** Recherche dans l’annuaire Tchap, 350 ms après la dernière frappe, dès 2 caractères. */
@@ -50,34 +51,44 @@ interface Options {
   suggest?: (p: Person) => boolean;
 }
 
-export function usePeople(query: string, { limit = 20, directoryLimit = 20, accepts = anyone, suggest }: Options = {}) {
-  const typed = query.trim();
-  const typing = typed.length >= MIN_LENGTH;
-  const term = typing ? typed : "";
-  const channels = useStore((s) => s.channels);
-  const team = useStore((s) => s.knownTeams[s.teamId]?.people ?? NOBODY);
+/**
+ * Ce que l’app sait déjà (#1582), sans l’annuaire : les personnes des conversations privées, les plus
+ * récentes en tête, les membres de l’équipe ouverte, et les personnes ignorées, à ne proposer nulle
+ * part. `ignored` est nul tant qu’elles ne sont pas lues : on ne propose alors personne.
+ */
+export function useKnownSources(active = true) {
+  const channels = useStore((s) => (active ? s.channels : NO_CHANNELS));
+  const team = useStore((s) => (active ? (s.knownTeams[s.teamId]?.people ?? NOBODY) : NOBODY));
   const teamId = useStore((s) => s.teamId);
   const ignoredUsers = useStore((s) => s.ignoredUsers);
   const ignoredKnown = useStore((s) => s.ignoredKnown);
   const other = useStore(onOtherServer);
-  const directory = useDirectory(term);
 
-  useEffect(() => void loadKnownPeople(), [teamId]);
+  useEffect(() => {
+    if (active) void loadKnownPeople();
+  }, [active, teamId]);
 
-  // Conversations privées, les plus récentes en tête, sans les personnes ignorées.
+  const ignored = useMemo(() => (ignoredKnown ? new Set(ignoredUsers) : null), [ignoredUsers, ignoredKnown]);
   const directs = useMemo(() => {
-    if (!ignoredKnown) return [];
-    const ignored = new Set(ignoredUsers);
+    if (!ignored) return [];
     const recent = channels.filter((c) => c.kind === "dm").sort(byRecency);
     return directPeople(recent, (id) => !other && isExternalUser(id)).filter((p) => !ignored.has(p.userId));
-  }, [channels, ignoredUsers, ignoredKnown, other]);
+  }, [channels, ignored, other]);
+  return { directs, team, ignored };
+}
+
+export function usePeople(query: string, { limit = 20, directoryLimit = 20, accepts = anyone, suggest }: Options = {}) {
+  const typed = query.trim();
+  const typing = typed.length >= MIN_LENGTH;
+  const term = typing ? typed : "";
+  const { directs, team, ignored } = useKnownSources();
+  const directory = useDirectory(term);
 
   const wanted = typing ? accepts : suggest;
   const found = useMemo(() => {
-    if (!ignoredKnown || !wanted) return [];
-    const ignored = new Set(ignoredUsers);
+    if (!ignored || !wanted) return [];
     return knownPeople({ directs, team, accepts: (p) => !ignored.has(p.userId) && wanted(p) }, term);
-  }, [directs, team, ignoredUsers, ignoredKnown, term, wanted]);
+  }, [directs, team, ignored, term, wanted]);
 
   // Ce qui est affiché pour ce texte y reste, à sa place : les membres de l’équipe, lus un peu
   // après, s’ajoutent dessous. Une fois l’annuaire affiché, plus rien ne s’intercale.

@@ -3,7 +3,7 @@
 
 import { fold, plural } from "./format";
 import { channelTitle, indexKey, loadedMessages, teamLabel, type SearchDate, type SearchFilters, type State } from "./store";
-import type { Message, SavedMessage, SearchIndex } from "./types";
+import type { Attachment, Message, SavedMessage, SearchIndex } from "./types";
 
 export interface Hit {
   roomId: string;
@@ -16,6 +16,13 @@ export const HIT_LIMIT = 100;
 
 /** Messages où chercher : ni les arrivées et départs, ni ceux qui n’ont pas pu être déchiffrés. */
 export const searchable = (m: Message) => m.kind !== "membership" && m.kind !== "utd";
+
+/** Le texte où chercher : celui du message, et le nom de son fichier (#1829), que sa légende peut cacher. */
+const searchedText = (m: Message) => (m.attachment ? `${m.body}\n${m.attachment.name}` : m.body);
+
+/** Ce que montre un résultat : pour un fichier, son nom puis sa légende. */
+export const shownText = (m: Message) =>
+  !m.attachment ? m.body : m.body && m.body !== m.attachment.name ? `${m.attachment.name} · ${m.body}` : m.attachment.name;
 
 /** Un texte assez long pour chercher : deux caractères au moins. */
 export const longEnough = (text: string) => fold(text.trim()).length >= 2;
@@ -193,7 +200,7 @@ export const DATES: { value: SearchDate; label: string }[] = [
  * Un message gardé sur l’appareil, comme un message chargé : une mention du journal (#629),
  * ou un résultat de l’index (#672).
  */
-function fromSaved(x: SavedMessage, highlighted: boolean): Hit {
+function fromSaved(x: SavedMessage & { attachment?: Attachment | null }, highlighted: boolean): Hit {
   return {
     roomId: x.roomId,
     threadRoot: x.threadRoot,
@@ -206,8 +213,8 @@ function fromSaved(x: SavedMessage, highlighted: boolean): Hit {
       ts: x.ts,
       body: x.body,
       html: null,
-      kind: "text",
-      attachment: null,
+      kind: x.attachment ? "file" : "text",
+      attachment: x.attachment ?? null,
       own: false,
       highlighted,
       edited: false,
@@ -234,14 +241,15 @@ export function searchHits(s: State, f: SearchFilters, limit = HIT_LIMIT, now = 
   const known = new Set(loaded.map(({ m }) => m.eventId ?? m.id));
   const journal = f.mentions ? (s.mentionLog ?? []).filter((x) => !known.has(x.key)) : [];
   journal.forEach((x) => known.add(x.key));
-  const indexed = s.indexHits?.key === indexKey(queryText(f.text), f.room) ? s.indexHits.hits : [];
+  const indexed = s.indexHits?.key === indexKey(queryText(f.text), f.room, f.files) ? s.indexHits.hits : [];
   const fromIndex = indexed.filter((x) => !known.has(x.key));
   return [...loaded, ...journal.map((x) => fromSaved(x, true)), ...fromIndex.map((x) => fromSaved(x, false))]
     .filter(({ roomId, m }) => {
       if (!searchable(m) || (f.mentions && !(m.highlighted && !m.own))) return false;
+      if (f.files && !m.attachment) return false;
       if (m.ts < c.from || m.ts >= c.until) return false;
       if (!c.rooms.every((ok) => ok(roomId)) || !c.senders.every((ok) => ok(m))) return false;
-      const body = c.terms.length ? fold(m.body) : "";
+      const body = c.terms.length ? fold(searchedText(m)) : "";
       return c.terms.every((term) => body.includes(term));
     })
     .sort((a, b) => b.m.ts - a.m.ts)
@@ -249,14 +257,33 @@ export function searchHits(s: State, f: SearchFilters, limit = HIT_LIMIT, now = 
 }
 
 /**
- * Nombre de messages trouvés, sous le titre du panneau et dit au lecteur d’écran. Des
+ * L’index s’est arrêté avant la fin (#1829) : trop de messages contiennent ces mots, et ce qui est
+ * montré n’est pas tout. Les autres filtres (« De », « Date », ceux qu’on tape) trient après lui :
+ * seuls un mot de plus ou le canal de « Dans » le font aller plus loin.
+ */
+export function stoppedShort(s: Pick<State, "indexHits">, f: SearchFilters, n: number): boolean {
+  const asked = s.indexHits?.key === indexKey(queryText(f.text), f.room, f.files);
+  // À la limite d’affichage, le nombre dit déjà « les plus récents ».
+  return hasQuery(f) && asked && !!s.indexHits?.partial && n < HIT_LIMIT;
+}
+
+/** Ce que l’on peut faire quand la recherche s’est arrêtée avant la fin. */
+export function stoppedLabel(f: SearchFilters): string {
+  const advice = f.room ? "Ajoutez un mot." : "Ajoutez un mot, ou choisissez un canal avec « Dans ».";
+  return `La recherche s’est arrêtée avant la fin : trop de messages contiennent ce texte, et seuls les plus récents ont été lus. ${advice}`;
+}
+
+/**
+ * Nombre de messages (ou de fichiers) trouvés, sous le titre du panneau et dit au lecteur d’écran. Des
  * messages, pas des résultats : le téléphone montre aussi les canaux et les personnes.
  */
-export function countLabel(f: SearchFilters, n: number): string {
+export function countLabel(f: SearchFilters, n: number, partial = false): string {
   if (!hasQuery(f)) return "Tapez au moins deux caractères";
-  if (n === 0) return "Aucun message";
-  if (n >= HIT_LIMIT) return `Les ${HIT_LIMIT} messages les plus récents`;
-  return plural(n, "message", "messages");
+  const [one, many] = f.files ? ["fichier", "fichiers"] : ["message", "messages"];
+  if (partial) return `${n === 0 ? `Aucun ${one}` : plural(n, one, many)} · recherche incomplète`;
+  if (n === 0) return `Aucun ${one}`;
+  if (n >= HIT_LIMIT) return `Les ${HIT_LIMIT} ${many} les plus récents`;
+  return plural(n, one, many);
 }
 
 /** Ce que la recherche couvre, selon l’état de l’index de l’appareil (#25, #672). */
