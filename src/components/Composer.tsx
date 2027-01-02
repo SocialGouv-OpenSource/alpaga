@@ -74,6 +74,7 @@ import {
 } from "./icons";
 import { CommandSuggestions } from "./CommandSuggestions";
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
+import { AbsentNotice } from "./AbsentNotice";
 import { MentionMirror } from "./MentionMirror";
 import { MentionList, mentionOptionId, useMentionOptions, type MentionOption } from "./Mentions";
 import { ComposerPreview } from "./LinkPreviews";
@@ -841,6 +842,9 @@ export function Composer({
               <IconClose size={16} />
             </button>
           </div>
+        )}
+        {roomId && (
+          <AbsentNotice key={draftKey} roomId={roomId} text={value} refs={mentionRefs} onInvited={() => ref.current?.focus()} />
         )}
         <label htmlFor={id} className="sr-only">
           {editing ? "Modifier le message" : label}
