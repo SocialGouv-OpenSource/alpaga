@@ -25,7 +25,7 @@ Le script prend le binaire de la dernière version publiée et le met dans `~/.l
 
 ### Quand une version plus récente est publiée
 
-Au lancement, une fois par jour au plus, alpaga-tui demande à GitHub le numéro de la dernière version, à la même adresse que l'app de bureau. Si elle est plus récente que la vôtre, une ligne le dit dans la liste des canaux, et la commande ci-dessus s'affiche dans le terminal quand vous quittez. Rien ne s'installe tout seul. Juste après une version, tant que son binaire n'est pas encore en ligne, la commande installe la précédente, et le dit.
+Au lancement, une fois par jour au plus, alpaga-tui demande à GitHub le numéro de la dernière version, à la même adresse que l'app de bureau. Si elle est plus récente que la vôtre, une ligne le dit dans la liste des canaux, et la commande ci-dessus s'affiche dans le terminal quand vous quittez. Rien ne s'installe tout seul. Laissé ouvert plusieurs jours, alpaga-tui ne redemande rien avant d'être relancé. Juste après une version, tant que son binaire n'est pas encore en ligne, la commande installe la précédente, et le dit.
 
 La demande ne contient ni votre compte, ni votre numéro de version ; comme pour toute visite, GitHub voit l'adresse IP de votre réseau. Sans réseau, ou si la demande échoue, rien ne s'affiche.
 

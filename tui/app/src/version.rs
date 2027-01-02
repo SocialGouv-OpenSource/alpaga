@@ -301,20 +301,36 @@ mod tests {
             demande.lines().skip(1).filter_map(|l| l.split_once(':')).map(|(nom, _)| nom).collect();
         assert!(entetes.iter().all(|e| ["accept", "accept-encoding", "host"].contains(e)), "{entetes:?}");
 
-        // Relancée le même jour : dite sans rien demander, plus personne n'écoute là.
+        // Relancée une minute après : dite sans rien demander. Une demande, même ratée,
+        // changerait la date gardée.
+        let garde = Garde { demande: Garde::lire(&dossier).demande - 60, publiee: Some("999.1.2".into()) };
+        garde.ecrire(&dossier).unwrap();
+        let (adresse, demande) = serveur(repondre(r#"{"version": "999.9.9"}"#)).await;
         chercher_a(&essai(), &adresse, &dossier, &retour).await;
-        assert_eq!(recus.try_recv().unwrap().nom, VERSION);
-        assert!(recus.try_recv().is_err());
-        assert_eq!(Garde::lire(&dossier).publiee.as_deref(), Some("999.1.2"));
+        assert_eq!(recus.try_recv().unwrap().json, "\"999.1.2\"");
+        assert!(recus.try_recv().is_err() && !demande.is_finished());
+        assert_eq!(Garde::lire(&dossier), garde);
+    }
+
+    /// Une redirection hors de GitHub n'est pas suivie, même vers un serveur qui répondrait.
+    #[tokio::test]
+    async fn redirection_ailleurs() {
+        let dossier = dossier("ailleurs");
+        let (retour, mut recus) = unbounded_channel();
+        let (ailleurs, demande) = serveur(repondre(r#"{"version": "999.0.0"}"#)).await;
+        let redirection = format!("HTTP/1.1 302 Found\r\nlocation: {ailleurs}\r\ncontent-length: 0\r\n\r\n");
+        let (adresse, premiere) = serveur(redirection).await;
+        chercher_a(&essai(), &adresse, &dossier, &retour).await;
+        premiere.await.unwrap();
+        assert!(recus.try_recv().is_err() && !demande.is_finished());
+        assert_eq!(Garde::lire(&dossier).publiee, None);
     }
 
     /// Un échec ne dit rien, et compte pour la demande du jour.
     #[tokio::test]
     async fn echecs_silencieux() {
-        let redirection = "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:9/x\r\ncontent-length: 0\r\n\r\n";
         let cas = [
             ("404", "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n".to_owned()),
-            ("ailleurs", redirection.to_owned()),
             ("illisible", repondre("<html>")),
             ("numero", repondre(r#"{"version": "999.0.0\u001b[31m"}"#)),
             ("long", repondre(&format!(r#"{{"version": "999.0.0", "notes": "{}"}}"#, "x".repeat(TAILLE)))),
