@@ -1,10 +1,10 @@
-// Adresse du lien d’un message qui prend le focus au clavier (#245), en bas de la
-// fenêtre, comme la barre d’état d’un navigateur. Au survol de la souris, l’info-bulle
-// des liens (`title`) la montre déjà.
+// Adresse du lien d’un message, ou de la description du canal (#2006), qui prend le focus au
+// clavier (#245), en bas de la fenêtre, comme la barre d’état d’un navigateur. Au survol de la
+// souris, l’info-bulle des liens (`title`) la montre déjà.
 
 import { useEffect, useState } from "react";
 
-const LINKS = ".md a[href]:not(.pill)";
+const LINKS = ".md a[href]:not(.pill), .head a[href]:not(.pill)";
 
 export function LinkStatus() {
   const [shown, setShown] = useState<{ href: string; right: boolean } | null>(null);

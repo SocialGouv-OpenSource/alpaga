@@ -276,12 +276,16 @@ export function parseMarkdown(text: string): RichNode[] {
 
 /** Texte brut : seulement les retours à la ligne et les adresses web. */
 function unformatted(text: string): RichNode[] {
+  return [node("p", linkedLines(text))];
+}
+
+function linkedLines(text: string): RichNode[] {
   const out: RichNode[] = [];
   text.split("\n").forEach((line, index) => {
     if (index) out.push(node("br"));
     out.push(...linkify(line));
   });
-  return [node("p", out)];
+  return out;
 }
 
 /** Texte d'un titre : sans les blancs autour, ni les « # » de fermeture qu'un blanc précède. */
@@ -1135,6 +1139,12 @@ class BodyBoundary extends Component<{ body: string; children: ReactNode }, { fa
       </div>
     );
   }
+}
+
+/** Texte sans mise en forme, où les adresses web sont des liens : la description d'un canal (#2006). */
+export function LinkedText({ text }: { text: string }) {
+  const nodes = useMemo(() => linkedLines(text.replace(/\r\n?/g, "\n")), [text]);
+  return <>{render(nodes, "t")}</>;
 }
 
 /**
