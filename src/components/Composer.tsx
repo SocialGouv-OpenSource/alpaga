@@ -29,6 +29,7 @@ import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
 import { channelQuery, distinctLabel, distinctPerson, mentionQuery, mentionRanges, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
+import { nextLine } from "../lib/nextLine";
 import { insertion, inFence, linkPaste, richPaste } from "../lib/richPaste";
 import {
   announce,
@@ -115,6 +116,21 @@ let formatOpen = false;
 
 /** Aucune mention : la même liste à chaque rendu. */
 const NO_MENTIONS: MentionRef[] = [];
+
+/**
+ * Fait défiler la zone de saisie jusqu’au curseur, s’il est sous le bord : le navigateur ne le fait
+ * pas pour un texte que l’app insère. Une copie de la zone mesure la hauteur du texte d’avant.
+ */
+function showCaret(el: HTMLTextAreaElement) {
+  const copy = el.cloneNode() as HTMLTextAreaElement;
+  copy.removeAttribute("id");
+  copy.value = el.value.slice(0, el.selectionEnd);
+  copy.style.cssText = `position: absolute; visibility: hidden; min-height: 0; height: 0; width: ${el.offsetWidth}px`;
+  el.after(copy);
+  const bottom = copy.scrollHeight;
+  copy.remove();
+  if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+}
 
 export function Composer({
   draftKey,
@@ -336,7 +352,8 @@ export function Composer({
     retyping.current = true;
     try {
       // Refusée hors du champ qui a le focus : la valeur s’écrit alors directement.
-      if (document.activeElement !== el || !document.execCommand("insertText", false, text)) {
+      const edit = () => (text ? document.execCommand("insertText", false, text) : document.execCommand("delete"));
+      if (document.activeElement !== el || !edit()) {
         el.setRangeText(text, from, to, "end");
       }
     } finally {
@@ -397,6 +414,19 @@ export function Composer({
     if (!found) return false;
     retype(el, found.start, found.end, found.emoji, caret - found.text.length + found.emoji.length);
     converted.current = { at: found.start, emoji: found.emoji, text: found.text };
+    return true;
+  };
+
+  /** Passe à la ligne dans une liste ou une citation (#2007), en une édition : une annulation la défait. */
+  const continueList = (el: HTMLTextAreaElement) => {
+    const caret = el.selectionStart;
+    const next = caret === el.selectionEnd ? nextLine(el.value, caret) : null;
+    if (!next) return false;
+    // Un raccourci juste avant devient son emoji, comme devant un retour à la ligne tapé.
+    const found = emoticons && next.start === caret ? emoticonBefore(el.value, caret) : null;
+    retype(el, found?.start ?? next.start, next.end, (found?.emoji ?? "") + next.text);
+    showCaret(el);
+    if (live && !editing) noteTyping(live, el.value);
     return true;
   };
 
@@ -707,6 +737,11 @@ export function Composer({
     // Flèche du haut dans une zone vide : modifier son dernier message, comme dans Mattermost.
     if (e.key === "ArrowUp" && plain && !value && !editing && !inPlace && roomId) {
       if (editLast(roomId, threadRoot)) e.preventDefault();
+      return;
+    }
+    const newLine = e.key === "Enter" && !e.nativeEvent.isComposing && !TOUCH && (shiftOnly || (plain && sendWithModifier));
+    if (newLine && !suggesting && continueList(e.currentTarget)) {
+      e.preventDefault();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !TOUCH) {

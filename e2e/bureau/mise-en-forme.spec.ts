@@ -9,6 +9,9 @@ const saisie = (page: Page) => page.getByRole("textbox", { name: /^Message dans 
 const barre = (page: Page) => page.getByRole("toolbar", { name: "Mise en forme" });
 const dernierMessage = (page: Page) => page.getByRole("main").locator(".msg[data-id]").last().locator(".md");
 
+const canal = (page: Page, nom: string) =>
+  page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) }).first();
+
 /** Le texte de la zone de saisie et sa sélection : [texte, début, fin]. */
 const etat = (page: Page) =>
   saisie(page).evaluate((el) => {
@@ -193,4 +196,104 @@ test("des lignes citées tapées « > < » restent dans un message qui n'est pas
   await saisie(page).press("Enter");
   await expect(dernierMessage(page)).toContainText("À appliquer dès lundi");
   await expect(dernierMessage(page).locator("blockquote")).toHaveText("https://exemple.gouv.fr/demarche : la procédure");
+});
+
+for (const avecModificateur of [false, true]) {
+  const touche = avecModificateur ? "Enter" : "Shift+Enter";
+  test(`${touche} dans une liste ou une citation écrit la suite, et un élément vide en sort (#2007)`, async ({ page, depart }) => {
+    if (avecModificateur) await page.addInitScript(() => localStorage.setItem("alpaga.sendWithModifier", "true"));
+    await ouvrirDemo(page, depart);
+    for (const [bouton, attendu] of [
+      ["Liste à puces", "- un\n- deux\n\nsuite"],
+      ["Liste numérotée", "1. un\n2. deux\n\nsuite"],
+      ["Citation", "> un\n> deux\n\nsuite"],
+    ]) {
+      await saisie(page).fill("");
+      await appuyer(page, bouton);
+      await page.keyboard.type("un");
+      await page.keyboard.press(touche);
+      await page.keyboard.type("deux");
+      await page.keyboard.press(touche);
+      await page.keyboard.press(touche);
+      await page.keyboard.type("suite");
+      await expect(saisie(page), bouton).toHaveValue(attendu);
+    }
+
+    // Une seule annulation défait la ligne et sa puce, ou rend l'élément effacé. Le texte vient
+    // d'un brouillon : sous WebKit, sur Mac, une annulation enlèverait aussi ce qui vient d'être écrit.
+    for (const [brouillon, suite] of [
+      ["- un", "- un\n- "],
+      ["- un\n- ", "- un\n\n"],
+      ["- ", ""],
+    ]) {
+      await saisie(page).fill(brouillon);
+      await canal(page, "migration-tchap").click();
+      await expect(saisie(page)).toHaveAccessibleName(/migration-tchap/);
+      await canal(page, "général").click();
+      await expect(saisie(page)).toHaveValue(brouillon);
+      await saisie(page).focus();
+      await saisie(page).evaluate((zone, fin) => (zone as HTMLTextAreaElement).setSelectionRange(fin, fin), brouillon.length);
+      await page.keyboard.press(touche);
+      await expect(saisie(page)).toHaveValue(suite);
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect(saisie(page), "après l'annulation").toHaveValue(brouillon);
+    }
+
+    // Un raccourci au bout de l'élément devient son emoji, comme devant tout blanc.
+    await saisie(page).fill("- merci");
+    await page.keyboard.type(" :)");
+    await page.keyboard.press(touche);
+    await expect(saisie(page)).toHaveValue("- merci 🙂\n- ");
+
+    // Un bloc de code garde son retour à la ligne ordinaire.
+    await saisie(page).fill("```\n- un");
+    await page.keyboard.press(touche);
+    await expect(saisie(page)).toHaveValue("```\n- un\n");
+  });
+}
+
+test("la ligne ajoutée au bas d'une longue liste se voit tout de suite (#2007)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  const lignes = Array.from({ length: 30 }, (_, i) => `- ligne ${i + 1}`);
+  /** Le bas de la ligne du curseur, sous le haut visible de la zone ; et la hauteur visible. */
+  const place = (rang: number) =>
+    saisie(page).evaluate((el, rang) => {
+      const style = getComputedStyle(el);
+      const bas = parseFloat(style.paddingTop) + rang * parseFloat(style.lineHeight);
+      return { bas: bas - el.scrollTop, visible: el.clientHeight, defile: el.scrollTop };
+    }, rang);
+  // Au bout, puis au milieu, quand le curseur est sur la dernière ligne visible.
+  for (const rang of [30, 20]) {
+    await saisie(page).fill(lignes.join("\n"));
+    const fin = lignes.slice(0, rang).join("\n").length;
+    await saisie(page).evaluate((el, [fin, rang]) => {
+      const zone = el as HTMLTextAreaElement;
+      const style = getComputedStyle(zone);
+      zone.setSelectionRange(fin, fin);
+      zone.scrollTop = parseFloat(style.paddingTop) + rang * parseFloat(style.lineHeight) - zone.clientHeight + 2;
+    }, [fin, rang] as const);
+    await page.keyboard.press("Shift+Enter");
+    await expect(saisie(page)).toHaveValue([...lignes.slice(0, rang), "- ", ...lignes.slice(rang)].join("\n"));
+    const { bas, visible } = await place(rang + 1);
+    expect(bas, `ligne ajoutée après la ${rang}e`).toBeLessThanOrEqual(visible + 1);
+  }
+  // Déjà visible : la zone ne bouge pas.
+  await saisie(page).fill(lignes.join("\n"));
+  await saisie(page).evaluate((el, fin) => {
+    const zone = el as HTMLTextAreaElement;
+    zone.setSelectionRange(fin, fin);
+    zone.scrollTop = 100;
+  }, lignes.slice(0, 8).join("\n").length);
+  await page.keyboard.press("Shift+Enter");
+  await expect(saisie(page)).toHaveValue(/\n- ligne 8\n- \n- ligne 9\n/);
+  expect((await place(9)).defile).toBe(100);
+});
+
+test("une liste de suggestions ouverte garde Maj + Entrée (#2007)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).focus();
+  await page.keyboard.type("- @kar");
+  await expect(page.getByRole("listbox", { name: "Personnes à mentionner" })).toBeVisible();
+  await page.keyboard.press("Shift+Enter");
+  await expect(saisie(page)).toHaveValue("- @kar\n");
 });
