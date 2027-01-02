@@ -181,7 +181,7 @@ function FoundPersons({ title, people }: { title: string; people: Person[] }) {
       <div role="list" aria-labelledby={id}>
         {people.map((p) => (
           <div key={p.userId} role="listitem">
-            <button type="button" className="switch-item" onClick={() => void messagePerson(p)}>
+            <button type="button" className="switch-item" data-person-row={p.userId} onClick={() => void messagePerson(p)}>
               <Avatar id={p.userId ?? p.name} name={p.name} size={20} avatar={p.avatar} />
               <span className="ellipsis" style={{ flex: 1 }}>
                 {p.name}

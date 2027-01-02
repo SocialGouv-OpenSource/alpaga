@@ -39,6 +39,7 @@ vi.mock("./demo", () => ({
 }));
 
 const {
+  closeDirectDraft,
   closeRhs,
   enterDemo,
   getState,
@@ -210,5 +211,21 @@ describe("le fil ouvert à droite se ferme", () => {
     await openChannel(B, true);
     expect(getState()).toMatchObject({ channelId: B, rhs: null });
     expect(fermetures()).toEqual([`ferme ${A} ${ROOT}`]);
+  });
+});
+
+describe("conversation à commencer, au téléphone (#2025)", () => {
+  it("la quitter ramène au canal du dessous, qui devient lu ; tant qu’elle le couvre, il ne l’est pas", async () => {
+    await openChannel(B, true);
+    await messagePerson({ userId: "@bob:exemple.org", name: "Bob" } as Parameters<typeof messagePerson>[0]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    calls.length = 0;
+    list([channel(A), channel(B, { unread: true })]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calls.filter((c) => c.startsWith("lu"))).toEqual([]);
+    closeDirectDraft();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(getState()).toMatchObject({ view: "channel", channelId: B, directDraft: null });
+    expect(calls.filter((c) => c.startsWith("lu"))).toEqual([`lu ${B} null`]);
   });
 });

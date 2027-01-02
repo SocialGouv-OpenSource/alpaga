@@ -6655,6 +6655,12 @@ export async function messagePerson(person: Person): Promise<string | null> {
   return null;
 }
 
+/** Mobile : quitte la conversation à commencer ; l’écran du dessous revient, le texte tapé reste en brouillon (#2025). */
+export function closeDirectDraft() {
+  setState({ view: "channel", directDraft: null, directSending: false });
+  markCurrentRead();
+}
+
 /** Adresses e-mail déjà demandées, pour la fiche d’une personne (#503). */
 const emails = new Map<string, Promise<string | null>>();
 

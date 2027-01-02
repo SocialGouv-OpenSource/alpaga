@@ -22,6 +22,7 @@ import {
   cancelVerification,
   channelTitle,
   closeChannel,
+  closeDirectDraft,
   closeModal,
   closeRhs,
   getState,
@@ -36,6 +37,7 @@ import {
 import { AccountTab, MentionsTab, SearchTab, ThreadsTab } from "./Tabs";
 import { setLayers, watchBack } from "./backStack";
 import { ChannelScreen } from "./ChannelScreen";
+import { DirectScreen } from "./DirectScreen";
 import { Home, TeamDrawer } from "./Home";
 import { IconChats } from "./icons";
 import { useIncomingShare } from "./incoming";
@@ -128,15 +130,19 @@ function useResumeRead() {
   }, []);
 }
 
+/** La personne d’une conversation à commencer, quand son écran est ouvert (#2025). */
+const startingWith = (s: State) => (s.view === "direct" ? s.directDraft : null);
+
 /** Couches ouvertes, de la plus profonde à celle du dessus. */
 function useDepth(): number {
   const tab = useNav((n) => n.tab);
   const sheet = useNav((n) => n.sheet);
   const teams = useNav((n) => n.teams);
   const channelOpen = useStore((s) => s.channelId !== null);
+  const starting = useStore((s) => startingWith(s) !== null);
   const layer = useStore((s) => isLayer(s.rhs));
   const modal = useStore((s) => s.modal !== null || s.showRecovery || s.verificationReceived);
-  return [tab !== "home", channelOpen, layer, modal, sheet !== null, teams].filter(Boolean).length;
+  return [tab !== "home", channelOpen, starting, layer, modal, sheet !== null, teams].filter(Boolean).length;
 }
 
 /** Ferme la couche du dessus (bouton Retour d’Android, geste retour). */
@@ -148,6 +154,7 @@ function closeTop() {
   else if (s.showRecovery) setState({ showRecovery: false });
   else if (s.modal) closeModal();
   else if (isLayer(s.rhs)) closeRhs();
+  else if (startingWith(s)) closeDirectDraft();
   else if (s.channelId) closeChannel();
   else if (getNav().tab !== "home") setTab("home");
 }
@@ -402,6 +409,8 @@ const TAB_TITLES: Record<Tab, string> = {
 function topScreen(s: State, tab: Tab): string | undefined {
   if (s.session.kind !== "ready") return sessionScreen(s.session.kind);
   if (s.rhs && isLayer(s.rhs)) return panelTitle(s.rhs);
+  const person = startingWith(s);
+  if (person) return person.name;
   const channel = channelById(s, s.channelId);
   return channel ? channelTitle(channel) : TAB_TITLES[tab];
 }
@@ -436,6 +445,7 @@ function useScrolledMark() {
 
 function Shell() {
   const channel = useStore((s) => channelById(s, s.channelId));
+  const person = useStore(startingWith);
   const layer = useStore((s) => isLayer(s.rhs));
   const depth = useDepth();
   const page = useScrolledMark();
@@ -444,7 +454,7 @@ function Shell() {
   useLongPress();
   // Un écran recouvert par un autre devient inerte : le lecteur d’écran ne lit
   // que celui du dessus (et ses titres), et Tab ne va plus dans ce qu’on ne voit pas.
-  const covered = channel !== undefined || layer;
+  const covered = channel !== undefined || person !== null || layer;
   return (
     <div className="m-app">
       {/* Un seul main, autour des écrans empilés (RGAA 9.2) : celui du dessus est le seul
@@ -460,12 +470,27 @@ function Shell() {
             level={1}
             close={{ label: "Retour aux canaux", run: closeChannel }}
             frame={(content) => (
+              <section className="m-layer m-channel" aria-label="Conversation en erreur" inert={person !== null || layer}>
+                {content}
+              </section>
+            )}
+          >
+            <ChannelScreen c={channel} covered={person !== null || layer} />
+          </Protection>
+        )}
+        {person && (
+          <Protection
+            key={person.userId}
+            subject="Cette conversation"
+            level={1}
+            close={{ label: "Retour", run: closeDirectDraft }}
+            frame={(content) => (
               <section className="m-layer m-channel" aria-label="Conversation en erreur" inert={layer}>
                 {content}
               </section>
             )}
           >
-            <ChannelScreen c={channel} covered={layer} />
+            <DirectScreen person={person} covered={layer} />
           </Protection>
         )}
         <RhsLayer />
