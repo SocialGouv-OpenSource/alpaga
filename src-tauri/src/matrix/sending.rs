@@ -21,6 +21,11 @@
 //!   pour une coupure trop courte pour arrêter la synchronisation ;
 //! - à chaque envoi de l'utilisateur dans le salon.
 //!
+//! Un refus du serveur (droits retirés, message trop long…) ne se relance pas : le
+//! message reste dans le canal avec « Échec de l'envoi ». Le moteur le dit aussi dans un
+//! bandeau, avec le nom du canal (#1919) : l'utilisateur a pu en ouvrir un autre, et un
+//! lecteur d'écran ne lit pas une ligne qui change dans le fil.
+//!
 //! Une reprise qui rate deux fois de suite peut venir du cache d'événements
 //! (#562) : repris d'une ancienne version, il a renvoyé une erreur de sa base
 //! à chaque synchronisation (`QueryReturnedNoRows`), et l'app est restée hors
@@ -42,7 +47,8 @@ use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::{
     Client, Room,
     event_cache::EventCacheError,
-    send_queue::{RoomSendQueueUpdate, SendQueueUpdate},
+    ruma::{OwnedRoomId, OwnedTransactionId},
+    send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueUpdate},
 };
 use matrix_sdk_ui::{
     room_list_service,
@@ -51,6 +57,7 @@ use matrix_sdk_ui::{
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
 use super::{Arc, MatrixService, sync_loops::Synchro};
+use crate::notifications;
 
 /// Premier délai avant une relance.
 const FIRST_RETRY: Duration = Duration::from_secs(5);
@@ -126,6 +133,24 @@ impl MatrixService {
     /// La synchronisation marche (`true`) ou est en panne (#563).
     fn emit_sync_status(&self, online: bool) {
         let _ = self.app.emit("sync-status", online);
+    }
+
+    /// Le serveur a refusé un envoi : le dire, si c'est un nouveau message (#1919). Une
+    /// modification et une suppression ont leur propre suivi (`edits.rs`) ; une réaction
+    /// n'est pas un message.
+    async fn tell_refused(self: Arc<Self>, client: Client, room_id: OwnedRoomId, refused: OwnedTransactionId) {
+        let Some(room) = client.get_room(&room_id) else { return };
+        let Ok((waiting, _)) = room.send_queue().subscribe().await else { return };
+        let Some(echo) = waiting.into_iter().find(|echo| echo.transaction_id == refused) else { return };
+        let LocalEchoContent::Event { serialized_event, .. } = echo.content else { return };
+        let (content, kind) = serialized_event.raw();
+        if !new_message(kind, content.json().get()) {
+            return;
+        }
+        let name = room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name());
+        let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
+        let name = notifications::room_label(name.unwrap_or_else(|| room_id.to_string()), false, &direct);
+        self.notice(&format!("Message non envoyé dans «\u{a0}{name}\u{a0}»\u{a0}: le serveur l’a refusé."));
     }
 
     /// Après une coupure : voir le haut du module.
@@ -231,6 +256,13 @@ impl MatrixService {
                         // Écrit hors ligne dans un fil que l'on ne suivait plus (#1773).
                         self.spawn_in_session(self.clone().follow_written());
                     }
+                    Ok(SendQueueUpdate {
+                        room_id,
+                        update: RoomSendQueueUpdate::SendError { transaction_id, is_recoverable: false, .. },
+                    }) => {
+                        let client = client.clone();
+                        self.spawn_in_session(self.clone().tell_refused(client, room_id, transaction_id));
+                    }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
                 },
@@ -297,6 +329,15 @@ fn describe(state: &State) -> String {
     }
 }
 
+/// Un message ou un sondage de plus dans le canal, et pas la modification d'un autre.
+fn new_message(kind: &str, content: &str) -> bool {
+    if !matches!(kind, "m.room.message" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start") {
+        return false;
+    }
+    let content: serde_json::Value = serde_json::from_str(content).unwrap_or_default();
+    content["m.relates_to"]["rel_type"] != "m.replace"
+}
+
 /// Attend l'instant donné ; sans instant, jamais.
 async fn wait_until(at: Option<Instant>) {
     match at {
@@ -316,6 +357,17 @@ fn schedule(retry: &mut Option<Instant>, delay: &mut Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ce qu'un refus fait dire (#1919) : les messages nouveaux, pas ce qui change un autre message.
+    #[test]
+    fn only_a_new_message_counts() {
+        let reply = r#"{"m.relates_to":{"m.in_reply_to":{"event_id":"$a"},"rel_type":"m.thread","event_id":"$a"}}"#;
+        assert!(new_message("m.room.message", "{}"));
+        assert!(new_message("m.room.message", reply));
+        assert!(new_message("org.matrix.msc3381.poll.start", "{}"));
+        assert!(!new_message("m.room.message", r#"{"m.relates_to":{"rel_type":"m.replace","event_id":"$a"}}"#));
+        assert!(!new_message("m.reaction", "{}"));
+    }
 
     #[test]
     fn the_delay_doubles_up_to_one_minute() {
