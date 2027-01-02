@@ -251,6 +251,8 @@ export type Modal =
   | "send-later"
   /** Renvoyer un message programmé peut-être déjà parti : `resending` (#1776). */
   | "send-again"
+  /** Se déconnecter alors que des messages programmés attendent : ils seraient perdus (#1912). */
+  | "logout"
   /** Aller à une date (#968) : le jour, dans le canal `modalRoom`. */
   | "go-to-date"
   /** « Ne pas déranger » (#645) : la durée. */
@@ -3650,6 +3652,18 @@ export function cancelVerification() {
 
 /** « Quitter Alpaga » (#557), depuis le menu du compte ou Ctrl+Q sous Windows et Linux. */
 export const quitApp = () => void backend.quit().catch(() => {});
+
+/** « Se déconnecter » : des messages programmés s’effaceraient avec le compte, on demande d’abord (#1912). */
+export function askLogout() {
+  if (state.scheduled.length) setState({ modal: "logout" });
+  else void logout();
+}
+
+/** « Voir les messages », depuis cette question : leur panneau, même s’il est déjà ouvert. */
+export function showScheduled() {
+  closeModal();
+  if (state.rhs?.kind !== "scheduled") openPanel("scheduled");
+}
 
 export async function logout() {
   if (state.mode === "demo") {

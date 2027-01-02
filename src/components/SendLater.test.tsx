@@ -7,7 +7,7 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mondayAtNine, tomorrowAtNine } from "../lib/format";
-import { askSendLater, canSendLater, enterDemo, getState, openPanel, setDraft, setState, tlKey } from "../lib/store";
+import { askLogout, askSendLater, canSendLater, enterDemo, getState, openPanel, setDraft, setState, tlKey } from "../lib/store";
 import type { BackendEvents, Scheduled, ScheduledFate } from "../lib/types";
 import { Modals } from "./Dialogs";
 import { RightPanel } from "./RightPanel";
@@ -294,4 +294,34 @@ it("« @room » dans un grand canal : la question se pose en programmant, et « 
   expect(faux.envoyes).toEqual([]);
   expect(getState()).toMatchObject({ modal: null, roomNotice: null });
   expect(getState().drafts[ZONE] ?? "").toBe("");
+});
+
+it("se déconnecter demande d’abord s’il reste un message programmé (#1912)", async () => {
+  await montrer(programme("waiting"));
+  await ecrire("Brouillon");
+  await act(async () => askLogout());
+  const question = () => container.querySelector("[role=alertdialog]")?.textContent ?? "";
+  expect(question()).toMatch(/1 message programmé ne partira pas\. La déconnexion l’efface de cet appareil, avec 1 brouillon\./);
+
+  await cliquer("Annuler");
+  expect(getState()).toMatchObject({ modal: null, session: { kind: "ready" } });
+
+  // Son panneau est déjà ouvert : il le reste.
+  await act(async () => askLogout());
+  await cliquer("Voir le message");
+  expect(getState()).toMatchObject({ modal: null, rhs: { kind: "scheduled" }, session: { kind: "ready" } });
+
+  // Il part pendant que la question est ouverte.
+  await act(async () => askLogout());
+  await act(async () => setState({ scheduled: [] }));
+  expect(question()).toContain("Vos messages programmés sont partis.");
+  expect(bouton("Voir le message")).toBeUndefined();
+  await cliquer("Quitter la démo");
+  expect(getState().session.kind).toBe("loggedOut");
+});
+
+it("sans message programmé, se déconnecter ne demande rien, même avec un brouillon (#1912)", async () => {
+  await ecrire("Brouillon");
+  await act(async () => askLogout());
+  expect(getState()).toMatchObject({ modal: null, session: { kind: "loggedOut" } });
 });
