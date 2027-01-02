@@ -146,7 +146,8 @@ async fn chercher_a(client: &reqwest::Client, adresse: &str, dossier: &Path, ret
     }
 }
 
-/// Le mandataire et les certificats du système, comme pour Tchap.
+/// Les certificats du système. Le mandataire, lui, n'est lu que dans les variables
+/// d'environnement (`HTTPS_PROXY`…), pas dans les Réglages Système du Mac.
 fn client(base: reqwest::ClientBuilder) -> reqwest::Result<reqwest::Client> {
     base.redirect(redirect::Policy::custom(|essai| {
         if essai.previous().len() > REDIRECTIONS || !chez_github(essai.url()) {
