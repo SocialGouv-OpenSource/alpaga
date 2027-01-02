@@ -1,6 +1,6 @@
 //! Connexion à un serveur hors Tchap (#1179), contre un faux serveur : ce qui
 //! est demandé et dans quel ordre, ce que devient le mot de passe, et chaque
-//! refus. Contre un vrai Synapse : `reel_autre_serveur_*` (`reel_tests.rs`).
+//! refus ; puis la connexion par le navigateur (#1856). Contre un vrai Synapse : `reel_autre_serveur_*` (`reel_tests.rs`).
 
 use std::{
     io::Write,
@@ -18,8 +18,9 @@ use matrix_sdk::test_utils::{
 use serde_json::{Value, json};
 
 use super::{
+    SessionState, URL_SCHEME, Url,
     antivirus::Verdict,
-    session_tests::{Bench, FauxServeur, mock_server},
+    session_tests::{Bench, FauxServeur, mock_server, sso_state},
 };
 
 const USER: &str = "camille";
@@ -348,6 +349,8 @@ async fn une_session_deja_la_n_est_pas_remplacee() {
     bench.service.clone().restore().await;
     let error = attempt(&bench, &server.uri()).await.unwrap_err();
     assert!(error.contains("l'effacerait"), "{error}");
+    let error = bench.service.clone().login_browser(server.uri()).await.unwrap_err().to_string();
+    assert!(error.contains("l'effacerait"), "{error}");
     assert_eq!(bench.stored().unwrap().store_id, "base-actuelle");
     assert_eq!(bench.stores(), ["base-actuelle"]);
 
@@ -356,4 +359,101 @@ async fn une_session_deja_la_n_est_pas_remplacee() {
     bench.service.clone().restore().await;
     assert_eq!(attempt(&bench, &server.uri()).await.unwrap_err(), "Une session est déjà ouverte.");
     assert!(!bench.stored().unwrap().other_server);
+}
+
+/// Un serveur qui a sa page de connexion, et pas de mot de passe.
+async fn with_page() -> FauxServeur {
+    let server = mock_server().await;
+    server.mock_versions().with_simplified_sliding_sync().ok().mount().await;
+    announces(&server, json!([{ "type": "m.login.sso" }, { "type": "m.login.token" }])).await;
+    server
+}
+
+/// Le retour du navigateur, avec un jeton que le journal ne doit pas avoir.
+const TOKEN: &str = "jeton-fictif-1856";
+
+fn back(state: &str) -> Url {
+    Url::parse(&format!("{URL_SCHEME}://sso?state={state}&loginToken={TOKEN}")).unwrap()
+}
+
+/// La page du serveur s'ouvre, son retour ouvre la session, rangée comme celle
+/// d'un autre serveur.
+#[tokio::test]
+async fn connexion_par_le_navigateur() {
+    let server = with_page().await;
+    server.mock_login().ok().expect(1).named("connexion").mount().await;
+    let bench = Bench::new();
+    let mut login = tokio::spawn(bench.service.clone().login_browser(server.uri()));
+
+    let page = bench.login_page(&mut login).await;
+    assert!(page.as_str().starts_with(&server.uri()), "{page}");
+    assert!(matches!(bench.service.session_state(), SessionState::LoggingIn { url: Some(_), .. }));
+    bench.service.open_url(back(&sso_state(&page)));
+    login.await.unwrap().unwrap();
+
+    let sent = logins(&server).await;
+    assert_eq!((&sent[0]["type"], &sent[0]["token"]), (&json!("m.login.token"), &json!(TOKEN)));
+    let stored = bench.stored().expect("session rangée");
+    assert!(stored.other_server);
+    assert_eq!(stored.homeserver.trim_end_matches('/'), server.uri());
+    assert_eq!(bench.stores(), [stored.store_id.as_str()]);
+    bench.service.clone().logout().await.unwrap();
+}
+
+/// Annulée, ou refusée par le serveur au retour : l'écran de connexion revient
+/// avec une phrase d'ici, et rien ne reste. Le serveur répète le jeton reçu : il
+/// n'arrive ni à l'écran ni au journal.
+#[tokio::test]
+async fn connexion_par_le_navigateur_sans_suite() {
+    for (cancelled, expected) in [(true, "Connexion annulée."), (false, "n'a pas accepté cette connexion")] {
+        let server = with_page().await;
+        let refused = json!({ "errcode": "M_FORBIDDEN", "error": format!("non : {TOKEN}") });
+        answers(&server, ResponseTemplate::new(403).set_body_json(refused)).await;
+        let journal = Journal::default();
+        let listening = journal.listen();
+        let bench = Bench::new();
+        let mut login = tokio::spawn(bench.service.clone().login_browser(server.uri()));
+        let state = sso_state(&bench.login_page(&mut login).await);
+        if cancelled {
+            bench.service.cancel_login();
+        } else {
+            bench.service.open_url(back(&state));
+        }
+        let error = login.await.unwrap().unwrap_err().to_string();
+        drop(listening);
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(logins(&server).await.len(), usize::from(!cancelled));
+        assert!(
+            matches!(bench.service.session_state(), SessionState::LoggedOut { error: Some(shown), .. } if shown == error)
+        );
+        let journal = journal.text();
+        assert!(journal.contains("connexion à un autre serveur impossible"), "refus absent du journal");
+        assert!(!journal.contains(TOKEN), "le jeton est au journal");
+        assert!(bench.stored().is_none() && bench.stores().is_empty(), "il reste quelque chose ({expected})");
+        // Un retour tardif ne mène à rien.
+        bench.service.open_url(back(&state));
+        assert!(bench.service.sso_wait.lock().unwrap().is_none());
+    }
+}
+
+/// Un serveur qui ne convient pas le dit sans ouvrir de page, et sans quitter
+/// l'écran de connexion.
+#[tokio::test]
+async fn navigateur_jamais_ouvert() {
+    let old = mock_server().await;
+    old.mock_versions().ok().mount().await;
+    announces(&old, json!([{ "type": "m.login.sso" }])).await;
+    let without = ordinary().await;
+    for (address, expected) in [
+        (without.uri(), "ne propose pas la connexion par le navigateur"),
+        (old.uri(), "trop ancien"),
+        ("http://matrix.exemple.invalid".to_owned(), "HTTPS"),
+    ] {
+        let bench = Bench::new();
+        let error = bench.service.clone().login_browser(address).await.unwrap_err().to_string();
+        assert!(error.contains(expected), "{expected} : {error}");
+        assert_eq!(bench.pages_opened(), 0, "page ouverte ({expected})");
+        assert!(bench.emitted("session").is_empty(), "l'écran de connexion a changé ({expected})");
+        assert!(bench.stores().is_empty(), "la base neuve reste ({expected})");
+    }
 }

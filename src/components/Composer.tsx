@@ -27,13 +27,14 @@ import { commandOptions, commandQuery, commandText, type Command } from "../lib/
 import { emoticonBefore } from "../lib/emoticones";
 import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
-import { mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
+import { channelQuery, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
 import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
   askSendLater,
   canSendLater,
   addMention,
+  channelLink,
   attachFiles,
   cancelEdit,
   cancelReply,
@@ -75,6 +76,7 @@ import {
   IconSend,
   IconSmile,
 } from "./icons";
+import { ChannelSuggestions, useChannelOptions, type ChannelOption } from "./ChannelSuggestions";
 import { CommandSuggestions } from "./CommandSuggestions";
 import { EmojiSuggestions, useEmojiOptions } from "./EmojiSuggestions";
 import { AbsentNotice } from "./AbsentNotice";
@@ -187,27 +189,32 @@ export function Composer({
   const [selected, setSelected] = useState(0);
   const token = roomId && focused && cursor >= 0 ? mentionQuery(value, cursor) : null;
   const { options, direct } = useMentionOptions(roomId, token ? token.query : null);
+  // Canaux (#1812) : leur liste quand un « # » en début de mot est suivi d’une lettre.
+  const channelToken = !token && roomId && focused && cursor >= 0 ? channelQuery(value, cursor) : null;
+  const channelOptions = useChannelOptions(channelToken ? channelToken.query : null);
   // Codes « :nom: » (#286) : liste d’emojis quand un « : » en début de mot précède deux
   // lettres au moins, comme dans Mattermost. Une mention passe avant.
-  const emojiToken = !token && focused && cursor >= 0 ? emojiQuery(value, cursor) : null;
+  const emojiToken = !token && !channelToken && focused && cursor >= 0 ? emojiQuery(value, cursor) : null;
   const { options: emojis, all: emojiList } = useEmojiOptions(emojiToken ? emojiToken.query : null);
   // Commandes « / » (#742) : la liste tant que le premier mot du message se tape.
   const commandTyped =
-    !token && !emojiToken && roomId && !editing && focused && cursor >= 0 ? commandQuery(value, cursor) : null;
+    !token && !channelToken && !emojiToken && roomId && !editing && focused && cursor >= 0 ? commandQuery(value, cursor) : null;
   const commandToken = commandTyped === null ? null : { start: 0, query: commandTyped };
   const commands = useMemo(() => (commandTyped === null ? [] : commandOptions(commandTyped)), [commandTyped]);
-  /** Ce qui se tape depuis « @ », « : » ou « / », avec sa liste. */
-  const typing = token ?? emojiToken ?? commandToken;
+  /** Ce qui se tape depuis « @ », « # », « : » ou « / », avec sa liste. */
+  const typing = token ?? channelToken ?? emojiToken ?? commandToken;
   const open = !!token && dismissed !== token.start && options.length > 0;
+  const channelOpen = !!channelToken && dismissed !== channelToken.start && channelOptions.length > 0;
   const emojiOpen = !!emojiToken && dismissed !== emojiToken.start && emojis.length > 0;
   const commandOpen = !!commandToken && dismissed !== commandToken.start && commands.length > 0;
-  const suggesting = open || emojiOpen || commandOpen;
-  const count = open ? options.length : emojiOpen ? emojis.length : commands.length;
+  const suggesting = open || channelOpen || emojiOpen || commandOpen;
+  const count = open ? options.length : channelOpen ? channelOptions.length : emojiOpen ? emojis.length : commands.length;
   const active = Math.min(selected, count - 1);
   const listId = `${id}-mentions`;
+  const channelListId = `${id}-canaux`;
   const emojiListId = `${id}-emojis`;
   const commandListId = `${id}-commandes`;
-  const shownList = open ? listId : emojiOpen ? emojiListId : commandListId;
+  const shownList = open ? listId : channelOpen ? channelListId : emojiOpen ? emojiListId : commandListId;
   const mentioning = !!token;
   /** Sélecteur d’emoji ouvert. */
   const [picking, setPicking] = useState(false);
@@ -516,6 +523,16 @@ export function Composer({
     insert(a > 0 && !/\s/.test(value[a - 1]) ? " @" : "@");
   };
 
+  /** Remplace ce qui se tape depuis `start` (le mot entier) par `label`, suivi d’une espace. */
+  const complete = (el: HTMLTextAreaElement, start: number, label: string) => {
+    const rest = value.slice(cursor);
+    const word = /^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0;
+    const space = rest.slice(word).startsWith(" ") ? "" : " ";
+    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
+    el.focus({ preventScroll: true });
+    retype(el, start, cursor + word, label + space, start + label.length + 1);
+  };
+
   /**
    * La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une
    * espace. Comme un emoji choisi : par l’édition du navigateur, et le clavier reste ouvert.
@@ -524,13 +541,16 @@ export function Composer({
     const el = ref.current;
     if (!token || !el) return;
     const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
-    const rest = value.slice(cursor);
-    const word = /^[\p{L}\p{N}_.-]*/u.exec(rest)?.[0].length ?? 0;
-    const space = rest.slice(word).startsWith(" ") ? "" : " ";
     if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
-    // Le focus pendant le geste : iOS garde ainsi le clavier ouvert.
-    el.focus({ preventScroll: true });
-    retype(el, token.start, cursor + word, label + space, token.start + label.length + 1);
+    complete(el, token.start, label);
+  };
+
+  /** Le canal choisi, de même : « #nom », qui part en lien vers lui (#1812). */
+  const chooseChannel = ({ channel, label }: ChannelOption) => {
+    const el = ref.current;
+    if (!channelToken || !el) return;
+    addMention(draftKey, { label, href: channelLink(channel) }, !!editing);
+    complete(el, channelToken.start, label);
   };
 
   /**
@@ -625,6 +645,7 @@ export function Composer({
       if ((e.key === "Enter" || e.key === "Tab") && plain && !e.nativeEvent.isComposing) {
         e.preventDefault();
         if (open) choose(options[active]);
+        else if (channelOpen) chooseChannel(channelOptions[active]);
         else if (emojiOpen) chooseEmoji(emojis[active]);
         else chooseCommand(commands[active]);
         return;
@@ -770,6 +791,17 @@ export function Composer({
             direct={direct}
             onHover={setSelected}
             onChoose={choose}
+          />
+        )}
+        {channelOpen && channelToken && (
+          <ChannelSuggestions
+            id={channelListId}
+            options={channelOptions}
+            selected={active}
+            query={channelToken.query}
+            roomId={roomId}
+            onHover={setSelected}
+            onChoose={chooseChannel}
           />
         )}
         {emojiOpen && (

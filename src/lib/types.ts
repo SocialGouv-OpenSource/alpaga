@@ -74,6 +74,8 @@ export interface Channel {
   /** Avatar du salon ; pour un message direct, celui de l’autre personne. */
   avatar: string | null;
   kind: ChannelKind;
+  /** Forum fermé aux autres serveurs de Tchap, comme ceux d’Intradef (#1830). Absent : non. */
+  ownServerOnly?: boolean;
   /** Pour un message direct : l'identifiant Matrix de l'autre personne. */
   peer: string | null;
   external: boolean | null;
@@ -119,6 +121,11 @@ export interface Channel {
   order: number;
   /** Section personnelle où le canal est rangé. */
   section: string | null;
+  /**
+   * Conversation privée masquée de la liste, sans l’avoir quittée (#1825) : elle y revient au
+   * message suivant, ou quand on l’ouvre. Jamais en favori ni non lue. Absent : non.
+   */
+  hidden?: boolean;
   /** Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi. */
   aliases: string[];
   /** Remplacé par une nouvelle version (`m.room.tombstone`, #1139) : le canal où aller. */
@@ -459,10 +466,14 @@ export interface NewChannel {
   external: boolean;
 }
 
-/** Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750). */
+/**
+ * Le canal qui vient d’être créé. `filed` faux : il existe, mais l’équipe a refusé de le ranger (#1750).
+ * `already` : un essai précédent, resté sans réponse, l’avait déjà créé (#1830).
+ */
 export interface CreatedChannel {
   id: string;
   filed: boolean;
+  already: boolean;
 }
 
 /** Rôle Tchap dans un canal : administrateur (100), modérateur (50) ou membre. */
@@ -480,6 +491,14 @@ export interface Member {
   canChangeRole: boolean;
   /** L’utilisateur peut retirer ce membre (ou annuler son invitation). */
   canRemove: boolean;
+}
+
+/** Canaux en commun avec une personne (#1815), parmi ceux demandés. */
+export interface SharedRooms {
+  /** La personne y est. */
+  roomIds: string[];
+  /** L’appareil ne connaît pas tous leurs membres : elle y est peut-être. */
+  unsure: string[];
 }
 
 /** Membres d’un canal ou d’une équipe et ce que l’utilisateur peut y faire. */
@@ -1029,6 +1048,8 @@ export interface Backend {
   otherServer(): Promise<{ adresse: string } | null>;
   /** Connexion à un serveur hors Tchap. L’erreur rendue est une phrase à montrer. */
   loginPassword(address: string, user: string, password: string): Promise<void>;
+  /** La même, par la page du serveur dans le navigateur (#1856) : aucun mot de passe ne passe par Alpaga. */
+  loginBrowser(address: string): Promise<void>;
   cancelLogin(): Promise<void>;
   recover(key: string): Promise<void>;
   skipRecovery(): Promise<void>;
@@ -1078,6 +1099,10 @@ export interface Backend {
   ): Promise<void>;
   /** Supprime un message pour tout le monde : le sien, ou celui d’un autre pour un modérateur. */
   redactMessage(roomId: string, threadRoot: string | null, eventId: string): Promise<void>;
+  /** Renvoie un message refusé par le serveur (#1940) ; `id` : celui de sa ligne, il n’a pas d’`eventId`. */
+  resendMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
+  /** Supprime un message refusé, resté sur l’appareil. */
+  discardMessage(roomId: string, threadRoot: string | null, id: string): Promise<void>;
   /** Transfère un message vers un autre canal ou une conversation (#616), tel quel. */
   forwardMessage(roomId: string, threadRoot: string | null, eventId: string, toRoomId: string): Promise<void>;
   /** Signale un message à la modération du serveur (#784) ; `reason` : le motif, vide s’il n’y en a pas. */
@@ -1206,6 +1231,11 @@ export interface Backend {
    * souvent que ceux qui y ont écrit récemment.
    */
   knownPeople(roomIds: string[]): Promise<Person[]>;
+  /**
+   * Canaux en commun avec une personne (#1815), parmi ceux-ci, d’après l’appareil. `ask` demande
+   * au serveur les membres de ceux qu’il ne connaît pas tous : une requête par canal.
+   */
+  sharedRooms(userId: string, roomIds: string[], ask: boolean): Promise<SharedRooms>;
   /** Personnes ignorées, telles que l’appareil les connaît : sans requête au serveur (#1582). */
   knownIgnored(): Promise<string[]>;
   /** Adresse e-mail d'une personne, vérifiée par le serveur d'identité de Tchap ; null si inconnue (#503). */
@@ -1287,8 +1317,12 @@ export interface Backend {
   /** Supprime une section : ses canaux retournent dans Canaux. */
   deleteSection(id: string): Promise<void>;
   setSectionOrder(order: string[]): Promise<void>;
+  /** Ordre des équipes (#1816), gardé dans le compte comme le fait Element. */
+  setTeamOrder(teamIds: string[]): Promise<void>;
   /** Range un canal ; il quitte sa place précédente (une seule à la fois, comme dans Element). */
   setChannelSection(roomId: string, target: Placement): Promise<void>;
+  /** Masque une conversation privée de la liste, ou l’y remet, sur tous les appareils (#1825). */
+  setConversationHidden(roomId: string, hidden: boolean): Promise<void>;
   /**
    * Règle les notifications d’un canal (`null` : réglage par défaut du compte). Faux : le
    * niveau est enregistré, mais @room, qui était ignoré, ne l’est peut-être plus (#1194).

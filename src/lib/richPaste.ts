@@ -77,7 +77,8 @@ function styled(el: Element, around: Style): Style {
 function linkOf(el: Element): string | undefined {
   const href = el.getAttribute("href")?.trim() ?? "";
   if (!SAFE_URL.test(href) || parsePermalink(href)?.kind === "user") return undefined;
-  return href.replace(/[\s()<>\\|]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+  // Une espace insécable s’y écrit sur deux octets, que `encodeURIComponent` connaît ; il laisse les parenthèses.
+  return href.replace(/[\s()<>\\|]/g, (c) => (/[()]/.test(c) ? `%${c.charCodeAt(0).toString(16)}` : encodeURIComponent(c)));
 }
 
 /** Masqué, avec tout ce qu’il contient. */
@@ -208,6 +209,9 @@ function inlineMarkdown(runs: Run[]): string {
   return same ? rich : written(runs, false);
 }
 
+/** Les « # » de la fin d’un titre, que le Markdown prendrait pour sa fermeture. */
+const headingEnd = (line: string) => line.replace(/(^|\s)(?=#+$)/, "$1\\");
+
 /** Un début de ligne que le Markdown lirait comme un titre, une liste, une citation ou un trait. */
 const lineStart = (line: string) =>
   line.replace(/^(\d{1,9})([.)])(?=\s|$)/, "$1\\$2").replace(/^(?=#{1,6}(?:\s|$)|>|[-+*](?:\s|$)|={2,}\s*$|-{2,}\s*$)/, "\\");
@@ -224,10 +228,17 @@ function seen(el: Element, around: Style): string {
 
 // ------------------------------------------------------------------ blocs
 
+const indentOf = (block: Block) => block.text.length - block.text.trimStart().length;
+/** Juste sous un texte, seule une liste qui commence à 1 s’ouvre : les autres veulent une ligne vide. */
+const opensLate = (before: Block, block: Block) =>
+  /^ *(?!1\. )\d+\. /.test(block.text) && block.kind === "item" && (before.kind !== "item" || indentOf(block) > indentOf(before));
+
 class Reader {
   blocks: Block[] = [];
   private runs: Run[] = [];
   private gap = false;
+  /** Les niveaux ouverts d’une liste de Word, chacun avec la largeur de sa puce. */
+  private levels: { level: number; width: number }[] = [];
 
   add(text: string, style: Style) {
     if (!style.tiny && !style.unseen) this.runs.push({ ...style, text });
@@ -242,12 +253,13 @@ class Reader {
     for (const runs of parts) {
       const text = inlineMarkdown(runs);
       const rich = text !== written(runs.map(({ text }) => ({ text })), false);
-      if (kind === "h") this.push({ kind, rich: true, text: prefix + text.replace(/\n/g, " ") });
+      if (kind === "h") this.push({ kind, rich: true, text: prefix + headingEnd(text.replace(/\n/g, " ")) });
       else this.push({ kind: parts.length > 1 ? "p" : kind, rich, text: text.split("\n").map(lineStart).join("\n") });
     }
   }
 
   private push(block: Block) {
+    if (block.kind !== "item") this.levels = [];
     this.blocks.push({ ...block, gap: this.gap });
     this.gap = false;
   }
@@ -275,9 +287,10 @@ class Reader {
     if (level) {
       this.flush();
       const mark = Array.from(el.querySelectorAll("span")).find((s) => /mso-list:\s*ignore/i.test(s.getAttribute("style") ?? ""));
-      const number = /^\s*(?:(\d{1,9})|[a-z]{1,4})[.)]/i.exec(mark?.textContent ?? "");
+      // « 2.1. » est le premier de son niveau : seul son dernier nombre compte.
+      const number = /^\s*(?:(?:\d{1,9}\.)*(\d{1,9})[.)]?|[a-z]{1,4}[.)])(?!\S)/i.exec(mark?.textContent ?? "");
       mark?.remove();
-      return this.item(el, around, number ? `${number[1] ?? 1}. ` : "- ", "    ".repeat(Number(level) - 1));
+      return this.wordItem(el, around, number ? `${number[1] ?? 1}. ` : "- ", Number(level));
     }
     const heading = /^h([1-6])$/.exec(tag)?.[1];
     if (heading) {
@@ -330,7 +343,9 @@ class Reader {
   private list(el: Element, around: Style, indent: string) {
     const ordered = tagOf(el) === "ol";
     let number = Math.max(0, Math.min(Number.parseInt(el.getAttribute("start") ?? "1", 10) || 1, 99_999));
-    let mark = "- ";
+    // Sans élément avant elle, une liste imbriquée n’est en retrait de rien.
+    let mark = "";
+    this.levels = [];
     for (const child of Array.from(el.children)) {
       if (hidden(child)) continue;
       // Word et Google Docs posent la liste imbriquée à côté de l’élément, pas dedans.
@@ -342,14 +357,28 @@ class Reader {
     }
   }
 
+  /**
+   * Un élément d’une liste de Word, en retrait de ceux qui le précèdent seulement : copiée à partir
+   * de son deuxième niveau, ou quand elle en saute un, elle aurait trop de retrait et deviendrait du code.
+   */
+  private wordItem(el: Element, around: Style, mark: string, level: number) {
+    const outer = this.levels.filter((open) => open.level < level);
+    const before = this.blocks.length;
+    this.item(el, around, mark, " ".repeat(outer.reduce((sum, open) => sum + open.width, 0)));
+    if (this.blocks.length > before) this.levels = [...outer, { level, width: mark.length }];
+  }
+
   private item(el: Element, around: Style, mark: string, indent: string) {
     const inside = new Reader();
     inside.children(el, styled(el, around));
     inside.flush();
-    const content = inside.blocks.map((block) => block.text).join("\n");
+    const content = inside.blocks.reduce(
+      (out, block, i) => out + (i ? (opensLate(inside.blocks[i - 1], block) ? "\n\n" : "\n") : "") + block.text,
+      "",
+    );
     if (!content) return;
-    const text = `${mark}${content.replace(/\n/g, `\n${" ".repeat(mark.length)}`)}`;
-    this.push({ rich: true, kind: "item", text: text.replace(/^/gm, indent) });
+    const text = `${mark}${content.replace(/\n(?!\n)/g, `\n${" ".repeat(mark.length)}`)}`;
+    this.push({ rich: true, kind: "item", text: text.replace(/^(?=.)/gm, indent) });
   }
 
   private table(el: HTMLTableElement, around: Style) {
@@ -369,7 +398,8 @@ class Reader {
   text(): string {
     return this.blocks.reduce((out, block, i) => {
       const before = this.blocks[i - 1];
-      const close = before && before.kind === block.kind && !block.gap && (block.kind === "line" || block.kind === "item");
+      const same = before && before.kind === block.kind && !block.gap;
+      const close = same && (block.kind === "line" || (block.kind === "item" && !opensLate(before, block)));
       return out + (i ? (close ? "\n" : "\n\n") : "") + block.text;
     }, "");
   }

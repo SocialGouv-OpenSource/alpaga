@@ -19,7 +19,7 @@ use serde_json::{Value, json, value::RawValue};
 use super::{
     expired_calls_tests::{OTHER, ROOM, listed, open, server, synced},
     rooms_tests::state,
-    session_tests::Bench,
+    session_tests::{Bench, PATIENCE},
 };
 
 /// La copie de ruma-common est prise par le SDK et l'app. Si une montée de
@@ -80,7 +80,7 @@ fn one_of_each(name: &str, x: &Value) -> Vec<Value> {
 /// Attend que la conversation montre ce message.
 async fn shown(bench: &Bench, id: &str) {
     let timeline = bench.service.timeline(ROOM, None).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while !timeline.items().await.iter().any(|item| item.as_event().and_then(|e| e.event_id()).is_some_and(|e| e == id))
     {
         assert!(Instant::now() < deadline, "message absent de la conversation : {id}");
