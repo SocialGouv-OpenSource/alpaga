@@ -343,4 +343,23 @@ describe("canal cité avec « # » (#1812)", () => {
       expect(editableMentions(text, html)).toEqual({ text, refs: [] });
     }
   });
+
+  it("à côté d’un lien tapé vers un canal du même nom, le canal choisi garde le sien (#1910)", () => {
+    const autre = "https://matrix.to/#/!autre:exemple.fr";
+    for (const typed of [`[#général](${autre})`, `[#général](${href})`, `[voir #général](${autre})`]) {
+      const shown = typed.slice(1, typed.indexOf("]"));
+      const link = typed.slice(typed.indexOf("(") + 1, -1).replace("&", "&amp;");
+      const text = `${typed} et #général`;
+      const sent = `<a href="${link}">${shown}</a> et <a href="${href.replace("&", "&amp;")}">#général</a>`;
+      // Le message envoyé, puis le brouillon.
+      for (const html of [sent, draftHtml(text, [general])]) expect(editableMentions(text, html), typed).toEqual({ text, refs: [general] });
+    }
+    // En code, le lien tapé n’en est pas un dans le message envoyé.
+    const code = `\`[#général](${autre})\` et #général`;
+    const html = `<code>[#général](${autre})</code> et <a href="${href.replace("&", "&amp;")}">#général</a>`;
+    expect(editableMentions(code, html)).toEqual({ text: code, refs: [general] });
+    // Entre crochets, sans adresse : ce n’est pas un lien tapé.
+    const text = "[#général] à lire";
+    expect(editableMentions(text, draftHtml(text, [general])).refs).toEqual([general]);
+  });
 });
