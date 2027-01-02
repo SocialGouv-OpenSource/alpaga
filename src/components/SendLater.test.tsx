@@ -172,6 +172,34 @@ it("la liste dit pourquoi un message n’est pas parti", async () => {
   }
 });
 
+it("le nom de chaque bouton dit de quel message il s’agit (#1983)", async () => {
+  const autres: Partial<Scheduled>[] = [
+    { key: "p2", at: mondayAtNine() },
+    { key: "p3", threadRoot: "$fil" },
+    // Un canal quitté depuis : le nom gardé avec le message.
+    { key: "p4", roomId: "quitte", roomName: "#archives" },
+    // Même canal, même heure que p1.
+    { key: "p5", text: "Ordre du jour" },
+  ];
+  const tous = [programme("waiting"), ...autres.map((autre) => ({ ...programme("waiting"), ...autre }))];
+  await act(async () => (faux.poignees as BackendEvents).scheduledMessages(tous));
+  await act(async () => openPanel("scheduled"));
+  await afficher(<RightPanel />);
+  const boutons = [...container.querySelectorAll(".scheduled button")];
+  const noms = boutons.map((b) => b.getAttribute("aria-label")!);
+  expect(noms).toHaveLength(15);
+  expect(new Set(noms).size).toBe(15);
+  // Commande vocale : le nom commence par le texte affiché.
+  for (const b of boutons) expect(b.getAttribute("aria-label")!.startsWith(`${b.textContent} `)).toBe(true);
+  expect(noms.filter((nom) => nom.startsWith("Supprimer"))).toEqual([
+    "Supprimer le message pour #général, demain à 09:00 : Compte rendu",
+    "Supprimer le message pour #général, le 4 janvier à 09:00",
+    "Supprimer le message pour #général, dans un fil, demain à 09:00",
+    "Supprimer le message pour #archives, demain à 09:00",
+    "Supprimer le message pour #général, demain à 09:00 : Ordre du jour",
+  ]);
+});
+
 const montrer = async (m: Scheduled) => {
   await act(async () => (faux.poignees as BackendEvents).scheduledMessages([m]));
   await act(async () => openPanel("scheduled"));
