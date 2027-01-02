@@ -27,7 +27,7 @@ import { commandOptions, commandQuery, commandText, type Command } from "../lib/
 import { emoticonBefore } from "../lib/emoticones";
 import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
-import { channelQuery, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
+import { channelQuery, distinctLabel, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
 import { insertion, inFence, richPaste } from "../lib/richPaste";
 import {
@@ -549,8 +549,12 @@ export function Composer({
   const chooseChannel = ({ channel, label }: ChannelOption) => {
     const el = ref.current;
     if (!channelToken || !el) return;
-    addMention(draftKey, { label, href: channelLink(channel) }, !!editing);
-    complete(el, channelToken.start, label);
+    const href = channelLink(channel);
+    // Sans le nom en cours de frappe, qui va être remplacé.
+    const rest = `${value.slice(0, channelToken.start)} ${value.slice(cursor)}`;
+    const inserted = distinctLabel(label, href, rest, mentionRefs);
+    addMention(draftKey, { label: inserted, href }, !!editing);
+    complete(el, channelToken.start, inserted);
   };
 
   /**

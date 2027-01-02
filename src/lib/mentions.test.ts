@@ -1,7 +1,7 @@
 // Mention en cours de saisie dans la zone de saisie (#22, #504).
 
 import { describe, expect, it } from "vitest";
-import { channelQuery, filterPeople, mentionQuery, mentionRanges, withMentions } from "./mentions";
+import { channelQuery, distinctLabel, filterPeople, mentionQuery, mentionRanges, withMentions } from "./mentions";
 
 const at = (text: string) => mentionQuery(text, text.length);
 
@@ -63,6 +63,34 @@ describe("canal cité (#1812)", () => {
   it("ni dans le code, ni sans avoir été choisi", () => {
     expect(withMentions("`#général`", [general]).mentions).toBeNull();
     expect(withMentions("#général", []).mentions).toBeNull();
+  });
+});
+
+describe("canaux du même nom dans un message (#1910)", () => {
+  const un = { label: "#général", href: "https://matrix.to/#/!un:exemple.fr?via=exemple.fr" };
+  const deux = "https://matrix.to/#/!deux:exemple.fr?via=exemple.fr";
+  const typed = "[#général](https://matrix.to/#/!tape:exemple.fr)";
+
+  it("le second reçoit un texte à lui, et chacun garde son lien", () => {
+    const label = distinctLabel("#général", deux, "Voir #général et ", [un]);
+    expect(label).toBe("#général (2)");
+    const { markdown } = withMentions(`Voir #général et ${label}.`, [un, { label, href: deux }]);
+    expect(markdown).toBe(`Voir [\\#général](<${un.href}>) et [\\#général (2)](<${deux}>).`);
+    expect(distinctLabel("#général (Studio)", deux, "#général (Studio)", [{ ...un, label: "#général (Studio)" }])).toBe("#général (Studio, 2)");
+  });
+
+  it("le même canal cité deux fois, ou un choix effacé, ne prend pas de numéro", () => {
+    expect(distinctLabel("#général", "https://matrix.to/#/!un:exemple.fr", "#général", [un])).toBe("#général");
+    expect(distinctLabel("#général", deux, "Voir ", [un])).toBe("#général");
+    expect(distinctLabel("#général", deux, "#général et #général (2)", [un, { label: "#général (2)", href: deux }])).toBe("#général (2)");
+  });
+
+  it("un lien tapé à la main garde son adresse à côté du canal choisi", () => {
+    const text = `${typed} et #général`;
+    expect(withMentions(text, [un]).markdown).toBe(`${typed} et [\\#général](<${un.href}>)`);
+    expect(mentionRanges(text, [un])).toEqual([[text.length - 8, text.length]]);
+    const inside = "[voir #général ici](https://exemple.fr)";
+    expect(withMentions(inside, [un])).toEqual({ markdown: inside, mentions: null });
   });
 });
 
