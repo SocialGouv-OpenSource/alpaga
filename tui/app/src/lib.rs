@@ -28,6 +28,7 @@ pub mod mentionner;
 pub mod messages;
 pub mod mise_en_forme;
 pub mod notification;
+pub mod ouverture;
 pub mod page;
 pub mod panne;
 pub mod partages;

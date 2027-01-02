@@ -45,6 +45,7 @@ use crate::{
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
+    ouverture::{Suite, enregistrer_et_ouvrir},
     page::{Attente, Haut},
     panne::{self, Panne},
     partages::{self, Connus, Partages},
@@ -261,6 +262,8 @@ pub enum Action {
     },
     /// Enregistre la pièce jointe d'un message dans Téléchargements (#937).
     Enregistrer(String),
+    /// L'enregistre, puis l'ouvre dans l'application du système (#1890).
+    OuvrirLeFichier(String),
     /// Envoie un fichier dans un canal ou un fil (#937).
     Joindre(Envoi),
     /// Lit les canaux d'une équipe (#936).
@@ -2292,6 +2295,11 @@ impl Appli {
                 self.info = Some("Téléchargement…".into());
                 Some(Action::Enregistrer(event_id))
             }
+            KeyCode::Char('f') if !ctrl && self.en_main().is_some_and(Message::enregistrable) => {
+                let event_id = self.en_main()?.event_id.clone()?;
+                self.info = Some("Téléchargement, puis ouverture…".into());
+                Some(Action::OuvrirLeFichier(event_id))
+            }
             // Voter, tant que le sondage est ouvert (#948).
             KeyCode::Char('v') if !ctrl && self.en_main().is_some_and(Message::votable) => {
                 self.proposer_le_vote();
@@ -2859,6 +2867,23 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                         );
                     }
                 }
+            });
+        }
+        Action::OuvrirLeFichier(event_id) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let avis = match enregistrer_et_ouvrir(service, event_id).await {
+                    Ok(Suite::Ouvert(json)) => {
+                        let _ = retour.send(Evenement { nom: INFO.to_owned(), json });
+                        return;
+                    }
+                    Ok(Suite::Garde(avis)) => avis,
+                    Err(e) => {
+                        tracing::warn!("ouverture d'un fichier : {e:#}");
+                        format!("Fichier ni enregistré ni ouvert : {e}")
+                    }
+                };
+                prevenir(&retour, &Refus { avis, ..Default::default() });
             });
         }
         Action::Joindre(envoi) => {
@@ -3924,6 +3949,10 @@ mod tests {
         assert_eq!(appli.touche(touche(KeyCode::Char('s'))), Some(Action::Enregistrer("$f".into())));
         appli.recevoir(INFO, "Enregistré dans Téléchargements : note.pdf");
         assert_eq!(appli.info.as_deref(), Some("Enregistré dans Téléchargements : note.pdf"));
+        appli.touche(touche(KeyCode::Down));
+        appli.touche(touche(KeyCode::Up));
+        assert_eq!(appli.touche(touche(KeyCode::Char('f'))), Some(Action::OuvrirLeFichier("$f".into())));
+        assert_eq!(appli.info.as_deref(), Some("Téléchargement, puis ouverture…"));
         // Un message sans pièce jointe : « s » s'écrit.
         appli.touche(touche(KeyCode::Up));
         assert_eq!((appli.touche(touche(KeyCode::Char('s'))), appli.info.is_none()), (None, true));

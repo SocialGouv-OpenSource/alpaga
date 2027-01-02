@@ -120,7 +120,7 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                     appli.vue_epingles.as_ref().map_or("", |vue| appli.aide_des_epingles(vue))
                 }
                 _ if appli.partages.is_some() => {
-                    "Entrée : aller au message   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
+                    "Entrée : aller au message   f : ouvrir   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
                 }
                 _ if appli.mentions.is_some() => {
                     "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
@@ -920,7 +920,7 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push("c : clore");
     }
     if message.enregistrable() {
-        touches.push("s : télécharger");
+        touches.extend(["f : ouvrir le fichier", "s : télécharger"]);
     }
     if message.modifiable() {
         touches.push("e : modifier");
