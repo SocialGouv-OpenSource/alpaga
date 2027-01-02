@@ -1071,11 +1071,17 @@ async fn le_pilote_s_arrete_avant_le_retrait_des_presences() {
         .with_priority(1)
         .mount(server.server())
         .await;
+    let (started, running_now) = tokio::sync::oneshot::channel();
     let pending = tauri::async_runtime::spawn(async move {
         let _held = held;
+        let _ = started.send(());
+        // Abandonné, il lui reste un passage sans point d'arrêt : un retrait qui ne l'attendrait
+        // pas le trouverait encore là. Une machine lente ne fait qu'allonger ce passage.
+        std::thread::sleep(Duration::from_secs(1));
         std::future::pending::<()>().await;
     });
-    end(&service, "!salon:localhost", &[key].into(), vec![pending], banc::SILENT).await;
+    running_now.await.unwrap();
+    banc::cut(end(&service, "!salon:localhost", &[key].into(), vec![pending], banc::SILENT)).await;
     assert_eq!(banc::written(&server, CALL_MEMBER).await.len(), 1);
     assert_eq!(running.load(Ordering::SeqCst), 0, "le pilote tournait encore au retrait");
 }
