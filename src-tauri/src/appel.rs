@@ -55,7 +55,7 @@ use crate::{
         MatrixService,
         appel::{
             CALL_MEMBER, CallNow, NO_CALL,
-            appareils::{Devices, Discarded, Inbox},
+            appareils::{Devices, Discarded, Inbox, Judged},
             call_now, call_presence, own_member_key,
         },
     },
@@ -1002,7 +1002,8 @@ const KEYS_WAITING: usize = 256;
 /// attend le verdict sur son appareil dans une file à part, dans l'ordre d'arrivée des
 /// clés ; tout le reste passe tout de suite. Le pilote a une réponse vide dès que la clé
 /// est dans la file ; écartée, elle ne va pas à la page, qui apprend seulement de qui elle
-/// venait et pourquoi ([`discard_notice`]).
+/// venait et pourquoi ([`discard_notice`]). Celle d'un compte pas encore membre attend à
+/// part, sans retenir les autres ([`Inbox::receive`]) ; la file fermée, elle est jetée.
 async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -> bool + Send) {
     let deliver = Mutex::new(deliver);
     let (queue, mut waiting) = mpsc::channel::<(String, Value)>(KEYS_WAITING);
@@ -1024,8 +1025,31 @@ async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -
             driver.answer(message.to_string());
         }
     };
+    // Faux : la page n'est plus là.
+    let hand = move |judged: Vec<Judged>| {
+        judged.into_iter().all(|Judged { raw, data, verdict }| {
+            let said = match verdict {
+                Ok(()) => Some(raw),
+                Err(why) => discard_notice(&raw, &data, why),
+            };
+            said.is_none_or(|said| deliver.lock().unwrap()(&said))
+        })
+    };
     let judged = async move {
-        while let Some(first) = waiting.recv().await {
+        loop {
+            let first = tokio::select! {
+                first = waiting.recv() => match first {
+                    Some(first) => Some(first),
+                    None => return,
+                },
+                () = keys.stirred() => None,
+            };
+            let Some(first) = first else {
+                if !hand(keys.release(None).await) {
+                    return;
+                }
+                continue;
+            };
             // Les clés arrivées pendant qu'on jugeait les précédentes.
             let mut batch = vec![first];
             while let Ok(next) = waiting.try_recv() {
@@ -1033,13 +1057,7 @@ async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -
             }
             keys.read_ahead(batch.iter().map(|(_, data)| data)).await;
             for (raw, data) in batch {
-                let said = match keys.admit(&data).await {
-                    Ok(()) => Some(raw),
-                    Err(why) => discard_notice(&raw, &data, why),
-                };
-                if let Some(said) = said
-                    && !deliver.lock().unwrap()(&said)
-                {
+                if !hand(keys.receive(raw, data).await) {
                     return;
                 }
             }

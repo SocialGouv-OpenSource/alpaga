@@ -3,8 +3,12 @@
 //!
 //! Une clé ne vient que d'un membre du salon. Elle n'arrive à la page que reçue chiffrée,
 //! de l'appareil qu'elle annonce, qui n'est pas le nôtre et que son propriétaire a signé,
-//! pour le salon de l'appel. Et la page n'envoie les siennes qu'aux appareils signés par
-//! leur propriétaire.
+//! pour le salon de l'appel. Et la page n'envoie les siennes qu'à un membre du salon, sur
+//! ses appareils signés par leur propriétaire.
+//!
+//! La clé d'un compte que la base locale ne dit pas encore membre est mise de côté, peu de
+//! temps : la synchronisation peut apporter son adhésion après elle. Elle ne coûte aucune
+//! demande au serveur.
 //!
 //! Le pilote du SDK ne dit d'un message que son type, son contenu, son expéditeur et
 //! s'il était chiffré : le moteur écoute les mêmes messages de son côté, où le SDK
@@ -20,17 +24,24 @@ use std::{
 };
 
 use futures_util::{Stream, StreamExt, future::join_all};
-use matrix_sdk::ruma::api::client::keys::get_keys;
+use matrix_sdk::ruma::api::{
+    client::{keys::get_keys, state::get_state_event_for_key},
+    error::ErrorKind,
+};
 use matrix_sdk::{
     Room, ToDeviceMessage,
     deserialized_responses::{AlgorithmInfo, DeviceLinkProblem, EncryptionInfo, VerificationLevel, VerificationState},
     ruma::{
         DeviceId, OwnedDeviceId, OwnedUserId, UserId,
-        events::{ToDeviceEventType, room::member::MembershipState},
+        events::{StateEventType, ToDeviceEventType, room::member::MembershipState},
     },
+    sync::RoomUpdate,
 };
 use serde_json::{Map, Value};
-use tokio::time::Instant;
+use tokio::{
+    sync::broadcast::{Receiver, error::RecvError},
+    time::Instant,
+};
 
 use super::droits::CALL_KEYS;
 
@@ -40,6 +51,25 @@ const ARRIVAL: Duration = Duration::from_secs(3);
 const READ: Duration = Duration::from_secs(3);
 /// Messages gardés, au plus, en attendant que le pilote les donne.
 const KEPT: usize = 256;
+/// Clés mises de côté, au plus, par compte et en tout, et combien de temps au plus.
+const ASIDE_PER_ACCOUNT: usize = 4;
+const ASIDE: usize = 32;
+const ASIDE_FOR: Duration = Duration::from_secs(30);
+
+/// Une clé d'un compte que la base locale ne dit pas membre : son adhésion peut la suivre.
+struct Aside {
+    raw: String,
+    data: Value,
+    encryption: EncryptionInfo,
+    until: Instant,
+}
+
+/// Une clé jugée : son texte pour la page, ce qu'il porte, et le verdict.
+pub(crate) struct Judged {
+    pub(crate) raw: String,
+    pub(crate) data: Value,
+    pub(crate) verdict: Result<(), Discarded>,
+}
 
 /// Pourquoi une clé n'arrive pas à la page. Sans identifiant : la phrase va au journal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +115,15 @@ impl Discarded {
     }
 }
 
+/// Ce qu'on sait, avant un envoi, de l'adhésion d'un compte au salon.
+#[derive(Clone, Copy)]
+enum Membership {
+    Member,
+    Outside,
+    /// Le serveur ne l'a pas dit : délai dépassé, panne ou refus.
+    Unread,
+}
+
 /// Ce que l'état de vérification d'un message dit de l'appareil qui l'envoie.
 enum Standing {
     Signed,
@@ -119,8 +158,9 @@ pub(crate) struct Devices {
     /// Les relectures faites d'avance pour les clés en attente : pas refaites pour elles,
     /// même ratées.
     tried: BTreeSet<(OwnedUserId, OwnedDeviceId)>,
-    /// Les destinataires du dernier envoi écartés faute d'avoir pu les relire (compte, puis
-    /// appareils) : à réessayer. Un appareil relu et sans signature n'en est pas.
+    /// Les destinataires du dernier envoi écartés faute d'avoir pu lire leur adhésion ou leur
+    /// appareil (compte, puis appareils) : à réessayer. Un appareil relu et sans signature n'en
+    /// est pas, ni un compte hors du salon.
     unread: BTreeMap<String, Vec<String>>,
 }
 
@@ -137,6 +177,28 @@ impl Devices {
     async fn member(&self, user: &UserId) -> bool {
         let member = self.room.get_member_no_sync(user).await.ok().flatten();
         member.is_some_and(|member| *member.membership() == MembershipState::Join)
+    }
+
+    /// La base locale d'abord. Un compte qu'elle ne dit pas membre est demandé au serveur, au
+    /// plus [`READ`] : elle peut ne pas encore connaître son arrivée.
+    async fn membership(&self, user: &UserId) -> Membership {
+        if self.member(user).await {
+            return Membership::Member;
+        }
+        let request = get_state_event_for_key::v3::Request::new(
+            self.room.room_id().to_owned(),
+            StateEventType::RoomMember,
+            user.to_string(),
+        );
+        match tokio::time::timeout(READ, self.room.client().send(request).into_future()).await {
+            Ok(Ok(response)) => match response.into_content().deserialize_as_unchecked::<Value>() {
+                Ok(content) if content["membership"] == "join" => Membership::Member,
+                Ok(_) => Membership::Outside,
+                Err(_) => Membership::Unread,
+            },
+            Ok(Err(error)) if matches!(error.client_api_error_kind(), Some(ErrorKind::NotFound)) => Membership::Outside,
+            _ => Membership::Unread,
+        }
     }
 
     /// La clé curve25519 de cet appareil, s'il est connu et signé par son propriétaire.
@@ -206,8 +268,8 @@ impl Devices {
     }
 
     /// Ne laisse, dans les destinataires d'un envoi de la page (compte, puis
-    /// appareil), que les appareils signés par leur propriétaire. « * », tous les
-    /// appareils d'un compte, est refusé. Faux : il ne reste personne.
+    /// appareil), que les appareils signés par leur propriétaire, d'un membre du salon.
+    /// « * », tous les appareils d'un compte, est refusé. Faux : il ne reste personne.
     pub(crate) async fn recipients(&mut self, messages: &mut Value) -> bool {
         let asked: Vec<(OwnedUserId, OwnedDeviceId)> = messages
             .as_object()
@@ -218,8 +280,24 @@ impl Devices {
                 devices.keys().filter(|device| *device != "*").map(move |device| (user.clone(), device.as_str().into()))
             })
             .collect();
-        let mut unknown = Vec::new();
+        // L'adhésion d'abord, à chaque envoi : d'un autre compte, aucun appareil n'est lu.
+        let users: BTreeSet<OwnedUserId> = asked.iter().map(|(user, _)| user.clone()).collect();
+        let answers = join_all(users.iter().map(|user| self.membership(user))).await;
+        let memberships: BTreeMap<OwnedUserId, Membership> = users.into_iter().zip(answers).collect();
+        self.unread.clear();
+        let (mut members, mut outside, mut unheard) = (Vec::new(), 0, 0);
         for (user, device) in &asked {
+            match memberships[user] {
+                Membership::Member => members.push((user.clone(), device.clone())),
+                Membership::Outside => outside += 1,
+                Membership::Unread => {
+                    unheard += 1;
+                    self.unread.entry(user.to_string()).or_default().push(device.to_string());
+                }
+            }
+        }
+        let mut unknown = Vec::new();
+        for (user, device) in &members {
             if self.signed(user, device).await.is_none() {
                 unknown.push((user.clone(), device.clone()));
             }
@@ -228,10 +306,9 @@ impl Devices {
         let silent = self.read(&unknown).await;
         unknown.retain(|(user, _)| !silent.contains(user));
         let gone = self.gone(&unknown).await;
-        self.unread.clear();
         let mut kept = Map::new();
         let (mut signed, mut unsigned, mut removed, mut unread) = (0, 0, 0, 0);
-        for (user, device) in &asked {
+        for (user, device) in &members {
             if self.signed(user, device).await.is_none() {
                 // Relu et toujours sans signature, supprimé, ou pas relu du tout.
                 let pair = (user.clone(), device.clone());
@@ -258,6 +335,12 @@ impl Devices {
             .flatten()
             .map(|(_, devices)| devices.as_object().map_or(1, Map::len))
             .sum();
+        if outside > 0 {
+            tracing::warn!("appel : {outside} destinataire(s) sans la clé : compte pas membre du salon");
+        }
+        if unheard > 0 {
+            tracing::warn!("appel : {unheard} destinataire(s) sans la clé : adhésion au salon pas lue");
+        }
         if unsigned > 0 {
             tracing::warn!("appel : {unsigned} destinataire(s) sans la clé : appareil non signé par son propriétaire");
         }
@@ -281,6 +364,11 @@ pub(crate) struct Inbox {
     devices: Devices,
     heard: Pin<Box<dyn Stream<Item = ToDeviceMessage> + Send>>,
     kept: VecDeque<ToDeviceMessage>,
+    /// Les clés mises de côté, dans leur ordre d'arrivée. Elles partent avec l'appel.
+    aside: VecDeque<Aside>,
+    aside_for: Duration,
+    /// Ce que la synchronisation apporte au salon de l'appel.
+    updates: Receiver<RoomUpdate>,
     discarded: usize,
 }
 
@@ -294,7 +382,8 @@ impl Inbox {
     }
 
     pub(crate) fn hearing(room: Room, heard: Pin<Box<dyn Stream<Item = ToDeviceMessage> + Send>>) -> Self {
-        Self { devices: Devices::new(room), heard, kept: VecDeque::new(), discarded: 0 }
+        let (kept, aside, updates) = (VecDeque::new(), VecDeque::new(), room.subscribe_to_updates());
+        Self { devices: Devices::new(room), heard, kept, aside, aside_for: ASIDE_FOR, updates, discarded: 0 }
     }
 
     /// Les appareils de plusieurs clés en attente, relus tous à la fois avant de les juger :
@@ -318,21 +407,117 @@ impl Inbox {
         self.devices.tried.extend(unknown);
     }
 
-    /// Cette clé, telle que le pilote la donne à la page (`type`, `sender`,
-    /// `content`), y va-t-elle ?
-    pub(crate) async fn admit(&mut self, data: &Value) -> Result<(), Discarded> {
-        let verdict = self.verdict(data).await;
+    /// Juge la clé que le pilote donne à la page (`raw`, et `data` qu'il porte). Rend les
+    /// clés décidées, dans l'ordre : aucune pour celle qui est mise de côté ; avant celle
+    /// qui passe, les clés du même compte qui attendaient, qu'elle ne doit pas doubler.
+    pub(crate) async fn receive(&mut self, raw: String, data: Value) -> Vec<Judged> {
+        let encryption = match self.encryption(&data).await {
+            Ok(encryption) => encryption,
+            Err(why) => return vec![self.decided(raw, data, Err(why))],
+        };
+        match self.judge(&data, &encryption).await {
+            Err(Discarded::Stranger) => self.set_aside(raw, data, encryption),
+            verdict => {
+                let mut decided = match verdict {
+                    Ok(()) => self.release(Some(&encryption.sender)).await,
+                    Err(_) => Vec::new(),
+                };
+                decided.push(self.decided(raw, data, verdict));
+                decided
+            }
+        }
+    }
+
+    /// Met cette clé de côté. Rend celle qu'elle chasse, la plus ancienne de son compte ou
+    /// de toutes, écartée.
+    fn set_aside(&mut self, raw: String, data: Value, encryption: EncryptionInfo) -> Vec<Judged> {
+        let same = |aside: &Aside| aside.encryption.sender == encryption.sender;
+        let chased = if self.aside.iter().filter(|aside| same(aside)).count() == ASIDE_PER_ACCOUNT {
+            self.aside.iter().position(same)
+        } else {
+            (self.aside.len() == ASIDE).then_some(0)
+        };
+        let chased = chased.and_then(|chased| self.aside.remove(chased));
+        let until = Instant::now() + self.aside_for;
+        self.aside.push_back(Aside { raw, data, encryption, until });
+        tracing::info!("appel : clé mise de côté, adhésion au salon attendue ({} en attente)", self.aside.len());
+        chased.map(|aside| self.decided(aside.raw, aside.data, Err(Discarded::Stranger))).into_iter().collect()
+    }
+
+    /// Attend qu'une clé mise de côté soit peut-être à rendre : le salon a bougé, ou le
+    /// délai de la plus ancienne est passé. Sans clé de côté, ne finit pas. S'interrompt
+    /// sans rien perdre.
+    pub(crate) async fn stirred(&mut self) {
+        let Some(until) = self.aside.front().map(|aside| aside.until) else {
+            return std::future::pending().await;
+        };
+        // En retard sur le salon, on relit la base de même : cela ne coûte rien au réseau.
+        if let Ok(Err(RecvError::Closed)) = tokio::time::timeout_at(until, self.updates.recv()).await {
+            tokio::time::sleep_until(until).await;
+        }
+    }
+
+    /// Les clés mises de côté dont l'adhésion est là, jugées à nouveau comme les autres, et
+    /// celles dont le délai est passé, écartées. Avec `only`, celles de ce compte seulement.
+    pub(crate) async fn release(&mut self, only: Option<&UserId>) -> Vec<Judged> {
+        let now = Instant::now();
+        // Une seule lecture par compte : une clé plus récente ne sort pas avant une ancienne.
+        let mut members = BTreeMap::new();
+        let mut due = Vec::new();
+        for aside in std::mem::take(&mut self.aside) {
+            let sender = &aside.encryption.sender;
+            if only.is_none_or(|only| only == sender) {
+                if !members.contains_key(sender) {
+                    members.insert(sender.clone(), self.devices.member(sender).await);
+                }
+                if members[sender] || aside.until <= now {
+                    if members[sender] {
+                        tracing::info!("appel : adhésion arrivée, clé mise de côté jugée à nouveau");
+                    }
+                    due.push(aside);
+                    continue;
+                }
+            }
+            self.aside.push_back(aside);
+        }
+        if only.is_none() {
+            self.read_ahead(due.iter().map(|aside| &aside.data)).await;
+        }
+        let mut decided = Vec::new();
+        for Aside { raw, data, encryption, .. } in due {
+            let verdict = self.judge(&data, &encryption).await;
+            decided.push(self.decided(raw, data, verdict));
+        }
+        decided
+    }
+
+    /// Le verdict sur le moment, sans rien mettre de côté.
+    #[cfg(test)]
+    async fn admit(&mut self, data: &Value) -> Result<(), Discarded> {
+        match self.encryption(data).await {
+            Ok(encryption) => self.judge(data, &encryption).await,
+            Err(why) => Err(why),
+        }
+    }
+
+    fn decided(&mut self, raw: String, data: Value, verdict: Result<(), Discarded>) -> Judged {
         if let Err(why) = verdict {
             self.discarded += 1;
             tracing::warn!("appel : clé écartée, {} ({} depuis l'entrée)", why.why(), self.discarded);
         }
-        verdict
+        Judged { raw, data, verdict }
     }
 
-    async fn verdict(&mut self, data: &Value) -> Result<(), Discarded> {
+    /// De quel appareil vient cette clé, telle que le pilote la donne à la page (`type`,
+    /// `sender`, `content`) : le SDK le dit au moteur, qui l'a reçue de son côté.
+    async fn encryption(&mut self, data: &Value) -> Result<EncryptionInfo, Discarded> {
         let message = self.message(data).await.ok_or(Discarded::Unheard)?;
-        let encryption = message.encryption_info.ok_or(Discarded::Clear)?;
-        let device = self.announced(&data["content"], &encryption)?;
+        message.encryption_info.ok_or(Discarded::Clear)
+    }
+
+    /// Cette clé va-t-elle à la page ?
+    async fn judge(&mut self, data: &Value, encryption: &EncryptionInfo) -> Result<(), Discarded> {
+        let device = self.announced(&data["content"], encryption)?;
         // Lu dans la base locale, où l'entrée dans l'appel a mis la liste entière.
         if !self.devices.member(&encryption.sender).await {
             return Err(Discarded::Stranger);
@@ -346,7 +531,7 @@ impl Inbox {
             },
             Standing::Changed => Err(Discarded::Changed),
             Standing::Unsigned => Err(Discarded::Unsigned),
-            Standing::Unread => self.read_again(&encryption, device).await,
+            Standing::Unread => self.read_again(encryption, device).await,
         }
     }
 
@@ -369,7 +554,7 @@ impl Inbox {
 
     /// Le nouvel arrivant : son appareil ou sa signature n'étaient pas encore lus ici.
     /// La clé du message doit être celle de l'appareil relu. L'expéditeur est membre
-    /// du salon, [`Self::verdict`] l'a vérifié.
+    /// du salon, [`Self::judge`] l'a vérifié.
     async fn read_again(&mut self, encryption: &EncryptionInfo, device: &DeviceId) -> Result<(), Discarded> {
         let AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: used } = &encryption.algorithm_info
         else {
