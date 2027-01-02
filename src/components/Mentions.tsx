@@ -88,7 +88,7 @@ export function useMentionOptions(roomId: string | undefined, query: string | nu
 }
 
 /** Le nom, avec en gras le début des mots tapés. */
-function Marked({ name, query }: { name: string; query: string }) {
+export function Marked({ name, query }: { name: string; query: string }) {
   const ranges = matchedRanges(name, query);
   const parts: ReactNode[] = [];
   let last = 0;
