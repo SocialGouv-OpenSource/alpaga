@@ -1897,6 +1897,7 @@ mod tests {
             name: kind.to_owned(),
             avatar: None,
             kind,
+            own_server_only: false,
             peer: None,
             external: None,
             encrypted: true,
@@ -1915,6 +1916,7 @@ mod tests {
             invited: false,
             order: 0,
             section: None,
+            hidden: false,
             aliases: Vec::new(),
             replaced_by: None,
         }
