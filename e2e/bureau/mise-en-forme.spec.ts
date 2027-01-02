@@ -194,3 +194,64 @@ test("des lignes citées tapées « > < » restent dans un message qui n'est pas
   await expect(dernierMessage(page)).toContainText("À appliquer dès lundi");
   await expect(dernierMessage(page).locator("blockquote")).toHaveText("https://exemple.gouv.fr/demarche : la procédure");
 });
+
+for (const avecModificateur of [false, true]) {
+  const touche = avecModificateur ? "Enter" : "Shift+Enter";
+  test(`${touche} dans une liste ou une citation écrit la suite, et un élément vide en sort (#2007)`, async ({ page, depart }) => {
+    if (avecModificateur) await page.addInitScript(() => localStorage.setItem("alpaga.sendWithModifier", "true"));
+    await ouvrirDemo(page, depart);
+    for (const [bouton, attendu] of [
+      ["Liste à puces", "- un\n- deux\n\nsuite"],
+      ["Liste numérotée", "1. un\n2. deux\n\nsuite"],
+      ["Citation", "> un\n> deux\n\nsuite"],
+    ]) {
+      await saisie(page).fill("");
+      await appuyer(page, bouton);
+      await page.keyboard.type("un");
+      await page.keyboard.press(touche);
+      await page.keyboard.type("deux");
+      await page.keyboard.press(touche);
+      await page.keyboard.press(touche);
+      await page.keyboard.type("suite");
+      await expect(saisie(page), bouton).toHaveValue(attendu);
+    }
+
+    // Une seule annulation défait la ligne et sa puce. Le début vient d'un bouton, pas de la
+    // frappe : sous le WebKit de Playwright, sur Mac, une annulation la défait toute.
+    await saisie(page).fill("un");
+    await saisie(page).press("End");
+    await appuyer(page, "Liste à puces");
+    await page.keyboard.press(touche);
+    await expect(saisie(page)).toHaveValue("- un\n- ");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(saisie(page)).toHaveValue("- un");
+    // De même pour l'élément vide qui s'efface, même seul.
+    await saisie(page).fill("");
+    await appuyer(page, "Liste à puces");
+    await page.keyboard.press(touche);
+    await expect(saisie(page)).toHaveValue("");
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(saisie(page)).toHaveValue("- ");
+
+    // Un raccourci au bout de l'élément devient son emoji, comme devant tout blanc.
+    await page.keyboard.press("End");
+    await page.keyboard.type("merci :)");
+    await page.keyboard.press(touche);
+    await expect(saisie(page)).toHaveValue("- merci 🙂\n- ");
+
+    // Un bloc de code garde son retour à la ligne ordinaire.
+    await saisie(page).fill("```\n- un");
+    await saisie(page).press("ControlOrMeta+End");
+    await page.keyboard.press(touche);
+    await expect(saisie(page)).toHaveValue("```\n- un\n");
+  });
+}
+
+test("une liste de suggestions ouverte garde Maj + Entrée (#2007)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).focus();
+  await page.keyboard.type("- @kar");
+  await expect(page.getByRole("listbox", { name: "Personnes à mentionner" })).toBeVisible();
+  await page.keyboard.press("Shift+Enter");
+  await expect(saisie(page)).toHaveValue("- @kar\n");
+});
