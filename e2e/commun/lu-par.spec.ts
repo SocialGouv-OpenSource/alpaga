@@ -37,7 +37,7 @@ async function envoyer(page: Page, depart: string, isMobile: boolean) {
   if (isMobile) await zone.getByRole("button", { name: "Envoyer", exact: true }).tap();
   else await saisie.press("Enter");
   const message = zone.locator(".msg[data-id]").filter({ hasText: "Qui a lu ?" });
-  await expect(message.getByRole("img", { name: /^Lu par / })).toBeVisible();
+  await expect(message.getByRole("button", { name: /^Lu par / })).toBeVisible();
   return message;
 }
 

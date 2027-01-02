@@ -1464,6 +1464,7 @@ pub fn run() {
             matrix::unsent::message_discard,
             matrix::edits::room_rights,
             matrix::history::message_versions,
+            matrix::readers::message_readers,
             matrix::linked::linked_message,
             matrix::search::search_messages,
             matrix::search::search_index_state,

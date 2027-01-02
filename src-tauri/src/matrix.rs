@@ -192,6 +192,7 @@ pub(crate) mod previews;
 pub(crate) mod pushers;
 #[cfg(test)]
 mod reactions_tests;
+pub(crate) mod readers;
 mod receipts;
 #[cfg(test)]
 mod receipts_tests;
@@ -5656,16 +5657,10 @@ fn map_event(
         Some(EventSendState::SendingFailed { .. }) => Some("failed"),
         _ => None,
     };
-    // Lecteurs arrêtés ici, les plus récents d'abord. L'auteur a forcément lu
-    // son message : on ne l'affiche pas, ni soi-même.
-    let mut receipts: Vec<_> = event
-        .read_receipts()
-        .iter()
-        .filter(|(user, _)| user.as_str() != own.as_str() && user.as_str() != event.sender().as_str())
-        .collect();
-    receipts.sort_by_key(|(_, receipt)| std::cmp::Reverse(receipt.ts));
-    let readers_count = receipts.len();
-    let readers = receipts
+    // Les premiers lecteurs et leur nombre ; la liste entière se demande (`readers.rs`).
+    let readers = readers::readers_of(event, own);
+    let readers_count = readers.len();
+    let readers = readers
         .into_iter()
         .take(READERS_SHOWN)
         .map(|(user, _)| Reader {

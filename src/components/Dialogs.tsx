@@ -163,6 +163,7 @@ import { IS_ANDROID, IS_MOBILE } from "../mobile/platform";
 import { IS_MAC } from "./Navigation";
 import { SideWidthSetting } from "./PanelResizer";
 import { Protection } from "./Protection";
+import { ReadersDialog } from "./ReadersDialog";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
 import { followFocus, useListField } from "./useListField";
@@ -2756,6 +2757,7 @@ function OpenModal() {
   if (modal === "ignore-person") return <IgnorePersonDialog />;
   if (modal === "report-message") return <ReportMessageDialog />;
   if (modal === "message-versions") return <MessageVersionsDialog />;
+  if (modal === "message-readers") return <ReadersDialog />;
   if (modal === "uncleaned-files") return <UncleanedFilesDialog />;
   if (modal === "visio") return <VisioDialog />;
   if (modal === "bookmark") return <BookmarkDialog />;
