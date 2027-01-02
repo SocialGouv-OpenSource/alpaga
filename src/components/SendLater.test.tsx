@@ -7,7 +7,20 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mondayAtNine, tomorrowAtNine } from "../lib/format";
-import { askLogout, askSendLater, canSendLater, editScheduled, enterDemo, getState, openPanel, send, setDraft, setState, tlKey } from "../lib/store";
+import {
+  askLogout,
+  askSendLater,
+  canSendLater,
+  editScheduled,
+  enterDemo,
+  getState,
+  openPanel,
+  reminderWhen,
+  send,
+  setDraft,
+  setState,
+  tlKey,
+} from "../lib/store";
 import type { BackendEvents, Scheduled, ScheduledFate } from "../lib/types";
 import { Composer } from "./Composer";
 import { Modals } from "./Dialogs";
@@ -143,6 +156,18 @@ it("ni un texte vide ni une commande ne se programment", async () => {
   expect(await possible("Bonjour")).toBe(true);
 });
 
+it("l’heure dit l’année quand ce n’est pas celle en cours (#1987)", () => {
+  const quand = (...date: [number, number, number]) => reminderWhen(new Date(...date, 10, 30).getTime());
+  expect(quand(2027, 0, 1)).toBe("à 10:30");
+  expect(quand(2027, 11, 31)).toBe("le 31 décembre à 10:30");
+  expect(quand(2096, 0, 2)).toBe("le 2 janvier 2096 à 10:30");
+  // Un rappel manqué l’an dernier.
+  expect(quand(2026, 11, 30)).toBe("le 30 décembre 2026 à 10:30");
+  // Demain reste demain, même l’an prochain.
+  const [saintSylvestre, jourDeLAn] = [new Date(2027, 11, 31, 9), new Date(2028, 0, 1, 10, 30)];
+  expect(reminderWhen(jourDeLAn.getTime(), saintSylvestre.getTime())).toBe("demain à 10:30");
+});
+
 const programme = (fate: ScheduledFate, reason: string | null = null): Scheduled => ({
   key: "p1",
   roomId: SALON,
@@ -179,6 +204,34 @@ it("la liste dit pourquoi un message n’est pas parti", async () => {
   }
 });
 
+it("le nom de chaque bouton dit de quel message il s’agit (#1983)", async () => {
+  const autres: Partial<Scheduled>[] = [
+    { key: "p2", at: mondayAtNine() },
+    { key: "p3", threadRoot: "$fil" },
+    // Un canal quitté depuis : le nom gardé avec le message.
+    { key: "p4", roomId: "quitte", roomName: "#archives" },
+    // Même canal, même heure que p1.
+    { key: "p5", text: "Ordre du jour" },
+  ];
+  const tous = [programme("waiting"), ...autres.map((autre) => ({ ...programme("waiting"), ...autre }))];
+  await act(async () => (faux.poignees as BackendEvents).scheduledMessages(tous));
+  await act(async () => openPanel("scheduled"));
+  await afficher(<RightPanel />);
+  const boutons = [...container.querySelectorAll(".scheduled button")];
+  const noms = boutons.map((b) => b.getAttribute("aria-label")!);
+  expect(noms).toHaveLength(15);
+  expect(new Set(noms).size).toBe(15);
+  // Commande vocale : le nom commence par le texte affiché.
+  for (const b of boutons) expect(b.getAttribute("aria-label")!.startsWith(`${b.textContent} `)).toBe(true);
+  expect(noms.filter((nom) => nom.startsWith("Supprimer"))).toEqual([
+    "Supprimer le message pour #général, demain à 09:00 : Compte rendu",
+    "Supprimer le message pour #général, le 4 janvier à 09:00",
+    "Supprimer le message pour #général, dans un fil, demain à 09:00",
+    "Supprimer le message pour #archives, demain à 09:00",
+    "Supprimer le message pour #général, demain à 09:00 : Ordre du jour",
+  ]);
+});
+
 const montrer = async (m: Scheduled) => {
   await act(async () => (faux.poignees as BackendEvents).scheduledMessages([m]));
   await act(async () => openPanel("scheduled"));
@@ -189,6 +242,24 @@ const montrer = async (m: Scheduled) => {
     </>,
   );
 };
+
+it("« Supprimer » est annoncé une fois fait ; refusé, l’erreur seule (#1984)", async () => {
+  const supprimer = async () => {
+    await act(async () => setState({ spoken: null, toast: null }));
+    await act(async () => bouton("Supprimer")!.click());
+    await attendre(200);
+  };
+  await montrer(programme("waiting"));
+  faux.refus = "Message non supprimé.";
+  await supprimer();
+  expect(getState()).toMatchObject({ spoken: null, toast: faux.refus });
+  expect(getState().scheduled).toHaveLength(1);
+
+  faux.refus = "";
+  await supprimer();
+  expect(getState()).toMatchObject({ spoken: "Message programmé supprimé.", toast: null });
+  expect(getState().scheduled).toEqual([]);
+});
 
 it("« Envoyer maintenant » qui échoue le dit dans la page", async () => {
   await montrer(programme("missed"));

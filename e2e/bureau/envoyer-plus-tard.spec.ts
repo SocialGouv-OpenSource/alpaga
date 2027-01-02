@@ -30,14 +30,20 @@ test("un message programmé attend dans sa liste ; on le modifie, puis on l'envo
   await expect(saisie(page)).toBeFocused();
   await expect(programmes).toHaveCount(0);
 
-  // Une date passée ne se choisit pas ; une date à venir, si.
+  // Une date passée ne se choisit pas, et la fenêtre dit pourquoi (#1985) ; une date à venir, si.
   await plusTard.click();
   const heure = fenetre(page).getByLabel("Une autre heure");
   await heure.fill("2020-01-01T09:00");
-  await expect(fenetre(page).getByRole("button", { name: "Programmer" })).toBeDisabled();
+  await fenetre(page).getByRole("button", { name: "Programmer" }).click();
+  await expect(fenetre(page).getByRole("alert")).toHaveText("Choisissez une heure à venir.");
+  await expect(heure).toHaveAccessibleDescription("Choisissez une heure à venir.");
+  await expect(heure).toHaveAttribute("aria-invalid", "true");
   await heure.fill("2096-01-02T10:30");
+  await expect(fenetre(page).getByRole("alert")).toHaveCount(0);
+  await expect(heure).not.toHaveAttribute("aria-invalid");
   await fenetre(page).getByRole("button", { name: "Programmer" }).click();
   // Le panneau est resté ouvert.
+  await expect(panneau(page)).toContainText("Envoi le 2 janvier 2096 à 10:30.");
   await panneau(page).getByRole("button", { name: "Envoyer maintenant" }).click();
   await expect(page.getByRole("main").locator(".msg[data-id]").last()).toContainText("Le compte rendu est prêt.");
   await expect(programmes).toHaveCount(0);
