@@ -50,6 +50,7 @@ import {
 import { notesOf } from "../lib/releaseNotes";
 import type { Channel, DigestEntry, Person } from "../lib/types";
 import { CallBanner } from "./CallBanner";
+import { TopicLine, TopicPanel } from "./ChannelTopic";
 import { Composer } from "./Composer";
 import { ErrorReportsNotice } from "./ErrorReports";
 import { ReplacedBanner } from "./ReplacedBanner";
@@ -60,6 +61,7 @@ import {
   IconFile,
   IconChevron,
   IconDownload,
+  IconInfo,
   IconLink,
   IconLock,
   IconLogout,
@@ -193,8 +195,12 @@ function UpdateBanner() {
 function ChannelHeader({ c }: { c: Channel }) {
   const external = useStore((s) => isExternal(s, c));
   const direct = isDirect(c);
+  const head = useRef<HTMLElement>(null);
+  /** Le canal dont la description est ouverte en entier (#2006) : un autre canal ne la montre pas. */
+  const [reading, setReading] = useState<string | null>(null);
+  const open = reading === c.id && !!c.topic;
   return (
-    <header className="head">
+    <header ref={head} className="head">
       <div className="grow">
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
           {direct ? (
@@ -203,14 +209,20 @@ function ChannelHeader({ c }: { c: Channel }) {
               {channelTitle(c)}
             </h1>
           ) : (
-            <ChannelMenu c={c} />
+            <ChannelMenu c={c} onTopic={() => setReading(c.id)} />
           )}
           <span className={`chip${c.encrypted ? "" : " warn"}`} title={accessLabel(c, external)}>
             <IconLock size={12} />
             <span className="chip-text">{accessLabel(c, external)}</span>
           </span>
         </div>
-        <div className="head-topic ellipsis">{c.topic || (direct ? "Conversation privée" : "Aucun objet défini")}</div>
+        <TopicLine
+          topic={c.topic}
+          empty={direct ? "Conversation privée" : "Aucun objet défini"}
+          open={open}
+          onToggle={() => setReading(open ? null : c.id)}
+        />
+        {open && <TopicPanel topic={c.topic} head={head} onClose={() => setReading(null)} />}
       </div>
       {!c.invited && <VisioButton c={c} />}
       {!c.invited && <PinsButton roomId={c.id} />}
@@ -721,7 +733,7 @@ export const DigestCard = memo(
  * (rôles, retraits) et paramètres. Chaque fenêtre dit ce que les droits de
  * l'utilisateur permettent.
  */
-function ChannelMenu({ c }: { c: Channel }) {
+function ChannelMenu({ c, onTopic }: { c: Channel; onTopic: () => void }) {
   const { open, setOpen, ref } = useMenu();
   const pick = (action: () => void) => () => {
     setOpen(false);
@@ -760,6 +772,12 @@ function ChannelMenu({ c }: { c: Channel }) {
             <IconPin />
             Messages épinglés
           </button>
+          {c.topic && (
+            <button type="button" role="menuitem" className="menu-item" onClick={pick(onTopic)}>
+              <IconInfo />
+              Lire la description
+            </button>
+          )}
           <button type="button" role="menuitem" className="menu-item" onClick={pick(() => openModal("settings", c.id))}>
             <IconSettings />
             Paramètres du canal

@@ -199,12 +199,55 @@ describe("rendu", () => {
     expect(bodies[1].querySelector("strong")?.textContent).toBe("second");
   });
 
+  describe("listes de tâches (#2012)", () => {
+    /** Chaque élément : « x » fait, « o » à faire, « - » ordinaire, puis son texte. */
+    const lire = async (body: string, html?: string) => {
+      await act(async () => root.render(<RichBody body={body} html={html} />));
+      return [...container.querySelectorAll("li")].map((li) => {
+        const box = li.querySelector(":scope > .md-task-box, :scope > p > .md-task-box");
+        const etat = { Fait: "x", "À faire": "o" }[box?.getAttribute("aria-label") ?? ""] ?? "-";
+        expect(li.classList.contains("md-task")).toBe(!!box);
+        const copie = li.cloneNode(true) as Element;
+        for (const mark of copie.querySelectorAll(".md-task-mark")) mark.remove();
+        return `${etat} ${copie.textContent!.trim()}`;
+      });
+    };
+
+    it("« [ ] » et « [x] » deviennent des cases, aussi dans une liste imbriquée ou numérotée", async () => {
+      expect(await lire("- [ ] relire\n- [x] **envoyer**\n- autre")).toEqual(["o relire", "x envoyer", "- autre"]);
+      expect(await lire("- [X] un\n  - [ ] deux")).toEqual(["x undeux", "o deux"]);
+      expect(await lire("1. [x] un\n2. [ ] deux")).toEqual(["x un", "o deux"]);
+      // Liste aérée : la case est dans le paragraphe, sur la ligne du texte.
+      expect(await lire("- [x] un\n\n- [ ] deux")).toEqual(["x un", "o deux"]);
+      expect(container.querySelectorAll("li > p > .md-task-box")).toHaveLength(2);
+    });
+
+    it("dans le HTML reçu aussi", async () => {
+      expect(await lire("", "<ul><li>[x] un</li><li>\n<p>[ ] deux</p>\n</li><li>[ ] <b>trois</b></li></ul>")).toEqual(["x un", "o deux", "o trois"]);
+    });
+
+    it("ailleurs qu’en tête d’un élément, le texte ne change pas", async () => {
+      for (const body of ["[x] hors d’une liste", "- fait [x] ou non", "- `[x] code`", "- \\[x] échappé", "- [x]", "- [x]collé", "- [xx] deux", "```\n- [x] code\n```"]) {
+        await lire(body);
+        expect(container.querySelector(".md-task-box"), body).toBeNull();
+        expect(container.textContent, body).toContain("[x");
+      }
+      // Dans un bloc de code reçu en HTML, une liste garde son texte tel quel.
+      await lire("", "<pre><ul><li>[x] a</li></ul></pre>");
+      expect(container.querySelector(".md-task-box")).toBeNull();
+      expect(container.textContent).toContain("[x] a");
+      await lire("- [x](https://exemple.fr/) lien");
+      expect(container.querySelector(".md-task-box")).toBeNull();
+      expect(container.querySelector("a")?.textContent).toBe("x");
+    });
+  });
+
   it("bloc de code : « Copier » copie son texte, avec sa langue dans le nom du bouton (#788)", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     await act(async () => root.render(<RichBody body={"```bash\necho un\necho deux\n```"} />));
     expect(container.querySelector(".md-code-lang")?.textContent).toBe("bash");
-    const button = container.querySelector<HTMLButtonElement>(".md-code-copy");
+    const button = container.querySelector<HTMLButtonElement>(".md-copy");
     expect(button?.getAttribute("aria-label")).toBe("Copier le code bash");
     await act(async () => button?.click());
     expect(writeText).toHaveBeenCalledWith("echo un\necho deux");
