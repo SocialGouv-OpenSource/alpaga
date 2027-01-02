@@ -21,6 +21,7 @@ cargo audit --file src-tauri/Cargo.lock
 - [ ] `npm audit` et `cargo audit` : aucune dépendance connue comme vulnérable, ou chaque vulnérabilité traitée. `cargo audit` s’installe une fois pour toutes : `cargo install cargo-audit --locked`.
 - [ ] Dernier audit du lundi (workflow « Audit des dépendances ») vert, ou vulnérabilités traitées.
 - [ ] Workflow « Vérifications » vert sur le commit de main qui sera la version : tous les jobs lancés pour ce commit, sous Linux comme sur Mac, ont réussi.
+- [ ] CodeQL réussi sur ce même commit, lancé à la main, et ses alertes lues : `docs/securite.md`, « Avant une version ». Sinon, les notes de la version le disent.
 
 Le workflow « Vérifications » tourne sur chaque PR et chaque commit de main. La version part donc d’un commit déjà vérifié sous Linux. Le build Windows du tag vérifie la construction dans un environnement propre, et l’audit tourne chaque lundi.
 
