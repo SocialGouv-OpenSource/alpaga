@@ -12,6 +12,7 @@ pub mod copier;
 pub mod creer;
 pub mod curseur;
 pub mod depart;
+pub mod deux_points;
 pub mod endroit;
 pub mod envois;
 pub mod epingles;
