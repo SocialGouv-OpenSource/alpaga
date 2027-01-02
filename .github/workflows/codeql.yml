@@ -31,9 +31,10 @@
 # CodeQL télécharge quand même les dépendances, puis compile et lance leurs scripts de build
 # (`build.rs`) et leurs macros : du code du dépôt et de ses dépendances tourne dans ce job.
 # Mêmes règles que checks.yml : aucun droit par défaut, jeton non gardé dans la copie, aucun
-# secret, actions épinglées par SHA. Chaque job lit le dépôt, et son seul droit d'écriture est
+# secret, actions épinglées par SHA. Chaque analyse lit le dépôt, et son seul droit d'écriture est
 # celui des alertes de sécurité. `actions: read` n'est demandé par GitHub que pour un dépôt
-# privé : celui-ci est public.
+# privé : celui-ci est public. Le job « Ticket de l'analyse » n'a qu'un droit, écrire dans les
+# tickets (`issues: write`) : il ne lance aucun code du dépôt, et ne tourne jamais sur une PR.
 name: CodeQL
 
 on:

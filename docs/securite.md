@@ -368,7 +368,7 @@ Limites :
    ```
 
 3. Lire les alertes ouvertes dans l'onglet Security : une analyse réussie peut en avoir trouvé.
-4. Une fois la version étiquetée, vérifier que rien d'autre n'est entré depuis l'analyse. La commande répond « rien d'autre » si seuls les numéros et le CHANGELOG ont changé :
+4. Une fois la version étiquetée, vérifier que rien d'autre n'est entré depuis l'analyse. La commande répond « rien d'autre » si seuls ont changé les numéros, le CHANGELOG, le guide (`docs/guide.md`), la recette (`docs/recette.md`) et les ajouts (`docs/ajouts/`) :
 
    ```bash
    git fetch origin main --tags
