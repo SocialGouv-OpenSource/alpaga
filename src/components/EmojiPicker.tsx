@@ -26,6 +26,14 @@ import { SAYS_CHOICE, useListField } from "./useListField";
 /** Emoji par ligne : les flèches haut et bas passent d’une ligne à l’autre. */
 const COLUMNS = 9;
 
+/**
+ * Sous Windows, temps pendant lequel la grille, déjà à l’écran, reste cachée aux lecteurs d’écran.
+ * Dès la deuxième ouverture, le Narrateur restait en mode balayage : plus rien ne s’écrivait, ici
+ * puis dans « Aller à… » (#1744). Seule différence trouvée avec la première : les milliers d’éléments
+ * de la grille arrivaient en même temps que le focus du champ. Cause supposée, pas prouvée.
+ */
+const GRID_AFTER_MS = 1000;
+
 /** L’étiquette du champ de recherche du sélecteur, pour le lecteur d’écran et l’infobulle (#1471). */
 const RECHERCHE_EMOJI = "Rechercher un emoji";
 
@@ -116,6 +124,8 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
   const byKeys = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
+  /** La grille est donnée aux lecteurs d’écran : voir `GRID_AFTER_MS`. */
+  const [exposed, setExposed] = useState(!SAYS_CHOICE);
 
   useEffect(() => {
     let live = true;
@@ -136,6 +146,13 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     if (IS_MOBILE) root.current?.focus({ preventScroll: true });
     else search.current?.focus();
   }, []);
+
+  // Après l’effet du focus : la seconde se compte à partir de lui.
+  useEffect(() => {
+    if (exposed) return;
+    const timer = window.setTimeout(() => setExposed(true), GRID_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [exposed]);
 
   // Un appui ailleurs ferme le sélecteur ; son bouton, dans la zone de saisie, le referme lui-même.
   useEffect(() => {
@@ -384,7 +401,7 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
               : `Aucun emoji pour « ${query.trim()} ».`}
         </p>
       ) : (
-        <div ref={grid} id={`${id}-grid`} className="emoji-grid" role="listbox" aria-label="Emoji">
+        <div ref={grid} id={`${id}-grid`} className="emoji-grid" role="listbox" aria-label="Emoji" aria-hidden={!exposed || undefined}>
           {sections.slice(0, shown).map((s) => {
             const start = at;
             at += s.items.length;

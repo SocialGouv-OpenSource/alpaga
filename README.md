@@ -28,7 +28,8 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Équipes (espaces), canaux, messages directs, invitations, favoris, basse priorité | ✅ |
 | Sections personnelles de la barre latérale (créer, renommer, monter ou descendre, supprimer ; ranger un canal par son bouton « … » ou un clic droit), au format d’Element : les mêmes que dans Tchap web | ✅ |
 | Lecture, envoi en Markdown, réactions avec n’importe quel emoji, accusés de lecture, non-lus et mentions, réponses des fils comprises (comme dans Element) ; dans la liste des canaux, un point signale les nouvelles réponses d’un fil où l’on n’a pas participé | ✅ |
-| Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » | ✅ |
+| Mentions à la saisie : « @ » propose les membres du canal, les plus actifs d’abord, et « @room » ; « # » propose les canaux, et le canal cité devient un lien | ✅ |
+| Envoyer plus tard, sur ordinateur : l’horloge à côté d’« Envoyer » programme un message ; Alpaga doit être ouvert à l’heure choisie, sinon le message ne part pas et Alpaga prévient. Pas pour un message avec un fichier joint | ✅ |
 | Images et fichiers reçus, montrés après l’analyse de l’antivirus de Tchap ; un fichier refusé n’est jamais téléchargé | ✅ |
 | Sélecteur d’emoji dans la zone de saisie, comme dans Mattermost : recherche en français (« cœur », « pouce ») ou par code (`:+1:`), catégories, récents, nom et code en aperçu ; au clavier, flèches, Entrée et Échap ; liste chargée à la première ouverture | ✅ |
 | Nouveau message : chercher une personne dans l’annuaire Tchap (« Aller à… », ou « Nouveau message » dans le menu du crayon et le « + » de Messages directs) ; comme dans Element, la conversation à deux qui existe déjà s’ouvre, sinon elle n’est créée qu’au premier message, dont le texte commencé est gardé dans « Brouillons » | ✅ |
@@ -44,6 +45,7 @@ Le moteur est [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk), 
 | Recherche et mentions (un seul panneau, avec ses filtres), « Tous les fils » | ⚠️ limitées aux messages déjà chargés sur l’appareil |
 | Messages enregistrés : retrouvés sur tous vos appareils, le texte chiffré sur chacun | ✅ |
 | Création de canaux avec les réglages du client Tchap : chiffrés, ouverts à l’équipe ou sur invitation, externes au choix (définitif) | ✅ |
+| Forums, comme dans le client Tchap : les agents de Tchap les trouvent et les rejoignent sans invitation (sur le serveur Intradef, seuls ceux de ce serveur), avec tout l’historique ; **non chiffrés**, sans externes | ✅ |
 | Membres d’un canal ou d’une équipe : invitations (annuaire Tchap ou adresse e-mail, invitation par e-mail sans compte Tchap), rôles et retraits, ouverture aux externes (définitive) | ✅ |
 | Menu de l’équipe (espace Tchap) : inviter, voir les membres, changer le nom et la description | ✅ |
 | Notifications système, sur ordinateur (Mac, Windows et Linux) et sur téléphone : messages privés, mentions, mots-clés et invitations, selon les règles de notification du compte Tchap ; son et texte du message réglables ; un clic ouvre le canal. Sur le téléphone, aussi en arrière-plan, sans passerelle de push ([docs/push.md](docs/push.md)) | ✅ |

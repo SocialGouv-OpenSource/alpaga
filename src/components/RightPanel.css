@@ -146,6 +146,11 @@ html:not(.mobile) .rhs-sub-line {
   font-weight: 600;
   color: var(--muted);
   margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+/* La croix ou la corbeille, posée en haut à droite : la ligne s'arrête avant elle (#1869). */
+.result:has(+ .icon-btn) .result-where {
+  padding-right: 32px;
 }
 .result-row {
   display: flex;
@@ -158,6 +163,42 @@ html:not(.mobile) .rhs-sub-line {
   overflow: hidden;
   white-space: pre-line;
   overflow-wrap: anywhere;
+}
+/* Sous un rappel (#2004) : « Reporter… », aligné sur le texte. Le trait de la ligne passe dessous. */
+.result:has(~ .remind-actions) {
+  border-bottom: none;
+  padding-bottom: 8px;
+}
+.remind-actions {
+  padding: 0 16px 12px 54px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.remind-due {
+  color: var(--danger-text);
+}
+/* Un message programmé (#1776) : son texte, où il en est, et ses trois gestes. */
+.scheduled {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+/* Il prend le focus quand son voisin s'en va (#1982) : l'anneau reste dans la liste. */
+.scheduled:focus-visible {
+  outline-offset: -2px;
+}
+.scheduled-fate {
+  font-size: 13px;
+  color: var(--muted);
+}
+.scheduled-fate.late {
+  color: var(--danger-text);
+}
+.scheduled-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .result mark {
   background: var(--mark);

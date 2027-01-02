@@ -7,13 +7,17 @@
 # `outils/chemins-sensibles.sh` lit cette liste et dit ce qui a changé depuis le dernier
 # tag ; le workflow « Chemins sensibles » l'écrit dans la PR de version.
 #
-# Une ligne par règle, sous le titre de sa famille, entre crochets. Cinq formes :
+# Une ligne par règle, sous le titre de sa famille, entre crochets. Six formes :
 #
 #   chemin               tout changement du fichier compte (« * » permis, comme dans git)
 #   chemin fn motif      fichier Rust : seules comptent les fonctions changées dont le nom
 #                        porte le motif (en minuscules)
 #   chemin ~ motif       seules comptent les lignes changées où le motif se trouve
 #   chemin ! motif       toutes les lignes changées comptent, sauf celles où le motif se trouve
+#   chemin + motif       seules comptent les lignes ajoutées où le motif se trouve, avec leur
+#                        texte. Les commentaires et les essais ne comptent pas : fichiers
+#                        *_tests.rs, tests.rs, essais.rs, *.test.ts(x), dossiers tests/, et
+#                        modules Rust sous #[cfg(test)]
 #   chemin @ motif       pour un Cargo.lock : les paquets dont le nom porte le motif, quand
 #                        leur version change, qu'ils arrivent ou qu'ils partent
 #
@@ -83,6 +87,18 @@ src-tauri/src/matrix/digest.rs
 src-tauri/src/matrix/access_rules.rs
 src-tauri/Cargo.lock @ ^(rusqlite|libsqlite3-sys)
 
+[Accès direct à ce qui est gardé sur l'appareil, dans n'importe quel fichier]
+# La base de la session, sans passer par saved.rs, qui chiffre les valeurs.
+src-tauri/src/*.rs + state_store\(\)|crypto_store|event_cache_store|set_custom_value|set_kv_data|send_queue_request|sqlite
+tui/app/src/*.rs + state_store\(\)|set_custom_value|sqlite
+# Un fichier écrit.
+src-tauri/src/*.rs + fs::(write|copy|rename)|File::create|OpenOptions
+tui/app/src/*.rs + fs::(write|copy|rename)|File::create|OpenOptions
+# Ce que la page garde.
+src/*.ts + (local|session)Storage\.setItem|indexedDB|document\.cookie
+src/*.tsx + (local|session)Storage\.setItem|indexedDB|document\.cookie
+src-tauri/src/*.js + (local|session)Storage\.setItem|indexedDB|document\.cookie
+
 [Appels de groupe : réseau, micro, caméra et droits de la page]
 src-tauri/src/appel.rs
 src-tauri/src/appel/*
@@ -125,6 +141,7 @@ src-tauri/tauri.android.conf.json ! "version":
 src-tauri/Cargo.toml ~ updater
 src-tauri/Cargo.lock @ ^(tauri-plugin-updater|minisign-verify)
 outils/preparer-mise-a-jour.sh
+outils/notariser-dmg.sh
 outils/assembler-latest-json.sh
 outils/assembler-latest-json.macos.py
 outils/verifier-signatures.sh
@@ -145,6 +162,7 @@ outils/construire-apk.sh
 .github/workflows/version.yml
 outils/commit-de-version.sh
 .github/workflows/essai-mise-a-jour.yml
+.github/workflows/essai-apple-silicon.yml
 .github/workflows/bout-en-bout.yml
 outils/essai-mise-a-jour-*
 .github/workflows/tui-version.yml ~ gh release|contents: write

@@ -111,17 +111,29 @@ pub struct TeamInvite {
 }
 
 /// Formulaire « Nouveau canal ».
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewChannel {
     /// Équipe (espace Tchap) où ranger le canal ; `None` : hors équipe.
     pub team_id: Option<String>,
     pub name: String,
     pub topic: String,
-    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation.
+    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation ; `forum` : ouvert à
+    /// tous les agents, non chiffré (#1750).
     pub access: String,
     /// Ouvert aux externes (règle Tchap `unrestricted`, définitive).
     pub external: bool,
+}
+
+/// Le canal qui vient d'être créé.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CreatedChannel {
+    pub id: String,
+    /// Faux : il existe, mais son équipe a refusé de le ranger (#1750). Ce n'est pas une erreur :
+    /// recommencer en créerait un second.
+    pub filed: bool,
+    /// Vrai : un essai précédent, resté sans réponse, l'avait déjà créé (#1830).
+    pub already: bool,
 }
 
 /// Notifications d'un canal, au choix de la personne : les mêmes que dans
@@ -149,6 +161,8 @@ pub struct Channel {
     pub avatar: Option<String>,
     /// `team` (ouvert aux membres de l'espace), `invite`, `forum`, `dm` ou `group`.
     pub kind: &'static str,
+    /// Forum fermé aux autres serveurs (`m.federate` faux), comme ceux d'Intradef (#1830).
+    pub own_server_only: bool,
     /// Pour un message direct : l'identifiant de l'autre personne.
     pub peer: Option<String>,
     /// Règle Tchap « externes autorisés », si elle est connue.
@@ -187,6 +201,9 @@ pub struct Channel {
     pub order: u32,
     /// Section personnelle où le canal est rangé (identifiant de la section).
     pub section: Option<String>,
+    /// Conversation privée masquée de la liste, sans l'avoir quittée (#1825). Elle y
+    /// revient au message suivant, ou quand on l'ouvre.
+    pub hidden: bool,
     /// Adresses du salon (`#nom:serveur`) : un lien Tchap peut le désigner ainsi.
     pub aliases: Vec<String>,
     /// Le canal est remplacé par une nouvelle version (`m.room.tombstone`, #1139) :
@@ -558,6 +575,16 @@ pub struct Member {
     pub can_change_role: bool,
     /// L'utilisateur peut retirer ce membre (ou annuler son invitation).
     pub can_remove: bool,
+}
+
+/// Canaux en commun avec une personne (#1815), parmi ceux demandés.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedRooms {
+    /// La personne y est.
+    pub room_ids: Vec<String>,
+    /// L'appareil ne connaît pas tous leurs membres : elle y est peut-être.
+    pub unsure: Vec<String>,
 }
 
 /// Membres d'un canal ou d'une équipe et ce que l'utilisateur peut y faire.

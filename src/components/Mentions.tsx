@@ -1,18 +1,24 @@
 // Liste des mentions au-dessus de la zone de saisie (#22) : les membres du canal, et ses
-// invités, qui répondent à ce qui suit « @ », les plus actifs d’abord, puis « @room ».
+// invités, qui répondent à ce qui suit « @ », les plus actifs d’abord, puis « @room », puis les
+// personnes que l’on connaît et qui n’y sont pas (#1824).
 
 import { Fragment, useMemo, type ReactNode } from "react";
 import { matchedRanges, matchesPerson, matchesRoom } from "../lib/mentions";
+import { knownPeople } from "../lib/people";
 import { isDirect, useStore, type TimelineState } from "../lib/store";
 import { IconAt } from "./icons";
 import { Avatar } from "./ui";
+import { useKnownSources } from "./usePeople";
 
 export type MentionOption =
-  | { kind: "person"; userId: string; name: string; avatar: string | null }
+  | { kind: "person"; userId: string; name: string; avatar: string | null; absent?: boolean }
   | { kind: "room"; count: number };
 
 /** Membres proposés au plus, comme dans la maquette. */
 const MAX_PEOPLE = 5;
+/** Personnes absentes du canal, au plus, et le nombre de caractères tapés à partir duquel on les propose. */
+const MAX_ABSENT = 3;
+const ABSENT_FROM = 2;
 
 /** Identifiant d’une ligne de la liste, pour `aria-activedescendant`. */
 export const mentionOptionId = (listId: string, index: number) => `${listId}-${index}`;
@@ -44,6 +50,7 @@ export function useMentionOptions(roomId: string | undefined, query: string | nu
   const direct = useStore(
     (s) => active && [...s.channels, ...s.replaced].some((c) => c.id === roomId && isDirect(c)),
   );
+  const { directs, team, ignored } = useKnownSources(active && !direct);
   const options = useMemo(() => {
     if (!roomId || query === null || !timelines) return [];
     const spoken = lastSpoken(timelines, roomId);
@@ -66,13 +73,22 @@ export function useMentionOptions(roomId: string | undefined, query: string | nu
     const joined = mentionable ? mentionable.people.filter((m) => !m.invited).length : 0;
     if (mentionable?.canMentionRoom && !direct && joined > 2 && matchesRoom(query))
       found.push({ kind: "room", count: joined });
+    // Les absents, en dernier : Entrée ne les choisit jamais à la place d’un membre ou de « @room ».
+    // Seulement une fois les membres lus : avant, un membre passerait pour un absent.
+    if (mentionable && ignored && !direct && query.trim().length >= ABSENT_FROM) {
+      const here = new Set(mentionable.people.map((m) => m.userId));
+      const accepts = (p: { userId: string; name: string }) =>
+        p.userId !== me && !here.has(p.userId) && !ignored.has(p.userId) && matchesPerson(query, p.name, p.userId);
+      for (const { userId, name, avatar } of knownPeople({ directs, team, accepts }, query).slice(0, MAX_ABSENT))
+        found.push({ kind: "person", userId, name, avatar, absent: true });
+    }
     return found;
-  }, [roomId, query, timelines, mentionable, me, direct]);
+  }, [roomId, query, timelines, mentionable, me, direct, directs, team, ignored]);
   return { options, direct };
 }
 
 /** Le nom, avec en gras le début des mots tapés. */
-function Marked({ name, query }: { name: string; query: string }) {
+export function Marked({ name, query }: { name: string; query: string }) {
   const ranges = matchedRanges(name, query);
   const parts: ReactNode[] = [];
   let last = 0;
@@ -113,9 +129,14 @@ export function MentionList({
     >
       {options.map((option, index) => (
         <Fragment key={option.kind === "person" ? option.userId : "@room"}>
-          {index === 0 && option.kind === "person" && (
+          {index === 0 && option.kind === "person" && !option.absent && (
             <div className="mention-group" role="presentation">
               {direct ? "Membres de la conversation" : "Membres du canal"}
+            </div>
+          )}
+          {option.kind === "person" && option.absent && options.findIndex((o) => o.kind === "person" && o.absent) === index && (
+            <div className="mention-group" role="presentation">
+              Pas dans ce canal
             </div>
           )}
           {option.kind === "room" && (
@@ -138,6 +159,7 @@ export function MentionList({
                   <Marked name={option.name} query={query} />
                 </span>
                 <span className="mention-id">{option.userId}</span>
+                {option.absent && <span className="sr-only">, pas dans ce canal</span>}
               </>
             ) : (
               <>

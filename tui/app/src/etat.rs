@@ -45,15 +45,20 @@ use crate::{
     membres::{self, Membres},
     mentionner::{Mentionnables, Proposition},
     messages::{Message, Timeline},
+    ouverture::{Suite, enregistrer_et_ouvrir},
     page::{Attente, Haut},
     panne::{self, Panne},
     partages::{self, Connus, Partages},
     rapports::{self, RAPPORTS, Rapports},
+    reactions::{ChoixDeReaction, telle_que_posee},
     saisie::Signal,
     serveurs::SERVEURS,
     sondages::{self, Cloture, Commande, Creation, Vote},
+    suivant::Tour,
+    tardifs::{TARDIF, Tardifs},
     transferer::{Depuis, Destination, Transfert},
     trouve::Vise,
+    version::VERSION,
 };
 
 /// Les fils où l'on participe : l'événement du moteur, et la réponse à
@@ -252,6 +257,12 @@ pub enum Action {
     },
     /// Supprime un de ses messages, pour tout le monde (#932).
     Supprimer(Suppression),
+    /// Renvoie un message refusé par le serveur (#1997).
+    Renvoyer {
+        room_id: String,
+        thread_root: Option<String>,
+        id: String,
+    },
     /// Garde le brouillon d'un canal ou d'un fil ; vide, l'efface (#940).
     GarderBrouillon(Brouillon),
     /// Marque un canal comme non lu, ou comme lu (#942).
@@ -261,6 +272,8 @@ pub enum Action {
     },
     /// Enregistre la pièce jointe d'un message dans Téléchargements (#937).
     Enregistrer(String),
+    /// L'enregistre, puis l'ouvre dans l'application du système (#1890).
+    OuvrirLeFichier(String),
     /// Envoie un fichier dans un canal ou un fil (#937).
     Joindre(Envoi),
     /// Lit les canaux d'une équipe (#936).
@@ -360,7 +373,11 @@ pub enum Action {
     EmojisDifferents,
     AnnulerVerification,
     /// Cherche dans l'index de l'appareil, dans tous les salons (#679).
-    Rechercher(String),
+    /// Dans un canal, ou partout.
+    Rechercher {
+        texte: String,
+        room_id: Option<String>,
+    },
     /// Plusieurs actions de suite : un canal, puis un fil.
     Suite(Vec<Action>),
     /// Les fils où l'on participe (#930).
@@ -503,8 +520,11 @@ pub(crate) type Lieu = (String, Option<String>);
 pub struct Suppression {
     pub room_id: String,
     pub thread_root: Option<String>,
+    /// Celui du message ; jamais parti, celui de sa ligne.
     pub event_id: String,
     pub corps: String,
+    /// Refusé par le serveur, il se retire de cet appareil (#1997).
+    pub jamais_parti: bool,
 }
 
 /// Un refus du moteur ([`AVIS`]). Une modification refusée revient avec son
@@ -640,8 +660,43 @@ pub struct Recherche {
     pub resultats: Vec<Resultat>,
     /// Le résultat choisi au clavier.
     pub choisi: usize,
-    pub en_cours: bool,
+    /// Le texte demandé au moteur, jusqu'à sa réponse.
+    pub en_cours: Option<String>,
     pub erreur: bool,
+    /// D'autres messages répondent, plus anciens que ceux-ci.
+    pub partiel: bool,
+    /// Le canal d'où la recherche est ouverte ; aucun depuis la liste (#1887).
+    pub canal: Option<String>,
+    /// Élargie à tous les canaux, par Tab.
+    pub partout: bool,
+}
+
+impl Recherche {
+    /// Le seul canal où chercher, ou partout.
+    pub fn portee(&self) -> Option<&str> {
+        self.canal.as_deref().filter(|_| !self.partout)
+    }
+
+    fn lancer(&mut self) -> Option<Action> {
+        let texte = self.texte.trim().to_owned();
+        if texte.is_empty() {
+            return None;
+        }
+        self.en_cours = Some(texte.clone());
+        Some(Action::Rechercher { texte, room_id: self.portee().map(str::to_owned) })
+    }
+
+    /// Tab : la même recherche, dans ce canal ou partout.
+    fn changer_de_portee(&mut self) -> Option<Action> {
+        self.canal.as_ref()?;
+        *self = Self {
+            texte: std::mem::take(&mut self.texte),
+            canal: self.canal.take(),
+            partout: !self.partout,
+            ..Default::default()
+        };
+        self.lancer()
+    }
 }
 
 /// Un message trouvé, comme le moteur le rend (`SavedMessage`, en camelCase).
@@ -663,6 +718,9 @@ pub struct Resultat {
 #[serde(rename_all = "camelCase")]
 struct Reponse {
     texte: String,
+    room_id: Option<String>,
+    #[serde(default)]
+    partiel: bool,
     #[serde(default)]
     resultats: Vec<Resultat>,
     #[serde(default)]
@@ -739,6 +797,8 @@ pub struct Appli {
     pub fil_ouvert: Option<Vue>,
     /// Le dernier canal ouvert garde sa place dans la liste (#857, #928).
     pub tenu: Option<Tenu>,
+    /// Le tour des canaux non lus, et le canal d'avant (#1885).
+    pub(crate) tour: Tour,
     /// Le message en cours d'écriture.
     pub brouillon: String,
     /// Ce qui reste derrière le curseur, en octets (#1763) : voir `curseur.rs`.
@@ -820,6 +880,8 @@ pub struct Appli {
     pub alertes: Option<Alertes>,
     /// Les rapports d'erreur, et leur fenêtre, ouverte par « r » (#1697).
     pub rapports: Rapports,
+    /// Le numéro d'une version plus récente que celle-ci (#1978).
+    pub version_publiee: Option<String>,
     /// « Ne pas déranger » (#949) : une mention ne sonne pas.
     pub silence: bool,
     /// Le terminal a le focus ; faux tant qu'il ne l'a pas dit, tous ne le disent pas.
@@ -828,6 +890,8 @@ pub struct Appli {
     /// lancement. Les mentions d'avant se lisent dans la liste, sans sonner.
     derniere_mention: u64,
     pub(crate) sonner: bool,
+    /// Ce que dit la notification du système, à la même occasion (#1888).
+    pub a_notifier: Option<String>,
     /// Toutes les touches de la liste sont affichées, par « ? ».
     pub aide: bool,
     /// Un refus du moteur, à la place de la ligne d'aide jusqu'à la touche suivante.
@@ -846,6 +910,10 @@ pub struct Appli {
     pub aller: Option<Aller>,
     /// « Transférer le message », ouvert par « t » (#1404).
     pub transfert: Option<Transfert>,
+    /// « + » : le choix d'une réaction (#1889).
+    pub reaction: Option<ChoixDeReaction>,
+    /// Les refus arrivés après coup (#1949).
+    pub tardifs: Tardifs,
     /// La vue « Mentions », ouverte par « m » depuis la liste des canaux.
     pub mentions: Option<ListeMentions>,
     /// Une nouvelle conversation directe, ouverte par « n ».
@@ -884,6 +952,7 @@ impl Appli {
             zone: Zone::Liste,
             canal_ouvert: None,
             tenu: None,
+            tour: Tour::default(),
             fil_ouvert: None,
             brouillon: String::new(),
             derriere: 0,
@@ -905,6 +974,7 @@ impl Appli {
             attendu: None,
             alertes: None,
             rapports: Rapports::default(),
+            version_publiee: None,
             vote: None,
             adresses: None,
             copie: None,
@@ -931,6 +1001,7 @@ impl Appli {
             au_premier_plan: false,
             derniere_mention: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default(),
             sonner: false,
+            a_notifier: None,
             aide: false,
             avis: None,
             verification: None,
@@ -940,6 +1011,8 @@ impl Appli {
             fils: None,
             aller: None,
             transfert: None,
+            reaction: None,
+            tardifs: Tardifs::default(),
             mentions: None,
             direct: None,
             quitter: false,
@@ -962,6 +1035,10 @@ impl Appli {
         }
         if nom == AVIS {
             return self.refus(json);
+        }
+        if nom == TARDIF {
+            self.tardifs.recu(json, Instant::now());
+            return None;
         }
         if nom == BROUILLON {
             self.brouillon_garde(json);
@@ -1006,12 +1083,17 @@ impl Appli {
         if nom == RESULTATS {
             match serde_json::from_str::<Reponse>(json) {
                 Ok(reponse) => {
-                    if let Some(recherche) = self.recherche.as_mut() {
+                    // Celle d'une recherche refermée, ou élargie depuis, ne compte plus.
+                    let attendue = |r: &&mut Recherche| {
+                        r.en_cours.as_ref() == Some(&reponse.texte) && r.portee() == reponse.room_id.as_deref()
+                    };
+                    if let Some(recherche) = self.recherche.as_mut().filter(attendue) {
                         recherche.cherche = Some(reponse.texte);
+                        recherche.partiel = reponse.partiel;
                         recherche.resultats = reponse.resultats;
                         recherche.erreur = reponse.erreur;
                         recherche.choisi = 0;
-                        recherche.en_cours = false;
+                        recherche.en_cours = None;
                     }
                 }
                 Err(e) => tracing::warn!("résultats illisibles : {e}"),
@@ -1030,6 +1112,7 @@ impl Appli {
                     salons.ranger_les_equipes();
                     self.salons = salons;
                     self.recaler();
+                    self.marquer_les_fils_non_lus();
                 }
                 Err(e) => tracing::warn!("liste des salons illisible : {e}"),
             }
@@ -1099,6 +1182,10 @@ impl Appli {
             self.ecrivent_recus(json);
             return None;
         }
+        if nom == VERSION {
+            self.version_recue(json);
+            return None;
+        }
         if nom == RAPPORTS {
             self.rapports_recus(json);
             return None;
@@ -1157,6 +1244,8 @@ impl Appli {
                         self.mentionnables = None;
                         self.suppression = None;
                         self.transfert = None;
+                        self.reaction = None;
+                        self.tardifs = Tardifs::default();
                         self.jointe = None;
                         self.position = None;
                         self.info = None;
@@ -1188,6 +1277,7 @@ impl Appli {
                         self.aide = false;
                         self.avis = None;
                         self.tenu = None;
+                        self.tour = Tour::default();
                         self.recherche = None;
                         self.fils = None;
                         self.aller = None;
@@ -1222,6 +1312,7 @@ impl Appli {
         }
         vue.timeline = timeline;
         self.epingles.marquer(vue);
+        crate::fils::marquer(&self.salons, vue);
         vue.montrer_la_page_attendue();
         if let Some(action) = vue.chercher_le_vise() {
             return Some(action);
@@ -1257,6 +1348,7 @@ impl Appli {
     pub fn touche(&mut self, cle: KeyEvent) -> Option<Action> {
         // L'agent a la main : plus rien ne se rouvre tout seul (#1767).
         self.reprise.faite |= matches!(self.session, Session::Ready { .. });
+        self.tardifs.touche(Instant::now());
         self.suivre_la_saisie(|appli| {
             let action = appli.appliquer(cle)?;
             Some(appli.envoyer_au_direct(action))
@@ -1441,6 +1533,9 @@ impl Appli {
         if ouverte && self.transfert.is_some() {
             return self.touche_transfert(cle, ctrl);
         }
+        if ouverte && self.reaction.is_some() {
+            return self.touche_reaction(cle, ctrl);
+        }
         // Ctrl+K, de partout : aller à un canal par son nom (#950).
         if ouverte && ctrl && cle.code == KeyCode::Char('k') {
             self.aller = Some(Aller::default());
@@ -1468,6 +1563,10 @@ impl Appli {
         // « Clore ce sondage ? » : « o » le clôt, toute autre touche referme.
         if let Some(cloture) = self.cloture.take() {
             return matches!(cle.code, KeyCode::Char('o' | 'O')).then_some(Action::Clore(cloture));
+        }
+        // Ctrl+G et Ctrl+T : le canal non lu suivant, et le canal d'avant (#1885).
+        if ouverte && let Some(action) = self.touche_du_tour(cle, ctrl) {
+            return action;
         }
         if ouverte && self.aller.is_some() {
             return self.touche_aller(cle, ctrl);
@@ -1698,18 +1797,15 @@ impl Appli {
                 None
             }
             KeyCode::Enter => {
-                let texte = recherche.texte.trim().to_owned();
-                if !texte.is_empty() && recherche.cherche.as_deref() != Some(texte.as_str()) {
-                    if recherche.en_cours {
-                        return None;
-                    }
-                    recherche.en_cours = true;
-                    return Some(Action::Rechercher(texte));
+                let texte = recherche.texte.trim();
+                if !texte.is_empty() && recherche.cherche.as_deref() != Some(texte) {
+                    return if recherche.en_cours.is_some() { None } else { recherche.lancer() };
                 }
                 let resultat = recherche.resultats.get(recherche.choisi)?.clone();
                 self.recherche = None;
                 self.ouvrir_resultat(resultat)
             }
+            KeyCode::Tab => recherche.changer_de_portee(),
             KeyCode::Up => {
                 recherche.choisi = recherche.choisi.saturating_sub(1);
                 None
@@ -1758,6 +1854,8 @@ impl Appli {
 
     /// Referme tout ce qui est ouvert par-dessus la liste et les canaux.
     pub(crate) fn fermer_les_fenetres(&mut self) {
+        // Sinon un « o » écrit ensuite dans un message déconnecterait.
+        self.confirmer_deconnexion = false;
         self.aller = None;
         self.recherche = None;
         self.fils = None;
@@ -2063,18 +2161,23 @@ impl Appli {
         self.attendu.is_some()
     }
 
-    /// Une nouvelle mention sonne (#949), sauf en « Ne pas déranger », ou dans
-    /// le canal ou le fil qu'on a sous les yeux.
+    /// Une nouvelle mention sonne (#949), sauf en « Ne pas déranger », dans un
+    /// canal en sourdine, ou dans le canal ou le fil qu'on a sous les yeux.
     fn annoncer(&mut self, mentions: &[Resultat]) {
         let nouvelles = mentions.iter().filter(|m| m.ts > self.derniere_mention);
-        let ailleurs = nouvelles.clone().any(|m| {
+        let ailleurs = nouvelles.clone().filter(|m| {
             let affichee = |vue: &Option<Vue>| {
                 vue.as_ref().is_some_and(|v| v.room_id == m.room_id && v.thread_root == m.thread_root)
             };
-            !(self.au_premier_plan && (affichee(&self.canal_ouvert) || affichee(&self.fil_ouvert)))
+            let sous_les_yeux = self.au_premier_plan && (affichee(&self.canal_ouvert) || affichee(&self.fil_ouvert));
+            !sous_les_yeux && !self.en_sourdine(&m.room_id)
         });
+        let ailleurs: Vec<&Resultat> = ailleurs.collect();
         let derniere = nouvelles.map(|m| m.ts).max();
-        self.sonner |= ailleurs && !self.silence;
+        if !ailleurs.is_empty() && !self.silence {
+            self.a_notifier = self.notification(&ailleurs);
+            self.sonner = true;
+        }
         self.derniere_mention = derniere.unwrap_or(self.derniere_mention);
     }
 
@@ -2141,6 +2244,7 @@ impl Appli {
             let place = self.salons.channels.iter().find(|c| c.id == room_id).map_or(Place::Section, Place::de);
             self.tenu = Some(Tenu { room_id: room_id.clone(), place });
         }
+        self.tour.ouvert(&room_id);
         self.canal_ouvert = Some(Vue::new(room_id.clone(), None));
         Some(Action::Ouvrir { room_id, thread_root: None, fermer })
     }
@@ -2252,12 +2356,21 @@ impl Appli {
             }
             // Sur le message choisi, saisie vide : 1 à 6 basculent les réactions rapides.
             KeyCode::Char(c @ '1'..='6') if !ctrl && self.en_main().is_some() => {
-                let event_id = self.en_main()?.event_id.clone()?;
-                let cle = REACTIONS[usize::from(c as u8 - b'1')].to_owned();
+                let message = self.en_main()?;
+                let event_id = message.event_id.clone()?;
+                let cle = telle_que_posee(&message.reactions, REACTIONS[usize::from(c as u8 - b'1')]);
                 Some(Action::Reagir { room_id, thread_root, event_id, cle })
+            }
+            KeyCode::Char('+') if !ctrl && self.en_main().is_some_and(Message::gardable) => {
+                self.proposer_une_reaction();
+                None
             }
             KeyCode::Char('l') if ctrl => self.ouvrir_les_membres(room_id),
             KeyCode::Char('o') if ctrl => self.ouvrir_les_fichiers(room_id),
+            KeyCode::Char('s') if ctrl => {
+                self.recherche = Some(Recherche { canal: Some(room_id), ..Default::default() });
+                None
+            }
             KeyCode::Char('e') if ctrl => {
                 self.vue_epingles = Some(VueEpingles { room_id, choisi: 0 });
                 None
@@ -2283,6 +2396,11 @@ impl Appli {
                 let event_id = self.en_main()?.event_id.clone()?;
                 self.info = Some("Téléchargement…".into());
                 Some(Action::Enregistrer(event_id))
+            }
+            KeyCode::Char('f') if !ctrl && self.en_main().is_some_and(Message::enregistrable) => {
+                let event_id = self.en_main()?.event_id.clone()?;
+                self.info = Some("Téléchargement, puis ouverture…".into());
+                Some(Action::OuvrirLeFichier(event_id))
             }
             // Voter, tant que le sondage est ouvert (#948).
             KeyCode::Char('v') if !ctrl && self.en_main().is_some_and(Message::votable) => {
@@ -2330,7 +2448,17 @@ impl Appli {
             KeyCode::Delete if self.en_main().is_some_and(Message::supprimable) => {
                 let message = self.en_main()?;
                 let (event_id, corps) = (message.event_id.clone()?, message.body.clone());
-                self.suppression = Some(Suppression { room_id, thread_root, event_id, corps });
+                self.suppression = Some(Suppression { room_id, thread_root, event_id, corps, jamais_parti: false });
+                None
+            }
+            // Refusé par le serveur, un message se renvoie ou se retire (#1997).
+            KeyCode::Char('r') if !ctrl && self.en_main().is_some_and(Message::en_echec) => {
+                Some(Action::Renvoyer { room_id, thread_root, id: self.en_main()?.id.clone() })
+            }
+            KeyCode::Delete if self.en_main().is_some_and(Message::en_echec) => {
+                let message = self.en_main()?;
+                let (event_id, corps) = (message.id.clone(), message.body.clone());
+                self.suppression = Some(Suppression { room_id, thread_root, event_id, corps, jamais_parti: true });
                 None
             }
             KeyCode::Char(c) if !ctrl => {
@@ -2522,6 +2650,11 @@ impl Appli {
             }
             return None;
         }
+        if let (Session::Ready { .. }, Some(choix)) = (&self.session, self.reaction.as_mut()) {
+            choix.aller.texte.push_str(texte.trim());
+            choix.aller.choisi = 0;
+            return None;
+        }
         if let (Session::Ready { .. }, Some(aller)) = (&self.session, self.aller.as_mut()) {
             aller.texte.push_str(texte.trim());
             aller.choisi = 0;
@@ -2710,10 +2843,24 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                 }
             });
         }
-        Action::Supprimer(Suppression { room_id, thread_root, event_id, .. }) => {
+        Action::Renvoyer { room_id, thread_root, id } => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                if let Err(e) = service.redact_message(room_id, thread_root, event_id).await {
+                if let Err(e) = service.resend_message(&room_id, thread_root.as_deref(), &id).await {
+                    tracing::warn!("renvoi : {e:#}");
+                    prevenir(&retour, &Refus { avis: format!("Message non renvoyé : {e}"), ..Default::default() });
+                }
+            });
+        }
+        Action::Supprimer(Suppression { room_id, thread_root, event_id, jamais_parti, .. }) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let fait = if jamais_parti {
+                    service.discard_message(&room_id, thread_root.as_deref(), &event_id).await
+                } else {
+                    service.redact_message(room_id, thread_root, event_id).await
+                };
+                if let Err(e) = fait {
                     tracing::warn!("suppression : {e:#}");
                     prevenir(&retour, &Refus { avis: format!("Message non supprimé : {e}"), ..Default::default() });
                 }
@@ -2784,14 +2931,16 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                 let _ = retour.send(Evenement { nom: FILS.to_owned(), json });
             });
         }
-        Action::Rechercher(texte) => {
+        Action::Rechercher { texte, room_id } => {
             let retour = retour.clone();
             tokio::spawn(async move {
-                let reponse = match service.search_messages(texte.clone(), None).await {
-                    Ok(resultats) => serde_json::json!({ "texte": texte, "resultats": resultats }),
+                let reponse = match service.search_messages(texte.clone(), room_id.clone(), false).await {
+                    Ok(found) => serde_json::json!({
+                        "texte": texte, "roomId": room_id, "resultats": found.hits, "partiel": found.partial,
+                    }),
                     Err(e) => {
                         tracing::warn!("recherche : {e:#}");
-                        serde_json::json!({ "texte": texte, "erreur": true })
+                        serde_json::json!({ "texte": texte, "roomId": room_id, "erreur": true })
                     }
                 };
                 let _ = retour.send(Evenement { nom: RESULTATS.to_owned(), json: reponse.to_string() });
@@ -2851,6 +3000,23 @@ fn confier(service: &Arc<MatrixService>, retour: &UnboundedSender<Evenement>, ac
                         );
                     }
                 }
+            });
+        }
+        Action::OuvrirLeFichier(event_id) => {
+            let retour = retour.clone();
+            tokio::spawn(async move {
+                let avis = match enregistrer_et_ouvrir(service, event_id).await {
+                    Ok(Suite::Ouvert(json)) => {
+                        let _ = retour.send(Evenement { nom: INFO.to_owned(), json });
+                        return;
+                    }
+                    Ok(Suite::Garde(avis)) => avis,
+                    Err(e) => {
+                        tracing::warn!("ouverture d'un fichier : {e:#}");
+                        format!("Fichier ni enregistré ni ouvert : {e}")
+                    }
+                };
+                prevenir(&retour, &Refus { avis, ..Default::default() });
             });
         }
         Action::Joindre(envoi) => {
@@ -3414,7 +3580,10 @@ mod tests {
         for c in "réunion".chars() {
             appli.touche(touche(KeyCode::Char(c)));
         }
-        assert_eq!(appli.touche(touche(KeyCode::Enter)), Some(Action::Rechercher("réunion".into())));
+        assert_eq!(
+            appli.touche(touche(KeyCode::Enter)),
+            Some(Action::Rechercher { texte: "réunion".into(), room_id: None })
+        );
         assert_eq!(appli.touche(touche(KeyCode::Enter)), None, "une recherche à la fois");
 
         // La réponse, comme `executer` la renvoie (`SavedMessage` du moteur).
@@ -3429,7 +3598,7 @@ mod tests {
         });
         assert_eq!(appli.recevoir(RESULTATS, &reponse.to_string()), None);
         let recherche = appli.recherche.as_ref().unwrap();
-        assert_eq!((recherche.en_cours, recherche.resultats.len()), (false, 2));
+        assert_eq!((recherche.en_cours.is_some(), recherche.resultats.len()), (false, 2));
         assert_eq!(recherche.resultats[1].thread_root.as_deref(), Some("$racine"));
 
         appli.touche(touche(KeyCode::Down));
@@ -3453,6 +3622,92 @@ mod tests {
         assert_eq!(appli.recherche.as_ref().unwrap().texte, "budget");
         appli.touche(touche(KeyCode::Esc));
         assert_eq!(appli.recherche, None);
+    }
+
+    /// Dans un canal (#1887) : Ctrl+S cherche dans lui seul, Tab partout.
+    #[test]
+    fn recherche_dans_le_canal_ouvert() {
+        let ecran = |appli: &Appli| {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 24)).unwrap();
+            terminal.draw(|frame| crate::vue::dessiner(frame, appli)).unwrap();
+            terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect::<String>()
+        };
+        let demande = |room_id: Option<&str>| {
+            Some(Action::Rechercher { texte: "budget".into(), room_id: room_id.map(str::to_owned) })
+        };
+        let trouve = |room_id: &str, fil: Option<&str>, corps: &str| {
+            serde_json::json!({"key": "$k", "roomId": room_id, "threadRoot": fil, "senderName": "Camille",
+                "body": corps, "ts": 1_766_000_000_000u64})
+        };
+        let reponse = |room_id: Option<&str>, resultats: Vec<serde_json::Value>, partiel: bool| {
+            serde_json::json!({"texte": "budget", "roomId": room_id, "resultats": resultats, "partiel": partiel})
+                .to_string()
+        };
+        let mut appli = Appli::new();
+        appli.session = Session::Ready {
+            user_id: "@agent:exemple.fr".into(),
+            display_name: "Agent".into(),
+            verified: true,
+            keys_missing: false,
+        };
+        appli.recevoir(
+            "rooms",
+            r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}, {"id": "!b", "name": "bêta", "kind": "team"}]}"#,
+        );
+        appli.touche(touche(KeyCode::Enter));
+        assert_eq!(appli.zone, Zone::Canal);
+        appli.coller("à finir");
+        let ctrl_s = || KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+
+        assert_eq!(appli.touche(ctrl_s()), None);
+        let vu = ecran(&appli);
+        assert!(vu.contains("Rechercher dans «\u{a0}alpha\u{a0}»") && vu.contains("Tab : tous les canaux"), "{vu}");
+        appli.coller("budget");
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demande(Some("!a")));
+
+        // Élargie avant la réponse : celle du canal ne s'affiche pas comme celle de tous.
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), demande(None));
+        appli.recevoir(RESULTATS, &reponse(Some("!a"), vec![trouve("!a", None, "ici")], false));
+        let vu = ecran(&appli);
+        assert!(vu.contains("Rechercher dans tous les canaux") && vu.contains("Recherche…"), "{vu}");
+        assert!(vu.contains("Tab : ce canal seul") && !vu.contains("ici"), "{vu}");
+        appli.recevoir(RESULTATS, &reponse(None, vec![trouve("!b", None, "ailleurs")], true));
+        let vu = ecran(&appli);
+        assert!(vu.contains("ailleurs") && vu.contains("Les 1 plus récents ; ajoutez un mot"), "{vu}");
+
+        // Échap revient au canal, où la saisie attend. Une réponse en retard ne rouvre rien.
+        assert_eq!(appli.touche(touche(KeyCode::Esc)), None);
+        appli.recevoir(RESULTATS, &reponse(None, vec![trouve("!b", None, "ailleurs")], false));
+        assert_eq!((appli.zone, appli.brouillon.as_str(), appli.recherche.is_none()), (Zone::Canal, "à finir", true));
+
+        // Entrée va au message trouvé, ici dans un fil du canal.
+        appli.touche(ctrl_s());
+        appli.coller("budget");
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demande(Some("!a")));
+        appli.recevoir(RESULTATS, &reponse(Some("!a"), vec![trouve("!a", Some("$racine"), "ici")], false));
+        assert!(ecran(&appli).contains("1 résultat"));
+        let ouvrir = Action::Ouvrir { room_id: "!a".into(), thread_root: Some("$racine".into()), fermer: vec![] };
+        let Some(Action::Suite(suite)) = appli.touche(touche(KeyCode::Enter)) else { panic!("rien ne s'ouvre") };
+        // Le message commencé est gardé d'abord.
+        assert!(matches!(&suite[0], Action::GarderBrouillon(b) if b.texte == "à finir"), "{suite:?}");
+        assert_eq!(suite[1..], [Action::Suite(vec![ouvrir])]);
+        assert_eq!(appli.zone, Zone::Fil);
+
+        // Depuis ce fil, la recherche est celle du canal, et Échap y revient.
+        appli.touche(ctrl_s());
+        assert_eq!(appli.recherche.as_ref().unwrap().portee(), Some("!a"));
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), None, "rien à chercher encore");
+        assert_eq!(appli.recherche.as_ref().unwrap().portee(), None);
+        appli.touche(touche(KeyCode::Esc));
+        assert_eq!(appli.zone, Zone::Fil);
+
+        // Depuis la liste, la recherche est déjà partout.
+        appli.zone = Zone::Liste;
+        appli.touche(touche(KeyCode::Char('/')));
+        appli.coller("budget");
+        assert_eq!(appli.touche(touche(KeyCode::Tab)), None);
+        assert!(!ecran(&appli).contains("Tab : ce canal seul"));
+        assert_eq!(appli.touche(touche(KeyCode::Enter)), demande(None));
     }
 
     /// Une conversation directe (#934) : chercher, choisir, puis ouvrir celle
@@ -3916,6 +4171,10 @@ mod tests {
         assert_eq!(appli.touche(touche(KeyCode::Char('s'))), Some(Action::Enregistrer("$f".into())));
         appli.recevoir(INFO, "Enregistré dans Téléchargements : note.pdf");
         assert_eq!(appli.info.as_deref(), Some("Enregistré dans Téléchargements : note.pdf"));
+        appli.touche(touche(KeyCode::Down));
+        appli.touche(touche(KeyCode::Up));
+        assert_eq!(appli.touche(touche(KeyCode::Char('f'))), Some(Action::OuvrirLeFichier("$f".into())));
+        assert_eq!(appli.info.as_deref(), Some("Téléchargement, puis ouverture…"));
         // Un message sans pièce jointe : « s » s'écrit.
         appli.touche(touche(KeyCode::Up));
         assert_eq!((appli.touche(touche(KeyCode::Char('s'))), appli.info.is_none()), (None, true));

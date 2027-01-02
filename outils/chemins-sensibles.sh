@@ -11,8 +11,9 @@
 # La dernière version est le plus grand tag vX.Y.Z par numéro, pas le plus proche dans
 # l'histoire : un tag posé par publier.yml est hors de main, et `git describe` ne le voit pas.
 #
-# Les formes des règles (fichier entier, lignes changées, fonctions Rust changées, paquets d'un
-# Cargo.lock) sont décrites en tête de la liste.
+# Les formes des règles (fichier entier, lignes changées, lignes ajoutées, fonctions Rust changées,
+# paquets d'un Cargo.lock) sont décrites en tête de la liste. Une liste absente, sans règle ou au
+# motif invalide l'arrête avec le code 2 : il ne doit pas répondre « rien de sensible » sans avoir lu.
 #
 # Il écrit, en Markdown, les fichiers sensibles changés, rangés par famille, ou dit qu'il n'y en
 # a pas. Il réussit dans les deux cas : c'est un signalement, pas un refus. Dans un workflow,
@@ -50,7 +51,7 @@ regles() {
         ;;
     esac
     forme="" motif="" chemin=$ligne
-    for f in "~" "!" "@" "fn"; do
+    for f in "~" "!" "+" "@" "fn"; do
       case "$ligne" in
         *" $f "*) forme=$f chemin=${ligne%% "$f" *} motif=${ligne#* "$f" } && break ;;
       esac
@@ -59,13 +60,10 @@ regles() {
   done < "$LISTE"
 }
 
-# --verifier : une règle sans fichier, ou au motif invalide, est une erreur.
-verifier_regle() {
+# Une règle au motif invalide est une erreur : grep échouerait, et rien ne serait signalé.
+verifier_motif() {
   local chemin=$2 motif=$4 etat=0
-  if [ -z "$(git ls-files -- "$chemin")" ]; then
-    echo "Aucun fichier pour « $chemin » ($1) : renommé ou supprimé ? Mettre $LISTE à jour." >&2
-    FAUTES=$((FAUTES + 1))
-  fi
+  REGLES=$((REGLES + 1))
   if [ -n "$motif" ]; then
     echo "" | grep -Eiq -- "$motif" || etat=$?
     if [ "$etat" -gt 1 ]; then
@@ -73,6 +71,30 @@ verifier_regle() {
       FAUTES=$((FAUTES + 1))
     fi
   fi
+}
+
+# --verifier : une règle sans fichier en est une aussi.
+verifier_regle() {
+  local chemin=$2
+  if [ -z "$(git ls-files -- "$chemin")" ]; then
+    echo "Aucun fichier pour « $chemin » ($1) : renommé ou supprimé ? Mettre $LISTE à jour." >&2
+    FAUTES=$((FAUTES + 1))
+  fi
+}
+
+# Les lignes ajoutées à un fichier, « numéro<TAB>texte », sans les commentaires ni les modules
+# d'essai d'un fichier Rust. Un module finit à l'accolade du même retrait : rustfmt y veille.
+ajoutees() {
+  { git show "$JUSQUA:$1" 2>/dev/null || true; } | awk '
+    NR == FNR { if (/^@@/) { split($3, p, /[+,]/); n = p[2] + 0; lu = 1 } else if (lu && /^\+/) neuves[n++] = 1; next }
+    {
+      match($0, /^[ \t]*/); retrait = substr($0, 1, RLENGTH); reste = substr($0, RLENGTH + 1)
+      if (dedans) { if (index($0, fin) == 1) dedans = 0; next }
+      if (essai && reste ~ /^(pub(\([a-z]+\))? )?mod [A-Za-z_0-9]+ \{$/) { dedans = 1; fin = retrait "}"; essai = 0; next }
+      if (reste !~ /^#\[/) essai = 0
+      if (reste ~ /^#\[cfg\((all\()?test[,)]/) essai = 1
+      if (FNR in neuves && reste !~ /^(\/\/|\/\*|\* )/) print FNR "\t" reste
+    }' <(git diff -U0 "$DEPUIS" "$JUSQUA" -- "$1") -
 }
 
 # Paquets d'un Cargo.lock à un état donné : « nom version », un par ligne.
@@ -97,6 +119,17 @@ signaler_regle() {
           grep -Eic $inverse -- "$motif" || true)
         [ "${n:-0}" -gt 0 ] && printf '%s\t- `%s` : %s\n' "$famille" "$fichier" "$n ligne(s) changée(s)"
         ;;
+      "+")
+        case "$fichier" in
+          *_tests.rs | */tests.rs | */essais.rs | */tests/* | *.test.ts | *.test.tsx) continue ;;
+        esac
+        # Les trois premières lignes. Le texte vient de la PR : un accent grave ou un retour
+        # chariot le ferait sortir de son cadre, et s'afficher comme du Markdown.
+        n=$(ajoutees "$fichier" | grep -Ei -- "$motif" | tr -d '`\r' | awk -F'\t' '
+          NR <= 3 { texte = $0; sub(/^[^\t]*\t/, "", texte); gsub(/\t/, " ", texte); vus = vus (NR > 1 ? " ; " : "") "ligne " $1 " `" substr(texte, 1, 100) "`" }
+          END { if (NR) print NR " ligne(s) ajoutée(s) : " vus (NR > 3 ? " ; …" : "") }' || true)
+        [ -n "$n" ] && printf '%s\t- `%s` : %s\n' "$famille" "$fichier" "$n"
+        ;;
       "fn")
         n=$(git -c core.attributesFile="$ATTRIBUTS" diff -U0 "$DEPUIS" "$JUSQUA" -- "$fichier" |
           awk -v motif="$motif" '
@@ -113,12 +146,17 @@ signaler_regle() {
         [ -n "$n" ] && printf '%s\t- `%s` : paquets %s\n' "$famille" "$fichier" "$n"
         ;;
     esac
-  done < <(git diff --name-only "$DEPUIS" "$JUSQUA" -- "$chemin")
+  done < <(git -c core.quotePath=false diff --name-only "$DEPUIS" "$JUSQUA" -- "$chemin")
   return 0
 }
 
+FAUTES=0 REGLES=0
+[ -f "$LISTE" ] && [ -r "$LISTE" ] || { echo "Liste illisible : $LISTE" >&2; exit 2; }
+regles verifier_motif
+[ "$REGLES" -gt 0 ] || { echo "Aucune règle dans $LISTE." >&2; exit 2; }
+[ "$FAUTES" -eq 0 ] || exit 2
+
 if [ "${1:-}" = "--verifier" ]; then
-  FAUTES=0
   regles verifier_regle
   [ "$FAUTES" -eq 0 ] || exit 1
   echo "Liste des chemins sensibles : chaque règle désigne un fichier."

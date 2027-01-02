@@ -148,16 +148,7 @@ jobs:
             echo "::error::Il faut un seul .dmg : ${dmg[*]}"
             exit 1
           fi
-          notaire=(--key "$cle" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
-          reponse=$(xcrun notarytool submit "${dmg[0]}" "${notaire[@]}" --wait --timeout 45m --output-format json) || true
-          statut=$(jq -r '.status // empty' <<<"$reponse" || true)
-          if [ "$statut" != Accepted ]; then
-            echo "::error::Apple n'a pas notarisé le .dmg (statut : ${statut:-inconnu})."
-            id=$(jq -r '.id // empty' <<<"$reponse" || true)
-            if [ -n "$id" ]; then xcrun notarytool log "$id" "${notaire[@]}" || true; fi
-            exit 1
-          fi
-          xcrun stapler staple "${dmg[0]}"
+          outils/notariser-dmg.sh "${dmg[0]}"
           mkdir publication
           cp "${dmg[0]}" publication/Alpaga-Essai-macOS-arm64.dmg
           bundle=src-tauri/target/aarch64-apple-darwin/release/bundle/macos

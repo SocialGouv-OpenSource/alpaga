@@ -14,8 +14,10 @@ use alpaga_tui::{
     alertes::ROOM_PERDU,
     etat::{AVIS, Action, Appli, Session, executer},
     hote::{Evenement, Hote},
+    tardifs::TARDIF,
     vue,
 };
+use crossterm::event::KeyCode;
 use matrix_sdk::{
     ruma::push::RuleKind,
     test_utils::{
@@ -79,6 +81,21 @@ impl Banc {
                  dernière erreur : {erreur}\nsur le disque à cette erreur : {alors}\nà la fin : {fin}"
             );
         }
+    }
+
+    /// Passe les événements du moteur à l'écran jusqu'à celui qui convient.
+    async fn attendre_evenement(&mut self, quoi: &str, voulu: impl Fn(&Appli, &str) -> bool) {
+        let attente = async {
+            loop {
+                let evenement = self.recus.recv().await.expect("moteur arrêté");
+                self.appli.recevoir(&evenement.nom, &evenement.json);
+                if voulu(&self.appli, &evenement.nom) {
+                    break;
+                }
+            }
+        };
+        let fini = tokio::time::timeout(PATIENCE, attente).await;
+        assert!(fini.is_ok(), "attente trop longue : {quoi}\n{}", self.ecran());
     }
 
     /// Le texte de l'écran, ligne par ligne.
@@ -247,6 +264,85 @@ async fn ignorer_room_perdu_au_changement_de_niveau() {
     let ecran = banc.ecran_de(80, 24);
     let lu = ecran.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(lu.contains(ROOM_PERDU), "avis coupé :\n{ecran}");
+
+    executer(&banc.service, &banc.retour, Action::Deconnexion);
+    banc.attendre("déconnexion", |s| matches!(s, Session::LoggedOut { .. })).await;
+}
+
+/// #1949 : le serveur refuse un message après coup (403). L'écran le dit, avec le
+/// nom du canal, et la saisie en cours ne l'efface pas. Il se renvoie, puis se retire (#1997).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn message_refuse_apres_coup() {
+    const CANAL: &str = "!atelier:localhost";
+    let serveur = MatrixMockServer::new().await;
+    serveur.mock_versions().ok().mount().await;
+    serveur.mock_login().ok().mount().await;
+    serveur.mock_logout().ok().mount().await;
+    serveur.mock_room_state_encryption().plain().mount().await;
+    let refus = serde_json::json!({"errcode": "M_FORBIDDEN", "error": "Refusé."});
+    // Le délai laisse voir « Envoi… » avant chaque refus.
+    let refus = ResponseTemplate::new(403).set_body_json(refus).set_delay(Duration::from_secs(1));
+    serveur.mock_room_send().respond_with(refus).mount().await;
+    let mut banc = Banc::new();
+    let connexion = tokio::spawn(banc.service.clone().login(serveur.uri()));
+    banc.attendre("page de connexion", |s| matches!(s, Session::LoggingIn { url: Some(_), .. })).await;
+    let Session::LoggingIn { url: Some(page), .. } = banc.appli.session.clone() else { unreachable!() };
+
+    // Le compte que rend `mock_login`, et un canal qu'il a rejoint.
+    let moi = "@cheeky_monkey:matrix.org"; // gitleaks:allow
+    let etat = |genre: &str, cle: &str, contenu: serde_json::Value| {
+        serde_json::json!({"type": genre, "state_key": cle, "sender": moi, "event_id": format!("${genre}"),
+            "origin_server_ts": 1, "content": contenu})
+    };
+    let canal = serde_json::json!({
+        "initial": true, "name": "Atelier", "joined_count": 1, "bump_stamp": 1, "timeline": [],
+        "required_state": [
+            etat("m.room.create", "", serde_json::json!({"room_version": "10"})),
+            etat("m.room.member", moi, serde_json::json!({"membership": "join"})),
+            etat("m.room.name", "", serde_json::json!({"name": "Atelier"})),
+        ],
+    });
+    let reponse = serde_json::json!({"pos": "1", "lists": {"all_rooms": {"count": 1}}, "rooms": {CANAL: canal}});
+    Mock::given(method("POST"))
+        .and(path_regex("simplified_msc3575/sync$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reponse).set_delay(Duration::from_millis(300)))
+        .mount(serveur.server())
+        .await;
+    let action = banc.appli.coller(&lien_de_retour(&page)).expect("lien de retour refusé");
+    executer(&banc.service, &banc.retour, action);
+    tokio::time::timeout(PATIENCE, connexion).await.expect("connexion trop longue").unwrap().unwrap();
+    banc.attendre_evenement("canal", |appli, _| appli.salons.canal(CANAL).is_some()).await;
+
+    let envoyer = Action::Envoyer { room_id: CANAL.into(), thread_root: None, texte: "Bonjour".into(), citees: vec![] };
+    executer(&banc.service, &banc.retour, envoyer);
+    banc.attendre_evenement("refus", |_, nom| nom == TARDIF).await;
+    banc.appli.touche(KeyCode::Down.into());
+    let ecran = banc.ecran();
+    let phrase = "Message non envoyé dans «\u{a0}Atelier\u{a0}»\u{a0}: le serveur l’a refusé.";
+    assert!(ecran.contains(phrase), "{ecran}");
+
+    // #1997 : renvoyé, il est refusé de nouveau ; supprimé, il quitte l'écran.
+    let etat = |appli: &Appli| -> Option<String> {
+        let messages = &appli.canal_ouvert.as_ref()?.timeline.items;
+        messages.iter().find(|m| m.body == "Bonjour").map(|m| m.send_state.clone().unwrap_or_default())
+    };
+    let taper = |banc: &mut Banc, touche: KeyCode| {
+        if let Some(action) = banc.appli.touche(touche.into()) {
+            executer(&banc.service, &banc.retour, action);
+        }
+    };
+    banc.attendre("session ouverte", |s| matches!(s, Session::Ready { .. })).await;
+    taper(&mut banc, KeyCode::Enter);
+    assert!(banc.appli.canal_ouvert.is_some(), "{}", banc.ecran());
+    banc.attendre_evenement("échec affiché", |appli, _| etat(appli).as_deref() == Some("failed")).await;
+    taper(&mut banc, KeyCode::Up);
+    taper(&mut banc, KeyCode::Char('r'));
+    banc.attendre_evenement("reparti", |appli, _| etat(appli).as_deref() == Some("sending")).await;
+    banc.attendre_evenement("refusé de nouveau", |appli, _| etat(appli).as_deref() == Some("failed")).await;
+    taper(&mut banc, KeyCode::Delete);
+    taper(&mut banc, KeyCode::Char('o'));
+    banc.attendre_evenement("message retiré", |appli, _| etat(appli).is_none()).await;
+    assert_eq!(banc.appli.avis, None);
 
     executer(&banc.service, &banc.retour, Action::Deconnexion);
     banc.attendre("déconnexion", |s| matches!(s, Session::LoggedOut { .. })).await;

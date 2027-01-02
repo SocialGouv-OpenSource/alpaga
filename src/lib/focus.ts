@@ -3,7 +3,7 @@
 // en se fermant, elle le rend à ce qui l'avait avant, comme le panneau de droite.
 
 import { IS_MOBILE } from "../mobile/platform";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { closeDrawer, drawerOpen, isNarrow, openDrawer } from "./drawer";
 
 const FOCUSABLE = [
@@ -49,17 +49,61 @@ export function focusBeforeRemoval(el: HTMLElement) {
   (nearestRow(el) ?? el.closest(".rhs")?.querySelector<HTMLElement>(".rhs-title"))?.focus();
 }
 
+/**
+ * La même chose quand les boutons de la liste envoient ou suppriment (#1982) : le focus va à
+ * l'entrée voisine elle-même (`tabIndex={-1}`), jamais à l'un de ses boutons. Un second Entrée,
+ * par élan, ne fait alors rien, et le lecteur d'écran lit l'entrée où l'on arrive.
+ */
+export function focusEntryBeforeRemoval(el: HTMLElement) {
+  (nearestEntry(el) ?? el.closest(".rhs")?.querySelector<HTMLElement>(".rhs-title"))?.focus();
+}
+
+/** L'entrée de liste qui suit celle de `el` ; à défaut, celle qui la précède. */
+function nearestEntry(el: HTMLElement): HTMLElement | null {
+  const item = el.closest<HTMLElement>('[role="listitem"], li');
+  return (item?.nextElementSibling ?? item?.previousElementSibling ?? null) as HTMLElement | null;
+}
+
 /** Le bouton de l'entrée de liste qui suit celle de `el` ; à défaut, de celle qui la précède. */
 export function nearestRow(el: HTMLElement): HTMLElement | null {
-  const item = el.closest('[role="listitem"], li');
-  const near = item?.nextElementSibling ?? item?.previousElementSibling;
-  return near?.querySelector<HTMLElement>("button") ?? null;
+  return nearestEntry(el)?.querySelector<HTMLElement>("button") ?? null;
 }
 
 /** Le focus n'est plus nulle part : l'élément qui l'avait vient de disparaître. */
 export function focusIsLost() {
   const active = document.activeElement;
   return !active || active === document.body;
+}
+
+/**
+ * Quand l'élément de `ref` quitte la page avec le focus (#1959), celui-ci passe à la première
+ * des `places` encore là. Qu'on l'ait retiré soi-même ou qu'un autre l'ait fait, d'ailleurs ;
+ * rien ne bouge si le focus était ailleurs. `places` lit la page juste avant le retrait.
+ */
+export function useFocusHandoff(
+  ref: RefObject<HTMLElement | null>,
+  places: (el: HTMLElement) => (Element | null | undefined)[],
+) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (!el?.contains(document.activeElement)) return;
+      const next = places(el);
+      // La page finit de changer d'abord.
+      queueMicrotask(() => {
+        if (!focusIsLost()) return;
+        const place = next.find((x) => x?.isConnected);
+        if (place instanceof HTMLElement) place.focus({ preventScroll: true });
+      });
+    };
+  }, [ref, places]);
+}
+
+/** Les voisins de `el` parmi les `selector` de la même rangée : le suivant, puis le précédent. */
+export function neighbours(el: HTMLElement, selector: string): (Element | undefined)[] {
+  const all = [...(el.parentElement?.querySelectorAll(selector) ?? [])];
+  const at = all.indexOf(el);
+  return at < 0 ? [] : [all[at + 1], all[at - 1]];
 }
 
 // Derniers éléments qui ont eu le focus : hors des fenêtres ; hors des menus
@@ -111,6 +155,14 @@ export function focusChannelList() {
   const side = document.querySelector<HTMLElement>(".side");
   if (!side) return;
   (side.querySelector<HTMLElement>('[aria-current="page"]') ?? side.querySelector<HTMLElement>(".srow"))?.focus();
+}
+
+/**
+ * Le bouton qui a ouvert la fenêtre en cours vient de disparaître : en se fermant, elle rendra
+ * le focus à `el`, pas à la zone de saisie (#1917).
+ */
+export function returnFocusTo(el: HTMLElement) {
+  if (!outsideMenus?.isConnected) outsideMenus = el;
 }
 
 /** Le prochain retour du focus se fera sans l’anneau du clavier : voir `returnFocusQuietly`. */

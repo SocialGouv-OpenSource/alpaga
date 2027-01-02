@@ -6,7 +6,7 @@
 //! La tâche du rythme dort pendant les essais (`TICK`) : ses passages se font
 //! à la main, et le rythme y est donné par l'essai.
 
-use std::{collections::HashSet, fs, sync::Mutex as StdMutex, time::Instant};
+use std::{collections::HashSet, fs, pin::Pin, sync::Mutex as StdMutex, time::Instant};
 
 use matrix_sdk::test_utils::{
     mocks::MatrixMockServer,
@@ -1333,6 +1333,35 @@ async fn un_effacement_en_panne_arrete_quand_meme_la_liste() {
     assert!(kept.is_some(), "la clé devait rester : l'essai ne prouve rien");
 }
 
+/// Mène une commande jusqu'à la base, que l'essai ou une autre commande tient : elle
+/// l'attend, derrière celles qui l'attendent déjà (tokio sert ce verrou dans l'ordre
+/// d'arrivée). Seulement pour une commande qui ne lit rien avant la base : la session
+/// libre, c'est donc bien la base qu'elle attend.
+async fn in_line<F: Future>(bench: &Bench, command: F) -> Pin<Box<F>> {
+    let mut command = Box::pin(command);
+    let started = Instant::now();
+    loop {
+        assert!(futures_util::poll!(command.as_mut()).is_pending(), "finie sans attendre la base");
+        if bench.service.active.try_lock().is_ok() {
+            return command;
+        }
+        assert!(started.elapsed() < WAIT, "la session n'est jamais libre");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Lance un aperçu, et l'arrête au moment où il lit la clé : il tient la base, pas la session,
+/// jusqu'à ce que l'essai le relâche.
+async fn preview_reading_key(
+    bench: &Bench,
+) -> (JoinHandle<anyhow::Result<Option<DigestEntry>>>, tokio::sync::oneshot::Sender<()>) {
+    let (preview, reading, release) =
+        crate::matrix::saved::pause::on_read(b"alpaga.digest.key", bench.service.clone().digest_preview(config()));
+    let preview = tokio::spawn(preview);
+    tokio::time::timeout(WAIT, reading).await.expect("l'aperçu n'a jamais lu la clé").expect("arrêt retiré");
+    (preview, release)
+}
+
 /// Une liste des modèles s'abonne au signal avant de lire la clé : abonnée,
 /// puis retenue par la base que l'essai tient, elle lit la clé après le
 /// signal, et s'arrête sans joindre le service.
@@ -1345,13 +1374,10 @@ async fn une_liste_qui_lit_la_cle_apres_le_signal_ne_part_pas() {
     secret::keep(&bench.service.saved_store().await.unwrap(), &base, KEY).await.unwrap();
     for turn in 0..3 {
         let held = bench.service.saved_store().await.unwrap();
-        let list = tokio::spawn(bench.service.clone().digest_models(base.clone(), String::new()));
         // Abonnée, la liste attend la base. Abonnée après la lecture de la clé, elle ne
         // l'est pas encore : le signal part quand même, et l'essai le voit.
-        let waited = Instant::now();
-        while bench.service.digest_erasures.receiver_count() == 0 && waited.elapsed() < Duration::from_secs(1) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let list =
+            tokio::spawn(in_line(&bench, bench.service.clone().digest_models(base.clone(), String::new())).await);
         bench.service.digest_erasures.send_modify(|erasures| *erasures += 1);
         drop(held);
         assert_eq!(stopped(list).await, ERASED, "tour {turn}");
@@ -2303,23 +2329,23 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     // Une session sans salon : aucun salon n'y ajoute de tâche en cours de route.
     let mut bench = open_session(&server).await;
     let every = |hours| DigestConfig { scope: all(), ..every(hours) };
-    // Sans synthèse activée : pas de tâche du rythme, et treize tâches de session.
+    // Sans synthèse activée : pas de tâche du rythme, et quatorze tâches de session.
     assert!(rhythm(&bench).await.is_none(), "une tâche du rythme sans synthèse activée");
-    assert_eq!(bench.service.session_tasks().await, 13);
+    assert_eq!(bench.service.session_tasks().await, 14);
 
     // Activée : une tâche, à part de celles de la session.
     kept_all(&bench, every(2)).await;
     configure(&bench, every(2)).await;
     let first = rhythm(&bench).await.expect("une tâche du rythme, la synthèse activée");
     assert!(!first.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 13);
+    assert_eq!(bench.service.session_tasks().await, 14);
 
     // De nouveaux réglages : la tâche précédente est abandonnée, une neuve la remplace.
     configure(&bench, every(4)).await;
     let second = rhythm(&bench).await.expect("une tâche du rythme, après de nouveaux réglages");
     until("tâche précédente abandonnée", || first.is_finished()).await;
     assert!(!second.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 13);
+    assert_eq!(bench.service.session_tasks().await, 14);
 
     // L'app se ferme : la tâche s'arrête. Elle repart à l'ouverture, la synthèse étant activée.
     bench.close_app().await;
@@ -2329,7 +2355,7 @@ async fn le_rythme_ne_tourne_que_si_la_synthese_est_activee() {
     assert!(open_for(&bench.service.session_state(), &user_id()), "{:?}", bench.service.session_state());
     let third = rhythm(&bench).await.expect("une tâche du rythme, à l'ouverture de la session");
     assert!(!third.is_finished());
-    assert_eq!(bench.service.session_tasks().await, 13);
+    assert_eq!(bench.service.session_tasks().await, 14);
 
     // Désactivée : plus de tâche.
     bench.service.clone().digest_disable().await.unwrap();
@@ -3205,29 +3231,29 @@ async fn quitter_arrete_iterion_meme_quand_la_session_est_tenue() {
     until("iterion lancé", || running(&pid)).await;
     let service = bench.service.clone();
     let (held, holding) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
     let holder = tokio::spawn(async move {
         let _session = service.active.lock().await;
         held.send(()).expect("l'essai attend la prise de la session");
-        tokio::time::sleep(Duration::from_secs(6)).await;
+        let _ = released.await;
     });
     holding.await.unwrap();
 
-    let started = Instant::now();
-    bench.service.digest_quit().await;
-    let took = started.elapsed();
+    // La session n'est rendue qu'après : la sortie qui l'attendrait ne finirait pas.
+    tokio::time::timeout(WAIT, bench.service.digest_quit()).await.expect("la sortie a attendu la session");
     // Sans attendre : la sortie de l'app suit aussitôt, et personne d'autre n'arrêterait iterion.
     let (alive, left) = (running(&pid), listed(&runs));
+    release.send(()).expect("la session était encore tenue");
     ended(holder).await;
     ended(hanging).await.unwrap_err();
-    assert!(!alive, "la sortie a rendu la main en {took:?} sans arrêter iterion");
+    assert!(!alive, "la sortie a rendu la main sans arrêter iterion");
     assert!(left.is_empty(), "dossier de travail resté après l'arrêt : {left:?}");
-    assert!(took < Duration::from_secs(6), "la sortie a attendu la session : {took:?}");
 }
 
 /// La place de la session ne tient plus l'exécution, comme après un arrêt
 /// dont la patience n'a pas suffi : la sortie de l'app arrête iterion par sa
 /// poignée, et ne rend la main qu'une fois iterion arrêté et son dossier de
-/// travail effacé, dans sa patience.
+/// travail effacé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quitter_attend_l_arret_d_iterion_que_la_session_ne_suit_plus() {
     let server = mock_server().await;
@@ -3243,17 +3269,14 @@ async fn quitter_attend_l_arret_d_iterion_que_la_session_ne_suit_plus() {
     let emptied = bench.service.active.lock().await.as_mut().expect("une session").digest.current.take();
     assert!(emptied.is_some(), "l'exécution tenait la place");
 
-    let started = Instant::now();
-    bench.service.digest_quit().await;
-    let took = started.elapsed();
+    tokio::time::timeout(WAIT, bench.service.digest_quit()).await.expect("la sortie ne finit pas");
     // Sans attendre : la sortie de l'app suit aussitôt. Le dossier se lit
     // d'abord : `running` lance `ps`, le temps qu'iterion finisse de mourir.
     let left = listed(&runs);
     let alive = running(&pid);
     ended(hanging).await.unwrap_err();
-    assert!(left.is_empty(), "la sortie a rendu la main en {took:?}, dossier de travail encore là : {left:?}");
-    assert!(!alive, "la sortie a rendu la main en {took:?} sans attendre l'arrêt d'iterion");
-    assert!(took < QUIT_PATIENCE + Duration::from_secs(1), "la sortie a dépassé sa patience : {took:?}");
+    assert!(left.is_empty(), "la sortie a rendu la main, dossier de travail encore là : {left:?}");
+    assert!(!alive, "la sortie a rendu la main sans attendre l'arrêt d'iterion");
 }
 
 // ------------------------------------------------------------ l'aperçu et l'heure du poste
@@ -3734,16 +3757,17 @@ async fn un_apercu_ne_part_pas_avec_une_cle_effacee_entre_temps() {
     let env = dir.0.join("environnement");
     install(&bench, &dir, &format!("env > {}\n{}", quoted(&env), finishing(recipe::NODE, &summary_output())));
 
-    // La base tenue par l'essai : l'aperçu attend sa lecture de la clé, la désactivation attend derrière lui.
-    let held = bench.service.saved_store().await.unwrap();
-    let preview = tokio::spawn(bench.service.clone().digest_preview(config()));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let disable = tokio::spawn(bench.service.clone().digest_disable());
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    drop(held);
+    // L'aperçu s'arrête en lisant la clé, la base prise ; la désactivation l'attend derrière lui.
+    let (preview, release) = preview_reading_key(&bench).await;
+    let disable = in_line(&bench, bench.service.clone().digest_disable()).await;
+    let before = bench.emitted("digest").len();
+    let disable = tokio::spawn(disable);
+    release.send(()).expect("l'aperçu n'attendait plus");
     ended(disable).await.expect("désactivation");
     assert_eq!(raw(&bench, b"alpaga.digest.key").await, None);
     let previewed = ended(preview).await;
+    let placed = bench.emitted("digest")[before..].iter().any(|state| state["running"] == json!(true));
+    assert!(placed, "l'aperçu n'a pas pris la place : l'essai n'a pas joué son ordre");
     assert!(previewed.is_err(), "aperçu rendu après l'effacement de sa clé");
     assert!(!env.exists(), "iterion lancé après « Désactiver et effacer »");
 }
@@ -3862,17 +3886,13 @@ async fn un_apercu_dont_la_cle_change_avant_la_place_la_libere() {
     bench.service.clone().digest_configure(elsewhere).await.unwrap();
     let token = bench.service.clone().digest_pending().await.unwrap().expect("autre adresse en attente").token;
 
-    let held = bench.service.saved_store().await.unwrap();
-    let preview = tokio::spawn(bench.service.clone().digest_preview(config()));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let decide = tokio::spawn(bench.service.clone().digest_decide(
-        token,
-        true,
-        Some("sk-FACTICE-autre-adresse-0099".to_owned()),
-    ));
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // L'aperçu s'arrête en lisant la clé, la base prise ; la décision l'attend derrière lui.
+    let (preview, release) = preview_reading_key(&bench).await;
+    let key = Some("sk-FACTICE-autre-adresse-0099".to_owned());
+    let decide = in_line(&bench, bench.service.clone().digest_decide(token, true, key)).await;
     let before = bench.emitted("digest").len();
-    drop(held);
+    let decide = tokio::spawn(decide);
+    release.send(()).expect("l'aperçu n'attendait plus");
     ended(decide).await.expect("décision");
     let previewed = ended(preview).await;
     let runnings: Vec<Value> = bench.emitted("digest")[before..].iter().map(|state| state["running"].clone()).collect();

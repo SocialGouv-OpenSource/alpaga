@@ -35,6 +35,7 @@ import type {
   Placement,
   ReactionSender,
   Reminder,
+  Scheduled,
   RoomSettings,
   SavedMessage,
   Section,
@@ -248,6 +249,12 @@ const slowSending = () =>
  * n'arrive : c'est la lecture refusée.
  */
 const PINS_HELD = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingles-retardes");
+
+/**
+ * `?epingler` dans l'adresse (essais) : vous pouvez épingler partout, conversations privées
+ * comprises, comme dans Tchap pour qui a ouvert la conversation (#1959).
+ */
+const PINS_ALLOWED = typeof location !== "undefined" && new URLSearchParams(location.search).has("epingler");
 
 /**
  * `?appel-qui-passe` dans l'adresse (essais, maquettes) : un appel de groupe commence dans
@@ -1418,6 +1425,7 @@ export function createDemoBackend(): Backend {
   let quiet: DoNotDisturb | null = null;
   let reports = demoReports();
   let reminders: Reminder[] = [];
+  let scheduled: Scheduled[] = [];
   let digest = demoDigest(channels, messages, replies);
   /** Adresse pour laquelle une clé est confirmée (#1023) ; la clé elle-même n'existe nulle part dans la démo. */
   let digestKeyFor = digest.config?.service.baseUrl ?? null;
@@ -1509,6 +1517,9 @@ export function createDemoBackend(): Backend {
   // Sections personnelles, au format d’Element (voir src-tauri/src/sections.rs).
   let sections = demoSections();
   let sectionOrder = [MIGRATION, "channels", "dms"];
+  let teamOrder: string[] = [];
+  /** Une équipe jamais déplacée vient après les autres, à sa place. */
+  const placeOf = (id: string) => (teamOrder.includes(id) ? teamOrder.indexOf(id) : teamOrder.length);
 
   const later = (fn: () => void) => window.setTimeout(fn, 0);
   // Comme le moteur : une étiquette de section supprimée ne range plus rien.
@@ -1519,7 +1530,9 @@ export function createDemoBackend(): Backend {
     return { ...all, channels: all.channels.filter((c) => !old(c)), replaced: all.channels.filter(old) };
   };
   const roomsNow = () => ({
-    teams: [...TEAMS, ...joinedTeams].map((t) => ({ ...t })),
+    teams: [...TEAMS, ...joinedTeams]
+      .sort((a, b) => placeOf(a.id) - placeOf(b.id))
+      .map((t) => ({ ...t })),
     teamInvites: teamInvites.map((t) => ({ ...t })),
     channels: channels.map((c) => ({
       ...c,
@@ -1672,7 +1685,7 @@ export function createDemoBackend(): Backend {
   function emitPins(roomId: string) {
     let canPin = false;
     try {
-      canPin = myRoleIn(place(roomId).seats) === "admin";
+      canPin = PINS_ALLOWED || myRoleIn(place(roomId).seats) === "admin";
     } catch {
       // Salon inconnu de la démo.
     }
@@ -1742,6 +1755,7 @@ export function createDemoBackend(): Backend {
     login: async () => {},
     otherServer: async () => null,
     loginPassword: async () => {},
+    loginBrowser: async () => {},
     cancelLogin: async () => {},
     // Comme le moteur : une clé refusée ramène à l’écran de vérification, avec son erreur.
     recover: async (key) => {
@@ -1941,8 +1955,13 @@ export function createDemoBackend(): Backend {
       if (threadRoot) wroteInThread(threadRoot);
       if (READING_ON && !threadRoot) window.setTimeout(() => readUpTo(roomId), READ_AFTER);
     },
-    sendEmote: async (roomId, threadRoot, body) => {
-      const sent: Message = { ...message(`me${++counter}`, "me", "00:00", body), kind: "emote", ts: Date.now() };
+    sendEmote: async (roomId, threadRoot, body, mentions) => {
+      const sent: Message = {
+        ...message(`me${++counter}`, "me", "00:00", mentions ? mentions.plain : body),
+        html: mentions ? mentionHtml(body) : null,
+        kind: "emote",
+        ts: Date.now(),
+      };
       if (threadRoot) (replies[threadRoot] ??= []).push(sent);
       else (messages[roomId] ??= []).push(sent);
       later(() => {
@@ -2090,6 +2109,9 @@ export function createDemoBackend(): Backend {
         if (threadRoot) emitTimeline(roomId, threadRoot);
       });
     },
+    // La démo accepte tout : aucun message n’y est refusé.
+    resendMessage: async () => {},
+    discardMessage: async () => {},
     // Comme sur Tchap : chacun supprime ses messages, les administrateurs ceux des autres.
     roomRights: async (roomId) => {
       let admin = false;
@@ -2104,17 +2126,35 @@ export function createDemoBackend(): Backend {
     // La démo garde tout son historique chargé : ses mentions s’y trouvent déjà.
     mentionsList: async () => [],
     // Pas d’index dans la démo : la recherche porte sur ses messages, tous chargés.
-    searchMessages: async () => [],
+    searchMessages: async () => ({ hits: [], partial: false }),
     searchIndexState: async () => ({ kind: "none" }),
     // Rappels (#661), en mémoire : la démo n’en montre pas la bannière.
     remindersList: async () => [...reminders],
     reminderAdd: async (reminder) => {
-      reminders = [...reminders.filter((r) => r.key !== reminder.key), reminder].sort((a, b) => a.at - b.at);
+      reminders = [...reminders.filter((r) => r.key !== reminder.key), { ...reminder, due: false }].sort((a, b) => a.at - b.at);
       return [...reminders];
     },
     reminderRemove: async (key) => {
       reminders = reminders.filter((r) => r.key !== key);
       return [...reminders];
+    },
+    // Messages programmés (#1776) : la démo les garde, sans les envoyer seule.
+    scheduledList: async () => [...scheduled],
+    scheduledAdd: async (message) => {
+      const added: Scheduled = { ...message, key: `later-${++counter}`, fate: "waiting", reason: null, asksRoom: false };
+      scheduled = [...scheduled, added].sort((a, b) => a.at - b.at);
+      return [...scheduled];
+    },
+    scheduledRemove: async (key) => {
+      scheduled = scheduled.filter((m) => m.key !== key);
+      return [...scheduled];
+    },
+    async scheduledSendNow(key) {
+      const message = scheduled.find((m) => m.key === key);
+      if (!message) throw new Error("Ce message est déjà parti, ou en train de partir.");
+      scheduled = scheduled.filter((m) => m !== message);
+      await this.sendMessage(message.roomId, message.threadRoot, message.markdown, message.mentions);
+      return [...scheduled];
     },
     // Synthèse (#1022), en mémoire : rien ne sort de la page, les synthèses sont écrites d'avance.
     digestState: async () => {
@@ -2365,7 +2405,7 @@ export function createDemoBackend(): Backend {
     directDraftSave: async (person, text) => directDrafts.save(person, text),
     browse: async (spaceId): Promise<BrowseItem[]> =>
       [...channels, ...browseOnly]
-        .filter((c) => c.teamIds.includes(spaceId) && c.kind === "team")
+        .filter((c) => c.teamIds.includes(spaceId) && (c.kind === "team" || c.kind === "forum"))
         .map((c) => ({
           id: c.id,
           name: c.name,
@@ -2453,6 +2493,14 @@ export function createDemoBackend(): Backend {
         if (userId !== ME && !invited && !ignoredUsers.has(userId)) known.set(userId, { userId, name, avatar, email: null, external });
       return [...known.values()];
     },
+    sharedRooms: async (userId, roomIds) => ({
+      // Les membres de la démo ne sont que quelques-uns : qui a écrit dans un canal y est aussi.
+      roomIds: roomIds.filter(
+        (id) =>
+          place(id).seats.some((m) => m.userId === userId && !m.invited) || messages[id]?.some((m) => m.sender === userId),
+      ),
+      unsure: [],
+    }),
     knownIgnored: async () => [...ignoredUsers],
     searchPeople: async (term): Promise<Person[]> => {
       const t = term.trim().toLowerCase();
@@ -2546,6 +2594,7 @@ export function createDemoBackend(): Backend {
           name: input.name,
           kind: input.access,
           external: input.external,
+          encrypted: input.access !== "forum",
           topic: input.topic,
           memberCount: 1,
           order: 0,
@@ -2553,7 +2602,7 @@ export function createDemoBackend(): Backend {
       );
       messages[id] = [];
       later(emitRooms);
-      return id;
+      return { id, filed: true, already: false };
     },
     directRoom: async (userId) => channels.find((c) => c.kind === "dm" && c.peer === userId && !c.invited)?.id ?? null,
     groupRoom: async (userIds) => Object.keys(groups).find((id) => groups[id] === groupKey(userIds)) ?? null,
@@ -2616,9 +2665,21 @@ export function createDemoBackend(): Backend {
       sectionOrder = [...new Set([...order.filter((x) => known.has(x)), ...sectionOrder])];
       later(emitRooms);
     },
+    setTeamOrder: async (teamIds) => {
+      await pause(300);
+      teamOrder = [...teamIds];
+      later(emitRooms);
+    },
     setChannelSection: async (roomId, target) => {
       await pause(300);
       placeIn(roomId, target);
+      later(emitRooms);
+    },
+    setConversationHidden: async (roomId, hidden) => {
+      await pause(300);
+      const c = channels.find((x) => x.id === roomId);
+      if (!c) throw new Error("canal introuvable");
+      c.hidden = hidden;
       later(emitRooms);
     },
     setNotifyMode: async (roomId, mode) => {

@@ -3,12 +3,13 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDrawer } from "../lib/drawer";
-import { focusBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
+import { focusBeforeRemoval, focusComposer, focusEntryBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
 import { formatSize, UNSCANNED } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
-import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
+import { countLabel, hasQuery, mentionsOnly, queryText, searchHits, shownText, stoppedLabel, stoppedShort } from "../lib/search";
 import {
+  announce,
   channelById,
   channelTitle,
   closeRhs,
@@ -26,12 +27,17 @@ import {
   followThread,
   openThread,
   removeReminder,
+  onItsWay,
+  removeScheduled,
+  sendScheduledNow,
+  editScheduled,
   removeSaved,
   askIndex,
   deleteDraft,
   draftList,
   openDraft,
   openReminder,
+  postponeReminder,
   reminderWhen,
   onOtherServer,
   openViewer,
@@ -45,14 +51,24 @@ import {
   type SearchFilters,
   type State,
 } from "../lib/store";
-import type { Member, MemberRole, Members, Message } from "../lib/types";
+import type { Member, MemberRole, Members, Message, Scheduled } from "../lib/types";
 import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
-import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, openHit, pickTypedDay } from "./Search";
+import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, SearchKind, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
-import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconTrash, IconUserPlus } from "./icons";
+import {
+  IconAlert,
+  IconClose,
+  IconDownload,
+  IconExpand,
+  IconFile,
+  IconImage,
+  IconMore,
+  IconTrash,
+  IconUserPlus,
+} from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
@@ -62,6 +78,7 @@ const TITLES = {
   saved: "Messages enregistrés",
   drafts: "Brouillons",
   reminders: "Rappels",
+  scheduled: "Messages programmés",
   files: "Fichiers",
   pins: "Messages épinglés",
 } as const;
@@ -157,7 +174,7 @@ interface ResultProps {
   query?: string;
   extra?: ReactNode;
   /** Précision après le canal : l’heure d’un rappel (#661). */
-  note?: string;
+  note?: ReactNode;
   /** Autre ouverture que le canal ou le fil (un résultat de recherche : jusqu’au message). */
   onOpen?: () => void;
   /** Taire la ligne du canal, dans une liste d’un seul canal (épinglés, #780). */
@@ -205,7 +222,7 @@ export function Result({
             "Canal quitté"
           )}
           {threadRoot ? " · dans un fil" : ""}
-          {note ? ` · ${note}` : ""}
+          {note && <> · {note}</>}
         </span>
       )}
       <span className="result-row">
@@ -386,7 +403,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   );
   // L’index de l’appareil (#672) : ses résultats pour ces mots et ce canal, à la pause de la frappe.
   const indexText = queryText(filters.text);
-  useEffect(() => askIndex(indexText, filters.room), [indexText, filters.room]);
+  useEffect(() => askIndex(indexText, filters.room, filters.files), [indexText, filters.room, filters.files]);
   // Demandée d’ailleurs (« Aller à… », ⌘ Entrée) : le champ reprend le focus.
   useEffect(() => {
     if (asked) input.current?.focus();
@@ -394,7 +411,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   const pure = mentionsOnly(filters);
   const unreadRooms = pure ? channels.filter((c) => c.mentions > 0) : [];
   const unreadId = useId();
-  const count = countLabel(filters, hits.length);
+  const partial = stoppedShort({ indexHits }, filters, hits.length);
+  const count = countLabel(filters, hits.length, partial);
   // Annoncé quand la frappe se pose, pas à chaque lettre : le lecteur d'écran ne
   // coupe pas la saisie, et ne dit que le dernier nombre (#174).
   const spoken = useSettled(count, JSON.stringify(filters), 1000);
@@ -406,7 +424,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
       status={spoken}
     >
       <div className="rhs-search">
-        <label htmlFor="search">Rechercher dans les messages</label>
+        <label htmlFor="search">{filters.files ? "Rechercher un fichier" : "Rechercher dans les messages"}</label>
         <input
           ref={input}
           id="search"
@@ -428,11 +446,13 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           }}
         />
         <FilterSuggestions filters={filters} onChange={onChange} field={input} />
+        {/* « Mentions de moi » ne cherche que des messages. */}
+        {!filters.mentions && <SearchKind filters={filters} onChange={onChange} />}
         <SearchFilterBar filters={filters} onChange={onChange} />
         <IndexNote />
       </div>
       <div className="rhs-list">
-        {before}
+        {!filters.files && before}
         {unreadRooms.length > 0 && (
           <div className="rhs-group">
             <div className="result-where" id={unreadId}>
@@ -457,8 +477,14 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
             </div>
           </div>
         )}
+        {partial && (
+          <div className="note" style={{ margin: "12px 16px" }}>
+            <IconAlert size={16} />
+            <span>{stoppedLabel(filters)}</span>
+          </div>
+        )}
         {hits.length > 0 && (
-          <div role="list" aria-label="Messages trouvés">
+          <div role="list" aria-label={filters.files ? "Fichiers trouvés" : "Messages trouvés"}>
             {hits.map((h) => (
               <Result
                 key={h.m.eventId ?? h.m.id}
@@ -468,7 +494,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
                 senderName={h.m.senderName}
                 senderAvatar={h.m.senderAvatar}
                 ts={h.m.ts}
-                body={h.m.body}
+                body={shownText(h.m)}
                 query={queryText(filters.text)}
                 onOpen={() => openHit(h)}
               />
@@ -477,6 +503,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
         )}
         {hasQuery(filters) &&
           hits.length === 0 &&
+          // La note le dit déjà, et « ne correspond » serait faux.
+          !partial &&
           unreadRooms.length === 0 &&
           (pure ? (
             <EmptyState pose="lunettes">
@@ -484,7 +512,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
               tous vos canaux.
             </EmptyState>
           ) : (
-            <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>
+            <EmptyState pose="perplexe">{filters.files ? "Aucun fichier ne correspond." : "Aucun message ne correspond."}</EmptyState>
           ))}
       </div>
     </Panel>
@@ -601,14 +629,22 @@ function DraftsPanel() {
   );
 }
 
-/** Rappels à venir (#661) : leur heure, et de quoi les annuler. */
+/** Rappels (#661), échus d’abord (#2004) : leur heure, et de quoi les reporter ou les retirer. */
 function RemindersPanel() {
   const reminders = useStore((s) => s.reminders);
+  const list = useRef<HTMLDivElement>(null);
+  // Reporté, un rappel change de place, et son bouton perd le focus que la fenêtre venait de lui rendre.
+  const postponed = useRef<string | null>(null);
+  useEffect(() => {
+    const row = reminders.findIndex((r) => r.key === postponed.current);
+    postponed.current = null;
+    if (row >= 0 && focusIsLost()) list.current?.children[row]?.querySelector<HTMLElement>(".remind-actions button")?.focus();
+  }, [reminders]);
   return (
     <Panel title={TITLES.reminders} sub={IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"}>
       <div className="rhs-list">
         {reminders.length > 0 && (
-          <div role="list">
+          <div role="list" ref={list}>
             {reminders.map((r) => (
               <Result
                 key={r.key}
@@ -619,22 +655,39 @@ function RemindersPanel() {
                 senderAvatar={r.senderAvatar}
                 ts={r.ts}
                 body={r.body}
-                note={`Rappel ${reminderWhen(r.at)}`}
+                note={
+                  r.due ? <span className="remind-due">Rappel échu {reminderWhen(r.at)}</span> : `Rappel ${reminderWhen(r.at)}`
+                }
                 onOpen={() => void openReminder(r)}
                 extra={
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ position: "absolute", top: 8, right: 8 }}
-                    aria-label={`Annuler le rappel ${reminderWhen(r.at)}`}
-                    title="Annuler le rappel"
-                    onClick={(e) => {
-                      focusBeforeRemoval(e.currentTarget);
-                      void removeReminder(r.key);
-                    }}
-                  >
-                    <IconClose size={14} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ position: "absolute", top: 8, right: 8 }}
+                      aria-label={`${r.due ? "Retirer le rappel échu" : "Annuler le rappel"} ${reminderWhen(r.at)}`}
+                      title={r.due ? "Retirer le rappel échu" : "Annuler le rappel"}
+                      onClick={(e) => {
+                        focusBeforeRemoval(e.currentTarget);
+                        void removeReminder(r.key);
+                      }}
+                    >
+                      <IconClose size={14} />
+                    </button>
+                    <div className="remind-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label={`Reporter… le rappel ${reminderWhen(r.at)}`}
+                        onClick={() => {
+                          postponed.current = r.key;
+                          postponeReminder(r);
+                        }}
+                      >
+                        Reporter…
+                      </button>
+                    </div>
+                  </>
                 }
               />
             ))}
@@ -652,10 +705,102 @@ function RemindersPanel() {
   );
 }
 
+/** Où en est un message programmé, en clair. */
+function fateText(m: Scheduled): string {
+  switch (m.fate) {
+    case "waiting":
+      return `Envoi ${reminderWhen(m.at)}.`;
+    case "sending":
+    case "retrying":
+      return "Envoi en cours…";
+    case "missed":
+      return `Pas envoyé : Alpaga était fermé ou sans réseau à l’heure prévue, ${reminderWhen(m.at)}.`;
+    case "refused":
+      return `Pas envoyé : ${m.reason ?? "l’envoi a été refusé."}`;
+    case "doubtful":
+      return "Peut-être déjà envoyé : le serveur n’a pas confirmé l’envoi. Vérifiez dans la conversation.";
+  }
+}
+
+/** Messages à envoyer plus tard (#1776) : leur heure, et de quoi les modifier, les envoyer ou les annuler. */
+function ScheduledPanel() {
+  const scheduled = useStore((s) => s.scheduled);
+  // Parti après une question, ou à son heure, il emporte le bouton qui avait le focus.
+  const shown = useRef(scheduled.length);
+  useEffect(() => {
+    if (scheduled.length < shown.current && focusIsLost()) document.querySelector<HTMLElement>(".rhs .rhs-title")?.focus();
+    shown.current = scheduled.length;
+  }, [scheduled.length]);
+  return (
+    <Panel title={TITLES.scheduled} sub="Sur cet ordinateur, Alpaga ouvert à l’heure dite">
+      <div className="rhs-list">
+        {scheduled.length > 0 && (
+          <div role="list">
+            {scheduled.map((m) => {
+              const channel = channelById(getState(), m.roomId);
+              const late = m.fate !== "waiting" && !onItsWay(m);
+              return (
+                <div key={m.key} role="listitem" className="scheduled" tabIndex={-1}>
+                  <div className="result-where">
+                    {channel ? channelName(channel) : isolated(m.roomName)}
+                    {m.threadRoot ? " · dans un fil" : ""}
+                  </div>
+                  <div className="result-text">{quotePreview(m.text)}</div>
+                  <div className={`scheduled-fate${late ? " late" : ""}`}>{fateText(m)}</div>
+                  <div className="scheduled-actions">
+                    {(
+                      [
+                        [
+                          "Envoyer maintenant",
+                          // Une question s’ouvre : le focus reviendra ici.
+                          (el: HTMLElement) => sendScheduledNow(m) || focusEntryBeforeRemoval(el),
+                        ],
+                        [
+                          "Modifier",
+                          // Son bouton disparaît : le focus va au texte repris. Le fil, lui, prend le sien en s’ouvrant.
+                          () => void editScheduled(m).then((taken) => taken && !m.threadRoot && focusComposer()),
+                        ],
+                        [
+                          "Supprimer",
+                          (el: HTMLElement) => {
+                            focusEntryBeforeRemoval(el);
+                            void removeScheduled(m.key);
+                          },
+                        ],
+                      ] as const
+                    ).map(([label, act]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={onItsWay(m)}
+                        onClick={(e) => act(e.currentTarget)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {scheduled.length === 0 && (
+          <EmptyState pose="cafe">
+            Aucun message programmé. Écrivez un message, puis « Envoyer plus tard », à côté d’« Envoyer ».
+          </EmptyState>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 /** L’étiquette du filtre des membres, pour le lecteur d’écran et l’infobulle (#1471). */
 const FILTRE_MEMBRES = "Filtrer les membres";
 
 const ROLE_LABEL: Record<MemberRole, string> = { admin: "Admin", moderator: "Modérateur", member: "" };
+/** Le nouveau rôle, dit à un lecteur d’écran (#1918). */
+const ROLE_SAID: Record<MemberRole, string> = { admin: "administrateur", moderator: "modérateur", member: "simple membre" };
 const ROLE_ACTION: Record<MemberRole, string> = {
   admin: "Nommer administrateur",
   moderator: "Nommer modérateur",
@@ -704,7 +849,11 @@ function MemberRow({
   // Un premier clic ne vaut que pour les rôles d’alors : changés, il se redemande.
   useEffect(() => setConfirm(null), [myRole, m.role]);
 
-  const run = async (action: () => Promise<string | null>) => {
+  const row = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+
+  /** `done` : ce qu’un lecteur d’écran entend une fois fait ; `place` : où va alors le focus. */
+  const run = async (action: () => Promise<string | null>, done: string, place: () => void) => {
     setBusy(true);
     setError(null);
     const failure = await action();
@@ -713,21 +862,39 @@ function MemberRow({
     if (failure && !shownNow.current) notify(failure);
     else if (failure) setError(failure);
     else {
+      // Le bouton pressé part avec la ligne qui se referme (#1918). Un focus parti ailleurs, ou
+      // nulle part, ne bouge pas.
+      if (row.current?.contains(document.activeElement)) place();
       setOpen(false);
       setConfirm(null);
+      announce(done);
     }
   };
   const changeRole = (role: MemberRole) => {
+    if (busy) return;
     if (role === "admin" && confirm !== "admin") setConfirm("admin");
-    else void run(() => setMemberRole(roomId, m.userId, role));
+    else
+      void run(
+        () => setMemberRole(roomId, m.userId, role),
+        `Nouveau rôle de ${m.name}\u00a0: ${ROLE_SAID[role]}.`,
+        () => more.current?.focus(),
+      );
   };
   const remove = () => {
+    if (busy) return;
     if (confirm !== "remove") setConfirm("remove");
-    else void run(() => removeMember(roomId, m.userId));
+    else
+      void run(
+        () => removeMember(roomId, m.userId),
+        m.invited
+          ? `Invitation de ${m.name} annulée.`
+          : `${m.name} ne fait plus partie ${team ? "de l’équipe" : "du canal"}.`,
+        () => row.current && focusBeforeRemoval(row.current),
+      );
   };
 
   return (
-    <div className={`member${open ? " open" : ""}`} role="listitem">
+    <div ref={row} className={`member${open ? " open" : ""}`} role="listitem">
       <div className="member-row" title={m.userId}>
         <Avatar id={m.userId} name={m.name} size={28} avatar={m.avatar} />
         <span className="member-name full-text">
@@ -742,6 +909,7 @@ function MemberRow({
         {m.role !== "member" && <span className="role-tag">{ROLE_LABEL[m.role]}</span>}
         {manageable && (
           <button
+            ref={more}
             type="button"
             className="member-more"
             aria-label={`Gérer ${m.name}`}
@@ -758,6 +926,8 @@ function MemberRow({
         )}
       </div>
       {open && (
+        // Pendant la réponse du serveur, `aria-disabled` et non `disabled` : inactif pour de bon, le
+        // bouton pressé perdrait le focus (#1918).
         <div className="member-actions">
           {m.canChangeRole &&
             !m.invited &&
@@ -766,7 +936,7 @@ function MemberRow({
                 key={role}
                 type="button"
                 className={`btn btn-sm ${role === "admin" && confirm === "admin" ? "btn-primary" : "btn-secondary"}`}
-                disabled={busy}
+                aria-disabled={busy || undefined}
                 onClick={() => changeRole(role)}
               >
                 {role === "admin" && confirm === "admin" ? "Confirmer : nommer administrateur" : ROLE_ACTION[role]}
@@ -776,7 +946,7 @@ function MemberRow({
             <button
               type="button"
               className={`btn btn-sm ${confirm === "remove" ? "btn-danger" : "btn-secondary"}`}
-              disabled={busy}
+              aria-disabled={busy || undefined}
               onClick={remove}
             >
               {confirm === "remove" ? `Confirmer : ${removeLabel.toLowerCase()}` : removeLabel}
@@ -1135,6 +1305,8 @@ export function RightPanel() {
       return <DraftsPanel />;
     case "reminders":
       return <RemindersPanel />;
+    case "scheduled":
+      return <ScheduledPanel />;
     case "members":
       return <MembersPanel key={rhs.scope} scope={rhs.scope} />;
     case "files":

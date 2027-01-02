@@ -10,7 +10,7 @@ use ratatui::{
 };
 use serde::Deserialize;
 
-use crate::{lecteurs::Lecteur, sondages::Sondage, trouve::Autour};
+use crate::{curseur::TABULATION, lecteurs::Lecteur, mise_en_forme, sondages::Sondage, trouve::Autour};
 
 /// Les messages d'un canal (`thread_root` absent) ou d'un fil.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -52,6 +52,9 @@ pub struct Message {
     pub epingle: bool,
     pub reactions: Vec<Reaction>,
     pub thread: Option<Fil>,
+    /// Des réponses pas encore lues dans son fil (#1886) : posé par la TUI, d'après la liste des canaux.
+    #[serde(skip)]
+    pub fil_non_lu: bool,
     /// `sending` ou `failed` tant que le message n'est pas parti.
     pub send_state: Option<String>,
     /// Qui s'est arrêté de lire à ce message (#1430) : les premiers, et combien en tout.
@@ -59,6 +62,8 @@ pub struct Message {
     pub readers_count: usize,
     pub reply_to: Option<Citation>,
     pub poll: Option<Sondage>,
+    /// L'appareil qui a chiffré le message est à signaler (#1730) : voir [`Message::alerte_d_appareil`].
+    pub device_warning: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -97,6 +102,40 @@ impl Message {
         !matches!(self.kind.as_str(), "membership" | "other")
     }
 
+    /// Ce que l'appareil de l'auteur a d'anormal, avec les phrases du bureau
+    /// (`DEVICE_WARNINGS`), et si c'est grave : l'auteur affiché n'est pas le bon.
+    fn alerte_d_appareil(&self) -> Option<(&'static str, bool)> {
+        match self.device_warning.as_deref()? {
+            "unsignedDevice" => Some(("Chiffré par un appareil non vérifié par son propriétaire.", false)),
+            "unknownDevice" => Some(("Chiffré par un appareil inconnu ou supprimé.", false)),
+            "mismatchedSender" => {
+                Some(("L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message.", true))
+            }
+            _ => None,
+        }
+    }
+
+    /// Le HTML que l'écran montre. Une légende s'affiche en texte brut : le SDK ne
+    /// nettoie pas le HTML d'une pièce jointe.
+    fn html_montre(&self) -> Option<&str> {
+        self.html.as_deref().filter(|_| matches!(self.kind.as_str(), "text" | "notice" | "emote"))
+    }
+
+    /// Le texte en lignes, avec sa mise en forme (#1884). Un passage masqué par
+    /// son auteur ne se lit que sur le message choisi.
+    fn corps(&self, largeur: usize, choisi: bool) -> Vec<Line<'static>> {
+        let riche = self.html_montre().map(|html| mise_en_forme::lignes(html, largeur, choisi));
+        riche
+            .filter(|lignes| !lignes.is_empty())
+            .unwrap_or_else(|| couper(&self.body, largeur).into_iter().map(Line::from).collect())
+    }
+
+    /// Le texte que l'écran montre, sans ses styles.
+    pub(crate) fn texte_lisible(&self, choisi: bool) -> String {
+        let riche = self.html_montre().map(|html| mise_en_forme::texte(html, choisi));
+        riche.filter(|texte| !texte.is_empty()).unwrap_or_else(|| self.body.clone())
+    }
+
     /// Un de ses messages déjà partis, pas encore supprimé (#932).
     pub fn supprimable(&self) -> bool {
         self.own
@@ -104,6 +143,11 @@ impl Message {
             && self.send_state.is_none()
             && self.est_un_message()
             && self.kind != "redacted"
+    }
+
+    /// Un message que le serveur a refusé, encore sur cet appareil (#1997).
+    pub fn en_echec(&self) -> bool {
+        self.send_state.as_deref() == Some("failed")
     }
 
     /// Un sondage encore ouvert (#948).
@@ -162,36 +206,54 @@ pub fn heure(ts: u64, maintenant: DateTime<Local>) -> String {
 }
 
 /// Coupe un texte en lignes d'au plus `largeur` caractères, aux espaces si
-/// possible. Les retours à la ligne du message sont gardés.
+/// possible. Les retours à la ligne du message sont gardés, et le retrait de
+/// chaque ligne aussi, sur la moitié de la largeur au plus : ce qui suit une
+/// coupe le reprend. ratatui n'affiche pas les tabulations (#1840).
 pub fn couper(texte: &str, largeur: usize) -> Vec<String> {
     let largeur = largeur.max(8);
     let mut lignes = Vec::new();
     for paragraphe in texte.split('\n') {
-        let mut ligne = String::new();
-        for mot in paragraphe.split(' ') {
-            let mut mot = mot.to_owned();
-            // Un mot plus long que la ligne (un lien) est coupé où il faut.
-            while mot.chars().count() > largeur {
-                if !ligne.is_empty() {
-                    lignes.push(std::mem::take(&mut ligne));
-                }
-                let coupe: String = mot.chars().take(largeur).collect();
-                mot = mot.chars().skip(largeur).collect();
-                lignes.push(coupe);
-            }
-            let besoin =
-                if ligne.is_empty() { mot.chars().count() } else { ligne.chars().count() + 1 + mot.chars().count() };
-            if besoin > largeur && !ligne.is_empty() {
-                lignes.push(std::mem::take(&mut ligne));
-            }
-            if !ligne.is_empty() {
-                ligne.push(' ');
-            }
-            ligne.push_str(&mot);
+        let paragraphe = paragraphe.replace('\t', TABULATION);
+        let mots = paragraphe.trim_start_matches(' ');
+        let retrait = " ".repeat((paragraphe.len() - mots.len()).min(largeur / 2));
+        for ligne in couper_un_paragraphe(mots, largeur - retrait.len()) {
+            lignes.push(if ligne.is_empty() { ligne } else { format!("{retrait}{ligne}") });
         }
-        lignes.push(ligne);
     }
     lignes
+}
+
+fn couper_un_paragraphe(paragraphe: &str, largeur: usize) -> Vec<String> {
+    let mut lignes = Vec::new();
+    let mut ligne = String::new();
+    for mot in paragraphe.split(' ') {
+        let mut mot = mot.to_owned();
+        // Un mot plus long que la ligne (un lien) est coupé où il faut.
+        while mot.chars().count() > largeur {
+            if !ligne.is_empty() {
+                lignes.push(std::mem::take(&mut ligne));
+            }
+            let coupe: String = mot.chars().take(largeur).collect();
+            mot = mot.chars().skip(largeur).collect();
+            lignes.push(coupe);
+        }
+        let besoin =
+            if ligne.is_empty() { mot.chars().count() } else { ligne.chars().count() + 1 + mot.chars().count() };
+        if besoin > largeur && !ligne.is_empty() {
+            lignes.push(std::mem::take(&mut ligne));
+        }
+        if !ligne.is_empty() {
+            ligne.push(' ');
+        }
+        ligne.push_str(&mot);
+    }
+    lignes.push(ligne);
+    lignes
+}
+
+fn decaler(retrait: &'static str, mut ligne: Line<'static>) -> Line<'static> {
+    ligne.spans.insert(0, Span::raw(retrait));
+    ligne
 }
 
 /// Les lignes d'un message à l'écran, sur `largeur` colonnes.
@@ -263,13 +325,21 @@ pub fn lignes(
             }
             l
         }
-        "emote" => couper(&format!("* {} {}", message.sender_name, message.body), texte_largeur)
+        "emote" => couper(&format!("* {} {}", message.sender_name, message.texte_lisible(choisi)), texte_largeur)
             .into_iter()
             .map(|t| Line::from(format!("{retrait}{t}").italic()))
             .collect(),
-        _ => couper(&message.body, texte_largeur).into_iter().map(|t| Line::from(format!("{retrait}{t}"))).collect(),
+        _ => message.corps(texte_largeur, choisi).into_iter().map(|l| decaler(retrait, l)).collect(),
     };
     sortie.extend(corps);
+
+    // Sous le texte, comme au bureau ; coupé en lignes, jamais tronqué (#1883).
+    if let Some((phrase, grave)) = message.alerte_d_appareil() {
+        sortie.extend(couper(phrase, texte_largeur).into_iter().map(|t| {
+            let ligne = format!("{retrait}{t}");
+            Line::from(if grave { ligne.red().bold() } else { ligne.dim() })
+        }));
+    }
 
     // Les réactions ; la sienne en gras (#929).
     if !message.reactions.is_empty() {
@@ -286,7 +356,11 @@ pub fn lignes(
     if !dans_un_fil && let Some(fil) = message.thread.as_ref().filter(|f| f.count > 0) {
         let n = fil.count;
         let reponses = if n > 1 { "réponses" } else { "réponse" };
-        sortie.push(Line::from(format!("{retrait}↳ {n} {reponses} dans le fil").cyan()));
+        let mut ligne = Line::from(format!("{retrait}↳ {n} {reponses} dans le fil").cyan());
+        if message.fil_non_lu {
+            ligne.push_span(Span::raw("  Nouvelles réponses").yellow().bold());
+        }
+        sortie.push(ligne);
     }
     match message.send_state.as_deref() {
         Some("failed") => sortie.push(Line::from(format!("{retrait}Échec de l’envoi").red())),
@@ -342,7 +416,7 @@ mod tests {
                 }),
                 poll: None,
                 location: None,
-                device_warning: None,
+                device_warning: Some("unsignedDevice"),
             }],
             at_start: true,
             read_marker: Some("id1".into()),
@@ -363,6 +437,7 @@ mod tests {
         assert_eq!(m.reactions, [Reaction { key: "👍".into(), count: 2, mine: true }]);
         assert_eq!(m.thread, Some(Fil { count: 3 }));
         assert_eq!(m.send_state.as_deref(), Some("failed"));
+        assert_eq!(m.device_warning.as_deref(), Some("unsignedDevice"));
         assert_eq!((m.readers.as_slice(), m.readers_count), ([Lecteur { name: "Sacha".into() }].as_slice(), 4));
         assert_eq!(
             m.reply_to,
@@ -393,6 +468,66 @@ mod tests {
         assert_eq!(texte(&lignes(&message, 24, maintenant, true, false)).len(), 4);
     }
 
+    /// L'appareil à signaler se dit sous le texte, en entier ; en rouge quand
+    /// l'auteur affiché n'est pas le bon (#1883).
+    #[test]
+    fn appareil_a_signaler() {
+        use ratatui::style::Color;
+        let vu = |marque: Option<&str>, largeur: usize| {
+            let message = Message {
+                body: "Bonjour".into(),
+                kind: "text".into(),
+                device_warning: marque.map(Into::into),
+                ..Default::default()
+            };
+            lignes(&message, largeur, Local::now(), false, false)
+        };
+        assert_eq!(texte(&vu(None, 120)).len(), 2);
+        assert_eq!(texte(&vu(Some("autre"), 120)).len(), 2);
+        for (marque, phrase, couleur) in [
+            ("unsignedDevice", "Chiffré par un appareil non vérifié par son propriétaire.", None),
+            ("unknownDevice", "Chiffré par un appareil inconnu ou supprimé.", None),
+            (
+                "mismatchedSender",
+                "L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message.",
+                Some(Color::Red),
+            ),
+        ] {
+            let large = vu(Some(marque), 120);
+            assert_eq!(texte(&large)[1..], ["  Bonjour".to_owned(), format!("  {phrase}")]);
+            let etroit = vu(Some(marque), 30);
+            let mots: Vec<String> = texte(&etroit)[2..].iter().map(|l| l.trim().to_owned()).collect();
+            assert!(mots.len() > 1 && mots.join(" ") == phrase, "{mots:?}");
+            for ligne in large[2..].iter().chain(&etroit[2..]) {
+                assert_eq!(ligne.spans[0].style.fg.or(ligne.style.fg), couleur, "{marque}");
+            }
+        }
+    }
+
+    /// La mise en forme remplace le texte brut, et un passage masqué ne se lit
+    /// que sur le message choisi (#1884).
+    #[test]
+    fn mise_en_forme_du_message() {
+        let mut message = Message {
+            sender_name: "Camille".into(),
+            body: "**Vu** : - a ||secret||".into(),
+            html: Some("<p><strong>Vu</strong> :</p><ul><li>a <span data-mx-spoiler>secret</span></li></ul>".into()),
+            kind: "text".into(),
+            ..Default::default()
+        };
+        let vu = |message: &Message, choisi| texte(&lignes(message, 60, Local::now(), false, choisi))[1..].to_vec();
+        assert_eq!(vu(&message, false), ["  Vu :", "  • a [masqué]"]);
+        assert_eq!(vu(&message, true), ["  Vu :", "  • a secret"]);
+        message.kind = "emote".into();
+        assert_eq!(vu(&message, false), ["  * Camille Vu :", "  • a [masqué]"]);
+        // Rien à montrer du HTML, ou pas de HTML : le texte brut, comme avant.
+        message.kind = "text".into();
+        message.html = Some("<p></p>".into());
+        assert_eq!(vu(&message, false), ["  **Vu** : - a ||secret||"]);
+        message.html = None;
+        assert_eq!(vu(&message, false), ["  **Vu** : - a ||secret||"]);
+    }
+
     /// Sa propre réaction est en gras, les autres en gris (#929).
     #[test]
     fn sa_reaction_en_gras() {
@@ -418,6 +553,10 @@ mod tests {
     fn coupure() {
         assert_eq!(couper("a b c", 80), ["a b c"]);
         assert_eq!(couper("deux\nlignes", 80), ["deux", "lignes"]);
+        // Le retrait d'un extrait de code, en espaces ou en tabulations (#1840).
+        assert_eq!(couper("si\n\tun\tdeux\n  fin\n   ", 80), ["si", "    un    deux", "  fin", ""]);
+        assert_eq!(couper("    un deux trois", 12), ["    un deux", "    trois"]);
+        assert_eq!(couper("\t\t\tfin", 8), ["    fin"], "la moitié de la largeur, au plus");
         assert_eq!(
             couper("https://exemple.fr/un/lien/tres/long", 10),
             ["https://ex", "emple.fr/u", "n/lien/tre", "s/long"]

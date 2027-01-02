@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::{
     rooms_tests::{joined, open_session, state, sync},
-    session_tests::user_id,
+    session_tests::{PATIENCE, user_id},
 };
 
 const ROOM: &str = "!mentions:localhost";
@@ -53,7 +53,7 @@ async fn une_mention_rejoint_le_journal() {
     ]);
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: room } } })).await;
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let list = bench.service.clone().mentions_list().await.unwrap();
         let keys: Vec<&str> = list.iter().map(|m| m.key.as_str()).collect();
@@ -143,7 +143,7 @@ async fn une_mention_dans_un_fil_ne_perd_que_la_citation_d_une_reponse() {
     ]);
     sync(&bench, &server, json!({ "next_batch": "s1", "rooms": { "join": { ROOM: room } } })).await;
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let list = bench.service.clone().mentions_list().await.unwrap();
         let mut bodies: Vec<(&str, &str)> = list.iter().map(|m| (m.key.as_str(), m.body.as_str())).collect();

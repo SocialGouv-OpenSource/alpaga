@@ -28,17 +28,20 @@ pub fn dessiner(frame: &mut Frame, appli: &Appli) {
     sans_commande_de_sens(frame.buffer_mut());
 }
 
+/// La liste est plus courte que `is_direction_control` du moteur, exprès : U+061C,
+/// U+200E et U+200F ne marquent qu'une lettre, et des textes en ont besoin.
+pub(crate) fn commande_de_sens(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Retire de l'écran les commandes de sens d'écriture (U+202A à U+202E, U+2066 à
 /// U+2069) : invisibles, elles dérangent l'affichage d'une ligne. Les lettres
 /// restent toutes, en arabe et en hébreu aussi. Une fois l'écran dessiné : aucun
 /// texte, d'où qu'il vienne, n'a à y penser.
-/// La liste est plus courte que `is_direction_control` du moteur, exprès : U+061C,
-/// U+200E et U+200F ne marquent qu'une lettre, et des textes en ont besoin.
 fn sans_commande_de_sens(ecran: &mut Buffer) {
-    let commande = |c: char| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
     for case in &mut ecran.content {
-        if case.symbol().contains(commande) {
-            let reste = case.symbol().replace(commande, "");
+        if case.symbol().contains(commande_de_sens) {
+            let reste = case.symbol().replace(commande_de_sens, "");
             case.set_symbol(if reste.is_empty() { " " } else { &reste });
         }
     }
@@ -50,13 +53,27 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
     // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
     let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
     let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
-    let [titre, corps, coupure, aide] = Layout::vertical([
+    // Un refus arrivé après coup aussi, sans prendre la place de l'aide (#1949).
+    let tardif = appli.tardifs.phrase().map(|phrase| Line::from(phrase.to_owned().red()));
+    let place_du_tardif = tardif.as_ref().map_or(0, |t| repliees(t, frame.area().width).min(3));
+    // Une version plus récente se dit dans la liste (#1978).
+    let version = appli.phrase_de_version();
+    let place_de_la_version = version.as_ref().map_or(0, |v| repliees(v, frame.area().width).min(2));
+    let [titre, corps, publiee, refus, coupure, aide] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(place_de_la_version),
+        Constraint::Length(place_du_tardif),
         Constraint::Length(place),
         Constraint::Length(bas),
     ])
     .areas(frame.area());
+    if let Some(version) = version {
+        frame.render_widget(Paragraph::new(version).wrap(Wrap { trim: false }), publiee);
+    }
+    if let Some(tardif) = tardif {
+        frame.render_widget(Paragraph::new(tardif).wrap(Wrap { trim: false }), refus);
+    }
     if let Some(panne) = panne {
         frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
     }
@@ -117,14 +134,22 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                     appli.vue_epingles.as_ref().map_or("", |vue| appli.aide_des_epingles(vue))
                 }
                 _ if appli.partages.is_some() => {
-                    "Entrée : aller au message   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
+                    "Entrée : aller au message   f : ouvrir   s : télécharger   p : chercher plus loin   ↑ ↓ : choisir   Échap : fermer"
                 }
                 _ if appli.mentions.is_some() => {
                     "Entrée : ouvrir le message   ↑ ↓ : choisir   Échap : fermer les mentions"
                 }
-                _ if appli.recherche.is_some() => {
-                    "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
-                }
+                _ if appli.recherche.is_some() => match &appli.recherche {
+                    Some(r) if r.portee().is_some() => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   Tab : tous les canaux   ↑ ↓ : choisir   Échap : revenir au canal"
+                    }
+                    Some(r) if r.canal.is_some() => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   Tab : ce canal seul   ↑ ↓ : choisir   Échap : revenir au canal"
+                    }
+                    _ => {
+                        "Entrée : chercher, puis ouvrir le résultat choisi   ↑ ↓ : choisir   Échap : fermer la recherche"
+                    }
+                },
                 Zone::Liste => {
                     "↑ ↓ : canal   Entrée : ouvrir   Ctrl+K : aller à   / : rechercher   Tab : équipe   ? : toutes les touches   q : quitter"
                 }
@@ -142,7 +167,7 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
                     "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : changer de ligne   Ctrl+U : effacer   Échap : retour"
                 }
                 Zone::Canal => {
-                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
+                    "Entrée : envoyer   Ctrl+J : à la ligne   ↑ ↓ : choisir un message   PgPréc : plus anciens   Ctrl+G : non lu suivant   Ctrl+F : joindre   Ctrl+P : sondage   Ctrl+L : membres   Ctrl+O : fichiers   Ctrl+S : rechercher   Ctrl+E : épinglés   Ctrl+U : effacer   Échap : retour   Ctrl+Q : quitter"
                 }
                 Zone::Fil => {
                     "Entrée : répondre dans le fil   Ctrl+J : à la ligne   ↑ ↓ : choisir   PgPréc : plus anciens   Ctrl+F : joindre   Ctrl+U : effacer   Échap : fermer le fil"
@@ -166,6 +191,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         fenetre_verification(frame, etape);
     } else if let (Some(transfert), Session::Ready { .. }) = (&appli.transfert, &appli.session) {
         crate::transferer::dessiner(frame, appli, transfert);
+    } else if let (Some(choix), Session::Ready { .. }) = (&appli.reaction, &appli.session) {
+        crate::reactions::dessiner(frame, choix);
     } else if let (Some(aller), Session::Ready { .. }) = (&appli.aller, &appli.session) {
         fenetre_aller(frame, appli, aller);
     } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
@@ -223,7 +250,12 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         fenetre_parcours(frame, parcours, appli.on_rejoint());
     } else if let Some(suppression) = &appli.suppression {
         let corps = extrait(&suppression.corps, 200).italic();
-        let lignes = vec![Line::from("Il disparaît pour tout le monde."), Line::from(""), Line::from(corps)];
+        let suite = if suppression.jamais_parti {
+            "Il n’est jamais parti : il disparaît de cet appareil."
+        } else {
+            "Il disparaît pour tout le monde."
+        };
+        let lignes = vec![Line::from(suite), Line::from(""), Line::from(corps)];
         let consigne = groupes(&["o : supprimer", "Une autre touche : annuler"]).bold();
         fenetre(frame, "Supprimer ce message ?", lignes, Line::from(consigne));
     } else if appli.saisir_cle && matches!(appli.session, Session::Ready { .. }) {
@@ -300,6 +332,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("Entrée", "ouvrir le canal choisi avec ↑ ↓"),
     ("Tab", "équipe suivante"),
     ("Ctrl+K", "aller à un canal par son nom"),
+    ("Ctrl+G", "ouvrir le canal non lu suivant ; Ctrl+T : le canal d’avant"),
     ("/", "rechercher dans les messages"),
     ("p", "parcourir les canaux de l’équipe, en rejoindre un"),
     ("n et N", "nouveau message direct, et nouveau canal"),
@@ -315,8 +348,7 @@ const TOUCHES_DE_LA_LISTE: [(&str, &str); 20] = [
     ("z", "ne pas déranger : une mention ne sonne plus"),
     ("t", "montrer aux autres quand vous écrivez, ou non"),
     ("v et c", "vérifier cette session, et donner la clé de récupération"),
-    ("d", "se déconnecter"),
-    ("q", "quitter la TUI"),
+    ("d et q", "se déconnecter, et quitter la TUI"),
 ];
 
 /// « Joindre un fichier » (Ctrl+F, #937) : la fin du chemin, s'il est long.
@@ -670,8 +702,15 @@ fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
             let reponses = format!("{n} réponse{}", if n > 1 { "s" } else { "" });
             let marque = if f.unread { Span::raw("● ").bold() } else { Span::raw("  ") };
             let canal = Span::raw(nom_du_canal(appli, &f.room_id));
-            let extrait: String =
-                f.root.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(largeur).collect();
+            let extrait: String = f
+                .root
+                .texte_lisible(false)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(largeur)
+                .collect();
             ListItem::new(vec![
                 Line::from(vec![
                     marque,
@@ -694,9 +733,13 @@ fn fils(frame: &mut Frame, zone: Rect, appli: &Appli, liste: &ListeFils) {
 fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
     let [champ, liste] = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).areas(zone);
     let saisie = Line::from(vec![Span::raw(r.texte.clone()), Span::raw("▏")]);
-    frame.render_widget(Paragraph::new(saisie).block(cadre("Rechercher dans tous les canaux")), champ);
+    let ou = match r.portee() {
+        Some(canal) => format!("Rechercher dans «\u{a0}{}\u{a0}»", nom_du_canal(appli, canal)),
+        None => "Rechercher dans tous les canaux".to_owned(),
+    };
+    frame.render_widget(Paragraph::new(saisie).block(cadre(&ou)), champ);
 
-    let etat = if r.en_cours {
+    let etat = if r.en_cours.is_some() {
         Some("Recherche…".to_owned())
     } else if r.erreur {
         Some("La recherche a échoué. Réessayez avec Entrée.".to_owned())
@@ -716,7 +759,12 @@ fn recherche(frame: &mut Frame, zone: Rect, appli: &Appli, r: &Recherche) {
         return;
     }
 
-    let titre = format!("{} résultat{}", r.resultats.len(), if r.resultats.len() > 1 { "s" } else { "" });
+    let nombre = r.resultats.len();
+    let titre = if r.partiel {
+        format!("Les {nombre} plus récents ; ajoutez un mot pour préciser")
+    } else {
+        format!("{nombre} résultat{}", if nombre > 1 { "s" } else { "" })
+    };
     liste_de_messages(frame, liste, appli, &r.resultats, r.choisi, &titre);
 }
 
@@ -884,6 +932,11 @@ pub(crate) fn extrait(texte: &str, longueur: usize) -> String {
 /// (#932), les réactions rapides (#929), son fil.
 fn aide_du_message(appli: &Appli) -> String {
     let Some(message) = appli.en_main() else { return String::new() };
+    // Le clavier d'un Mac portable n'a pas de touche Suppr.
+    let supprimer = if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" };
+    if message.en_echec() {
+        return ["r : renvoyer", supprimer].join("   ");
+    }
     let mut touches = Vec::new();
     if appli.zone == Zone::Canal {
         touches.push("Entrée : son fil");
@@ -910,19 +963,24 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push("c : clore");
     }
     if message.enregistrable() {
+        if message.attachment.as_ref().is_some_and(|a| crate::ouverture::ouvrable(&a.name)) {
+            touches.push("f : ouvrir le fichier");
+        }
         touches.push("s : télécharger");
     }
     if message.modifiable() {
         touches.push("e : modifier");
     }
     if message.supprimable() {
-        // Le clavier d'un Mac portable n'a pas de touche Suppr.
-        touches.push(if cfg!(target_os = "macos") { "fn+⌫ : supprimer" } else { "Suppr : supprimer" });
+        touches.push(supprimer);
     }
     if message.gardable() {
         touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
     }
     touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
+    if message.gardable() {
+        touches.push("+ : autre réaction");
+    }
     touches.join("   ")
 }
 
@@ -987,6 +1045,84 @@ mod tests {
         terminal.draw(|frame| dessiner(frame, appli)).unwrap();
         let cases: Vec<&str> = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
         cases.chunks(120).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
+    }
+
+    /// Un message refusé (#1997) se renvoie ou se retire, dans un canal et dans un fil.
+    #[test]
+    fn message_en_echec() {
+        use crate::etat::Action;
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        for fil in [None, Some("$racine".to_owned())] {
+            let mut appli = Appli::new();
+            appli.session = Session::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                verified: true,
+                keys_missing: false,
+            };
+            appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+            appli.touche(KeyEvent::from(KeyCode::Enter));
+            let messages = |appli: &mut Appli, fil: &Option<String>, etat: Option<&str>| {
+                let timeline = serde_json::json!({"roomId": "!s", "threadRoot": fil, "items": [
+                    {"id": "r", "eventId": "$racine", "kind": "text", "body": "racine"},
+                    {"id": "m", "own": true, "kind": "text", "body": "Trop tard", "sendState": etat}]});
+                appli.recevoir("timeline", &timeline.to_string());
+            };
+            if fil.is_some() {
+                messages(&mut appli, &None, None);
+                appli.touche(KeyEvent::from(KeyCode::Up));
+                appli.touche(KeyEvent::from(KeyCode::Up));
+                appli.touche(KeyEvent::from(KeyCode::Enter));
+                assert_eq!(appli.zone, Zone::Fil);
+            }
+            messages(&mut appli, &fil, Some("failed"));
+            appli.touche(KeyEvent::from(KeyCode::Up));
+            let vu = ecran(&appli);
+            assert!(vu.contains("r : renvoyer") && vu.contains(": supprimer") && !vu.contains("son fil"), "{vu}");
+            let renvoi = Action::Renvoyer { room_id: "!s".into(), thread_root: fil.clone(), id: "m".into() };
+            assert_eq!(appli.touche(KeyEvent::from(KeyCode::Char('r'))), Some(renvoi));
+
+            appli.touche(KeyEvent::from(KeyCode::Delete));
+            let vu = ecran(&appli);
+            assert!(vu.contains("Il n’est jamais parti") && !vu.contains("tout le monde"), "{vu}");
+            let action = appli.touche(KeyEvent::from(KeyCode::Char('o')));
+            let Some(Action::Supprimer(retrait)) = action else { panic!("{action:?}") };
+            assert!(retrait.jamais_parti);
+            assert_eq!((retrait.event_id.as_str(), &retrait.thread_root), ("m", &fil));
+
+            // En train de partir, il n'y a rien à en faire : « r » s'écrit.
+            messages(&mut appli, &fil, Some("sending"));
+            assert_eq!(appli.touche(KeyEvent::from(KeyCode::Delete)), None);
+            assert!(appli.suppression.is_none());
+            appli.touche(KeyEvent::from(KeyCode::Char('r')));
+            assert_eq!(appli.brouillon, "r");
+        }
+    }
+
+    /// « f » n'est proposé que pour un fichier qui peut s'ouvrir (#1890).
+    #[test]
+    fn ouvrir_dans_l_aide() {
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        for (nom, ouvrable) in [("note.pdf", true), ("photo.jpg", true), ("note.odt", false)] {
+            let mut appli = Appli::new();
+            appli.session = Session::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                verified: true,
+                keys_missing: false,
+            };
+            appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+            appli.touche(KeyEvent::from(KeyCode::Enter));
+            let timeline = serde_json::json!({"roomId": "!s", "items": [{"id": "f", "eventId": "$f",
+                "kind": "file", "body": nom, "attachment": {"name": nom}}]});
+            appli.recevoir("timeline", &timeline.to_string());
+            appli.touche(KeyEvent::from(KeyCode::Up));
+            let vu = ecran(&appli);
+            assert!(vu.contains("s : télécharger"), "{nom} : {vu}");
+            assert_eq!(vu.contains("f : ouvrir le fichier"), ouvrable, "{nom} : {vu}");
+        }
     }
 
     /// Son message choisi (#932) : les touches, la saisie qui le modifie, la
@@ -1188,6 +1324,25 @@ mod tests {
         appli.touche(KeyCode::Enter.into());
         assert_eq!(appli.zone, Zone::Fil);
         verifier(&appli, "répondre dans le fil");
+    }
+
+    /// Un extrait de code reçu garde son retrait à l'écran (#1840).
+    #[test]
+    fn tabulations_recues() {
+        let mut appli = Appli::new();
+        appli.recevoir("session", r#"{"kind": "ready", "userId": "@agent:exemple.fr", "displayName": "Agent"}"#);
+        appli.recevoir("rooms", r#"{"channels": [{"id": "!a", "name": "alpha", "kind": "team"}]}"#);
+        appli.touche(crossterm::event::KeyCode::Enter.into());
+        let code =
+            r#"{"roomId": "!a", "items": [{"id": "m", "kind": "text", "body": "un\tdeux\n\tfin\n  deux espaces"}]}"#;
+        appli.recevoir("timeline", code);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| dessiner(frame, &appli)).unwrap();
+        let ecran = terminal.backend().to_string();
+        // Le cadre, puis les deux colonnes de tout message.
+        for ligne in ["│  un    deux ", "│      fin ", "│    deux espaces "] {
+            assert!(ecran.contains(ligne), "{ligne:?} manque :\n{ecran}");
+        }
     }
 
     #[test]

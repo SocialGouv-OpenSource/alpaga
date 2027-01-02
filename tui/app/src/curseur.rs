@@ -27,7 +27,7 @@ fn signes(texte: &str) -> Vec<Range<usize>> {
 }
 
 /// Une tabulation à l'écran. Le texte, lui, la garde.
-const TABULATION: &str = "    ";
+pub(crate) const TABULATION: &str = "    ";
 
 /// Un signe du texte : sa place en octets, ce que l'écran en montre, et ses
 /// colonnes.

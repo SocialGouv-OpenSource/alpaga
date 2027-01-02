@@ -5,7 +5,7 @@
 // dans la base du compte. Données fictives uniquement.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { draftHtml, editableMentions } from "./mentions";
+import { draftHtml, editableMentions, withMentions } from "./mentions";
 
 /** Brouillons de la démo, dans l'onglet. */
 const KEY = "alpaga.demo.drafts";
@@ -321,5 +321,67 @@ describe("brouillon en HTML", () => {
         ["@Alice Martin", "@alice:demo"],
       ]),
     );
+  });
+});
+
+describe("canal cité avec « # » (#1812)", () => {
+  const href = "https://matrix.to/#/!salon:exemple.fr?via=exemple.fr&via=exemple.org";
+  const general = { label: "#général", href };
+  const marie = { label: "@Marie", userId: "@marie:exemple.fr" };
+
+  it("se retrouve dans un brouillon repris et un message modifié, avec son lien", () => {
+    const text = "@Marie : #général puis #général";
+    const back = editableMentions(text, draftHtml(text, [general, marie]));
+    expect(back.text).toBe(text);
+    expect(back.refs).toEqual([marie, general, general]);
+  });
+
+  it("une personne choisie dans un lien tapé « [#…](…) » n’est pas écrite deux fois (#1981)", () => {
+    const text = "[#projet de @Marie](https://exemple.fr)";
+    const html = draftHtml(text, [marie]);
+    expect(html).toBe(`[#projet de <a href="https://matrix.to/#/${marie.userId}">@Marie</a>](https://exemple.fr)`);
+    expect(editableMentions(text, html)).toEqual({ text, refs: [marie] });
+  });
+
+  it("deux personnes du même nom gardent chacune leur lien dans un message modifié (#1981)", () => {
+    const [un, deux] = ["@un:exemple.fr", "@deux:exemple.fr"];
+    const pill = (id: string, shown: string) => `<a href="https://matrix.to/#/${id}">${shown}</a>`;
+    // Envoyé par Alpaga : le texte les distingue déjà.
+    const text = "@Marie Dupont et @Marie Dupont (Atlas)";
+    const sent = `${pill(un, "Marie Dupont")} et ${pill(deux, "Marie Dupont (Atlas)")}`;
+    const back = editableMentions(text, sent);
+    expect(back.text).toBe(text);
+    expect(withMentions(back.text, back.refs).mentions?.userIds).toEqual([un, deux]);
+    // Envoyé par Element, qui leur donne le même texte ; la première revient ensuite.
+    const same = editableMentions("Marie Dupont, Marie Dupont, Marie Dupont", [un, deux, un].map((id) => pill(id, "Marie Dupont")).join(", "));
+    expect(same.text).toBe("@Marie Dupont, @Marie Dupont (2), @Marie Dupont");
+    expect(withMentions(same.text, same.refs).mentions?.userIds).toEqual([un, deux]);
+  });
+
+  it("un lien tapé en Markdown vers un canal reste comme il est écrit", () => {
+    for (const shown of ["le canal", "#général"]) {
+      const text = `Voir [${shown}](${href})`;
+      const html = `Voir <a href="${href.replace("&", "&amp;")}">${shown}</a>`;
+      expect(editableMentions(text, html)).toEqual({ text, refs: [] });
+    }
+  });
+
+  it("à côté d’un lien tapé vers un canal du même nom, le canal choisi garde le sien (#1910)", () => {
+    const autre = "https://matrix.to/#/!autre:exemple.fr";
+    for (const typed of [`[#général](${autre})`, `[#général](${href})`, `[voir #général](${autre})`]) {
+      const shown = typed.slice(1, typed.indexOf("]"));
+      const link = typed.slice(typed.indexOf("(") + 1, -1).replace("&", "&amp;");
+      const text = `${typed} et #général`;
+      const sent = `<a href="${link}">${shown}</a> et <a href="${href.replace("&", "&amp;")}">#général</a>`;
+      // Le message envoyé, puis le brouillon.
+      for (const html of [sent, draftHtml(text, [general])]) expect(editableMentions(text, html), typed).toEqual({ text, refs: [general] });
+    }
+    // En code, le lien tapé n’en est pas un dans le message envoyé.
+    const code = `\`[#général](${autre})\` et #général`;
+    const html = `<code>[#général](${autre})</code> et <a href="${href.replace("&", "&amp;")}">#général</a>`;
+    expect(editableMentions(code, html)).toEqual({ text: code, refs: [general] });
+    // Entre crochets, sans adresse : ce n’est pas un lien tapé.
+    const text = "[#général] à lire";
+    expect(editableMentions(text, draftHtml(text, [general])).refs).toEqual([general]);
   });
 });

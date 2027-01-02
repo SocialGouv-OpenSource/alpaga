@@ -8,8 +8,9 @@ use alpaga_tui::{
     copier, endroit,
     etat::{Appli, executer},
     hote::{self, Evenement, Hote, Reglage},
-    liens, panne,
+    liens, notification, panne,
     rapports::{self, SANS_RAPPORTS},
+    version::{self, SANS_VERSION},
     vue,
 };
 use anyhow::{Context, Result};
@@ -31,6 +32,9 @@ Usage :
   alpaga-tui                  ouvre Alpaga
   alpaga-tui lien <url>       passe le lien de retour de la connexion à Alpaga ouvert
   alpaga-tui installer-lien   (Linux) le navigateur renvoie la connexion à alpaga-tui
+  alpaga-tui --sans-recherche-de-version
+                              ne demande pas à GitHub, pour ce lancement, si une version
+                              plus récente est publiée (sinon, une fois par jour au plus)
   alpaga-tui --version"
 );
 
@@ -44,10 +48,12 @@ fn main() -> Result<()> {
 }
 
 async fn lancer() -> Result<()> {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => ouvrir(true).await,
-        [SANS_RAPPORTS] => ouvrir(false).await,
+    // Les options d'abord : derrière un alias qui en porte une, « lien » et « --version » marchent encore.
+    let (options, reste): (Vec<String>, Vec<String>) =
+        std::env::args().skip(1).partition(|a| [SANS_RAPPORTS, SANS_VERSION].contains(&a.as_str()));
+    let avec = |option: &str| !options.iter().any(|o| o == option);
+    match reste.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => ouvrir(avec(SANS_RAPPORTS), avec(SANS_VERSION)).await,
         ["lien", lien] => {
             #[cfg(unix)]
             liens::envoyer(&hote::dossier_de_donnees()?, lien).await?;
@@ -74,7 +80,7 @@ async fn lancer() -> Result<()> {
     }
 }
 
-async fn ouvrir(avec_rapports: bool) -> Result<()> {
+async fn ouvrir(avec_rapports: bool, avec_version: bool) -> Result<()> {
     // Avant d'ouvrir quoi que ce soit : la limite douce des fichiers ouverts
     // (256 sur Mac) est trop basse pour la première connexion d'un compte
     // chargé (#858, `open_files.rs`).
@@ -95,6 +101,10 @@ async fn ouvrir(avec_rapports: bool) -> Result<()> {
     let mut retours = hote.retours();
     let service = Arc::new(MatrixService::with_host(Box::new(hote), None));
     tokio::spawn(service.clone().restore());
+    if avec_version {
+        let (donnees, retour) = (donnees.clone(), retour.clone());
+        tokio::spawn(async move { version::chercher(&donnees, &retour).await });
+    }
     // Le retour de la connexion, reçu à l'adresse locale (#762).
     {
         let recepteur = service.clone();
@@ -122,7 +132,11 @@ async fn ouvrir(avec_rapports: bool) -> Result<()> {
     let resultat = boucle(&mut terminal, &service, &retour, &mut evenements, donnees).await;
     let _ = rapports::rendre_la_fenetre(&mut io::stdout());
     ratatui::restore();
-    resultat
+    // Ici, la commande se copie et se lance (#1978).
+    if let Some(publiee) = resultat? {
+        println!("{}", version::en_quittant(&publiee));
+    }
+    Ok(())
 }
 
 async fn boucle(
@@ -131,7 +145,7 @@ async fn boucle(
     retour: &UnboundedSender<Evenement>,
     evenements: &mut UnboundedReceiver<Evenement>,
     donnees: PathBuf,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let mut appli = Appli::new();
     appli.silence = Reglage::Silence.lire(&donnees);
     appli.signal.actif = Reglage::SignalerLaSaisie.lire(&donnees);
@@ -142,12 +156,17 @@ async fn boucle(
     let mut garde = endroit::lire(&donnees);
     appli.endroit = garde.clone();
     let mut titre = String::new();
+    let notifie = notification::prise_en_charge(|nom| std::env::var(nom).ok());
     let mut touches = EventStream::new();
     while !appli.quitter {
         terminal.draw(|frame| vue::dessiner(frame, &appli))?;
         // L'alerte à une mention (#949) : la cloche, et le titre de la fenêtre.
         if appli.sonner() {
             let _ = execute!(io::stdout(), Print('\x07'));
+        }
+        // Et une notification du système, si le terminal sait en montrer (#1888).
+        if let Some(texte) = appli.a_notifier.take().filter(|_| notifie) {
+            let _ = execute!(io::stdout(), Print(notification::sequence(&texte)));
         }
         if titre != appli.titre() {
             titre = appli.titre();
@@ -229,7 +248,7 @@ async fn boucle(
         brouillons_ecrits().await;
     };
     let _ = tokio::time::timeout(Duration::from_secs(2), brouillons).await;
-    Ok(())
+    Ok(appli.version_publiee)
 }
 
 /// Journal dans le dossier de données, jamais sur l'écran : `alpaga-tui.log`,

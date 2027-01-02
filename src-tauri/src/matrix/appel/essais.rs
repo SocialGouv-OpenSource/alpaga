@@ -595,6 +595,16 @@ pub(crate) async fn call_cut(server: &MatrixMockServer) {
         .await;
 }
 
+/// Le serveur se tait plus longtemps que tout essai.
+pub(crate) const SILENT: Duration = Duration::from_secs(3600);
+
+/// Finit alors que ce qu'il attend ne vient jamais : sa limite l'a coupé. Aucune durée n'est
+/// mesurée, une machine lente ne fait donc pas échouer l'essai. La patience reste sous le délai
+/// d'une requête (30 s, `http.rs`) : sans limite à lui, `ends` ne finirait qu'à ce délai.
+pub(crate) async fn cut<T>(ends: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), ends).await.expect("rien ne l'a coupé")
+}
+
 /// La prochaine écriture d'état n'a sa réponse qu'au bout de `after`.
 pub(crate) async fn slow_write(server: &MatrixMockServer, after: Duration) {
     Mock::given(method("PUT"))

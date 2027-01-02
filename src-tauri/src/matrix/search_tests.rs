@@ -24,6 +24,7 @@ use super::session_tests::Bench;
 use super::{
     messages_tests::{ROOM, session_with_room},
     search::{MAX_LOST, load_page},
+    session_tests::PATIENCE,
 };
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -47,20 +48,139 @@ async fn un_message_recu_se_retrouve_sans_ses_accents() {
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
-        let found = bench.service.clone().search_messages("reunion comite".into(), None).await.unwrap();
-        if found.iter().any(|hit| hit.key == "$comite") {
-            let hit = found.iter().find(|hit| hit.key == "$comite").unwrap();
-            assert_eq!(hit.room_id, ROOM);
-            assert_eq!(hit.body, "Réunion du comité lundi");
+        let found = bench.service.clone().search_messages("reunion comite".into(), None, false).await.unwrap().hits;
+        if found.iter().any(|hit| hit.message.key == "$comite") {
+            let hit = found.iter().find(|hit| hit.message.key == "$comite").unwrap();
+            assert_eq!(hit.message.room_id, ROOM);
+            assert_eq!(hit.message.body, "Réunion du comité lundi");
             // Dans ce salon seulement, aussi.
-            let here = bench.service.clone().search_messages("lundi".into(), Some(ROOM.into())).await.unwrap();
-            assert!(here.iter().any(|hit| hit.key == "$comite"), "{here:?}");
+            let here =
+                bench.service.clone().search_messages("lundi".into(), Some(ROOM.into()), false).await.unwrap().hits;
+            assert!(here.iter().any(|hit| hit.message.key == "$comite"), "{here:?}");
             return;
         }
         assert!(Instant::now() < deadline, "pas encore dans l'index : {found:?}");
         tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Un fichier se trouve par son nom, même s'il a une légende, et par sa légende
+/// (#1829). La recherche de fichiers laisse les messages qui disent le même mot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_fichier_se_trouve_par_son_nom_et_par_sa_legende() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let client = bench.service.client().await.unwrap();
+    let event = |id: &str, ts: u32, content: serde_json::Value| {
+        json!({
+            "type": "m.room.message", "sender": "@autre:localhost", "event_id": id, "origin_server_ts": ts,
+            "content": content,
+        })
+    };
+    let file = |body: &str, filename: &str| {
+        json!({
+            "msgtype": "m.file", "body": body, "filename": filename, "url": "mxc://localhost/fichier",
+            "info": { "size": 2048 },
+        })
+    };
+    let events = [
+        event("$legende", 10_000, file("Version de Sophie", "Tableau_budget-2027.xlsx")),
+        event("$nu", 11_000, file("budget.ods", "budget.ods")),
+        event("$texte", 12_000, json!({ "msgtype": "m.text", "body": "Le budget de Sophie est prêt" })),
+    ];
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s2",
+            "rooms": { "join": { ROOM: { "timeline": { "events": events, "limited": false } } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+
+    let keys = async |text: &str, room: Option<&str>, files: bool| {
+        let found = bench.service.clone().search_messages(text.into(), room.map(str::to_owned), files).await.unwrap();
+        found.hits.into_iter().map(|hit| hit.message.key).collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while keys("budget", None, false).await.len() < 3 {
+        assert!(Instant::now() < deadline, "les trois messages ne sont pas encore dans l'index");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(keys("budget", None, false).await, ["$texte", "$nu", "$legende"]);
+    assert_eq!(keys("budget", None, true).await, ["$nu", "$legende"]);
+    assert_eq!(keys("tableau", Some(ROOM), true).await, ["$legende"]);
+    assert_eq!(keys("sophie", None, true).await, ["$legende"]);
+
+    // La page reçoit le nom à côté de la légende, et l'antivirus n'a rien à dire : rien n'est lu.
+    let found = bench.service.clone().search_messages("tableau".into(), None, true).await.unwrap();
+    let hit = serde_json::to_value(&found.hits[0]).unwrap();
+    assert_eq!(hit["body"], "Version de Sophie");
+    assert_eq!(hit["attachment"]["name"], "Tableau_budget-2027.xlsx");
+    assert_eq!(hit["attachment"]["size"], 2048);
+}
+
+/// Deux limites de la recherche de fichiers (#1829). Un fichier derrière trop de
+/// messages plus récents qui disent le même mot n'est pas atteint : la réponse
+/// dit qu'elle s'est arrêtée, et un mot de plus le trouve. Un nom venu d'un Mac,
+/// ses accents écrits à part, se trouve comme un autre.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_recherche_arretee_le_dit_et_les_accents_a_part_se_trouvent() {
+    let server = mock_server().await;
+    let bench = session_with_room(&server).await;
+    let client = bench.service.client().await.unwrap();
+    let event = |id: String, ts: u32, content: serde_json::Value| {
+        json!({
+            "type": "m.room.message", "sender": "@autre:localhost", "event_id": id, "origin_server_ts": ts,
+            "content": content,
+        })
+    };
+    let file = |name: &str| json!({ "msgtype": "m.file", "body": name, "url": "mxc://localhost/fichier", "info": { "size": 2048 } });
+    let mut events = vec![
+        event("$ods".into(), 1_000, file("projet.ods")),
+        event("$compose".into(), 2_000, file("R\u{e9}union-comit\u{e9}.pdf")),
+        event("$a_part".into(), 3_000, file("Re\u{301}union-comite\u{301}.pdf")),
+    ];
+    events.extend((0..120_u32).map(|n| {
+        event(format!("$texte{n}"), 10_000 + n * 1_000, json!({ "msgtype": "m.text", "body": "Le projet avance" }))
+    }));
+    let _sync = Mock::given(method("GET"))
+        .and(path("/_matrix/client/v3/sync"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s2",
+            "rooms": { "join": { ROOM: { "timeline": { "events": events, "limited": false } } } },
+        })))
+        .mount_as_scoped(server.server())
+        .await;
+    client.sync_once(SyncSettings::default()).await.unwrap();
+
+    let search = async |text: &str, room: Option<&str>, files: bool| {
+        let found = bench.service.clone().search_messages(text.into(), room.map(str::to_owned), files).await.unwrap();
+        (found.hits.into_iter().map(|hit| hit.message.key).collect::<Vec<_>>(), found.partial)
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !search("avance", None, false).await.1
+        || search("ods", None, true).await.0.is_empty()
+        || search("pdf", None, true).await.0.len() < 2
+    {
+        assert!(Instant::now() < deadline, "les messages ne sont pas encore dans l'index");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for room in [None, Some(ROOM)] {
+        assert_eq!(search("projet", room, true).await, (vec![], true));
+        assert_eq!(search("projet ods", room, true).await, (vec!["$ods".to_owned()], false));
+        // La limite de résultats aussi : 100 messages sur 121.
+        let (messages, partial) = search("projet", room, false).await;
+        assert_eq!((messages.len(), partial), (100, true));
+    }
+    for text in ["réunion", "reunion", "comité", "\"réunion comité\""] {
+        assert_eq!(
+            search(text, None, true).await,
+            (vec!["$a_part".to_owned(), "$compose".to_owned()], false),
+            "{text}"
+        );
     }
 }
 
@@ -120,7 +240,7 @@ async fn apres_trop_d_echecs_la_recherche_ne_lit_plus_que_l_appareil() {
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
     drop(sync);
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     let known = || async {
         let (cache, _handles) = client.event_cache()?.room(room.room_id()).await.ok()?;
         cache.find_event(&id("$garde".into())).await.ok()?
@@ -166,8 +286,8 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
     use super::search::{REINDEXED, REPAIRED};
 
     async fn found(bench: &Bench) -> bool {
-        let hits = bench.service.clone().search_messages("comité".into(), None).await.unwrap();
-        hits.iter().any(|hit| hit.key == "$comite")
+        let hits = bench.service.clone().search_messages("comité".into(), None, false).await.unwrap().hits;
+        hits.iter().any(|hit| hit.message.key == "$comite")
     }
     /// Une relance de l'app, puis la remontée de l'historique, comme en vrai.
     async fn relaunch(bench: &mut Bench) {
@@ -196,7 +316,7 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
         .await;
     client.sync_once(SyncSettings::default()).await.unwrap();
     drop((sync, client));
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while !found(&bench).await {
         assert!(Instant::now() < deadline, "le message n'est pas entré dans l'index");
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -222,7 +342,7 @@ async fn un_index_recree_vide_est_complete_depuis_l_appareil() {
     assert!(index.join(REPAIRED).exists() && !index.join(REINDEXED).exists());
     // Le lancement suivant reprend.
     relaunch(&mut bench).await;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     while !found(&bench).await {
         assert!(Instant::now() < deadline, "le message n'est pas revenu dans l'index");
         tokio::time::sleep(Duration::from_millis(50)).await;

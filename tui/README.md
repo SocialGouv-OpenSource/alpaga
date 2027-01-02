@@ -23,6 +23,20 @@ curl -fsSL https://raw.githubusercontent.com/SocialGouv-OpenSource/alpaga/main/t
 
 Le script prend le binaire de la dernière version publiée et le met dans `~/.local/bin`, ou dans le dossier donné par `ALPAGA_TUI_DOSSIER`. Le relancer met alpaga-tui à jour. Le binaire n'est pas signé, mais téléchargé ainsi, il se lance sans l'avertissement de macOS, que déclencherait un téléchargement par le navigateur.
 
+### Quand une version plus récente est publiée
+
+Au lancement, une fois par jour au plus, alpaga-tui demande à GitHub le numéro de la dernière version, à la même adresse que l'app de bureau. Si elle est plus récente que la vôtre, une ligne le dit dans la liste des canaux, et la commande ci-dessus s'affiche dans le terminal quand vous quittez. Rien ne s'installe tout seul. Laissé ouvert plusieurs jours, alpaga-tui ne redemande rien avant d'être relancé. Juste après une version, tant que son binaire n'est pas encore en ligne, la commande installe la précédente, et le dit.
+
+La demande ne contient ni votre compte, ni votre numéro de version ; comme pour toute visite, GitHub voit l'adresse IP de votre réseau. Sans réseau, ou si la demande échoue, rien ne s'affiche.
+
+`alpaga-tui --sans-recherche-de-version` s'en passe pour un lancement. Pour toujours, ajoutez à votre `~/.zshrc` ou `~/.bashrc` :
+
+```bash
+alias alpaga-tui='alpaga-tui --sans-recherche-de-version'
+```
+
+### Un binaire plus récent que la dernière version
+
 Pour un binaire de `main`, plus récent que la dernière version, lancez le workflow « TUI » à la demande. Une fois le lancement fini, téléchargez le binaire, gardé 30 jours :
 
 ```bash
@@ -69,7 +83,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | `-` | mettre le canal en basse priorité, ou l'en retirer |
 | `x` | quitter le canal, après une confirmation qui dit comment y revenir |
 | `a` | ce qui notifie dans le canal, et vos mots-clés |
-| `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal |
+| `z` | « Ne pas déranger » : une mention ne fait plus sonner le terminal, et n'affiche plus de notification |
 | `t` | montrer aux autres quand vous écrivez dans un canal, ou non ; coupé au départ |
 | `v` | vérifier cette session |
 | `c` | donner la clé de récupération |
@@ -95,6 +109,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal ; de là, Tab invite quelqu'un |
 | Ctrl+O | les fichiers du canal |
+| Ctrl+S | rechercher dans les messages du canal ; Tab élargit la même recherche à tous les canaux, ou revient à celui-ci, et Échap revient au canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts de la ligne, Ctrl+Début et Ctrl+Fin à ceux du texte |
@@ -126,6 +141,7 @@ Sur chaque ligne, un mot dit si la personne est déjà membre, déjà invitée, 
 |---|---|
 | ↑ ↓ | choisir un fichier |
 | Entrée | aller au message qui le porte |
+| `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger le fichier dans Téléchargements ; un fichier du même nom n'est jamais remplacé, le nouveau s'appelle « rapport (1).pdf » |
 | `p` | chercher plus loin dans le passé |
 | Échap | fermer |
@@ -133,6 +149,8 @@ Sur chaque ligne, un mot dit si la personne est déjà membre, déjà invitée, 
 Alpaga cherche dans l'historique lu par votre appareil, car le serveur ne lit pas les canaux chiffrés. En haut, une phrase dit jusqu'à quelle date il a cherché.
 
 L'antivirus de Tchap passe avant tout téléchargement. Sous chaque fichier, une ligne dit s'il est bloqué, pas encore analysé, ou si l'analyse a échoué ; sans rien d'écrit, il est sain. Un fichier bloqué ne se télécharge pas.
+
+`f` ouvre les images PNG, JPEG, GIF et WebP, et les PDF, si leur contenu est bien celui que leur nom annonce. Les autres fichiers sont seulement enregistrés, documents de bureautique, textes, sons et vidéos compris : une phrase dit pourquoi, et où est le fichier.
 
 ### Messages épinglés
 
@@ -151,9 +169,31 @@ Sur Tchap, seuls les administrateurs d'un canal peuvent épingler, sauf réglage
 
 Sur la ligne de l'auteur d'un message, « lu par … » nomme les personnes qui ont lu jusque-là. Chacune figure sur le dernier message qu'elle a lu : elle a donc lu aussi ceux d'avant. S'il y a trop de noms pour la place, les autres sont comptés (« +4 ») ; choisissez le message avec ↑ ↓ pour les voir. Au-delà de douze personnes, les autres sont seulement comptées.
 
+### La mise en forme
+
+Le gras, l'italique, les titres, les listes, les citations, le code et les tableaux d'un message s'affichent mis en forme. Un lien posé sur un mot est souligné : `o` montre son adresse avant de l'ouvrir. Un passage masqué par son auteur s'écrit « [masqué] », avec sa raison s'il en a donné une ; choisissez le message avec ↑ ↓ pour le lire.
+
+### Être prévenu d'une mention
+
+Une mention fait sonner le terminal, et le titre de la fenêtre compte celles que vous n'avez pas lues. iTerm2, WezTerm, Ghostty, kitty et foot affichent aussi une notification du système : qui vous mentionne et dans quel canal, jamais le texte du message. Le terminal doit avoir le droit d'en afficher, dans les réglages du système. Les autres, dont le Terminal du Mac, sonnent seulement ; tmux et screen aussi.
+
+« Ne pas déranger » (`z`) et un canal en sourdine (`a`) coupent la sonnerie et la notification.
+
+### Nouvelles réponses dans un fil
+
+Dans un canal, « ↳ 2 réponses dans le fil » s'affiche sous le message qui a lancé le fil, suivi de « Nouvelles réponses » tant que vous ne les avez pas lues, ici ou sur un autre appareil. Choisissez le message avec ↑ ↓, puis Entrée ouvre le fil.
+
+### Un message venu d'un appareil non vérifié
+
+« Chiffré par un appareil non vérifié par son propriétaire. », sous un message, veut dire que son auteur n'a pas confirmé que cet appareil est bien à lui. C'est le plus souvent un nouvel appareil, mais ce peut être quelqu'un d'autre, connecté à son compte : avant de donner suite à une demande sensible, assurez-vous auprès de lui, de vive voix par exemple. La mention disparaît dès qu'il vérifie son appareil. « Chiffré par un appareil inconnu ou supprimé. » appelle la même prudence. En rouge, « L’auteur affiché n’est pas le propriétaire de l’appareil qui a chiffré ce message. » est plus grave : ne vous fiez pas à ce message.
+
 ### Si la connexion est coupée
 
 Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de l'écran : les nouveaux messages n'arrivent plus. Elle dit si c'est votre appareil qui n'a pas de réseau, ou le serveur Tchap qui ne répond pas, et s'en va au retour. Alpaga réessaie de lui-même. Après une veille ou un changement de réseau, « mise à jour des messages… » s'affiche le temps de rattraper.
+
+### Si un message est refusé
+
+Le serveur peut refuser un message après son départ : droit d'écrire retiré, message trop long. « Échec de l'envoi » s'affiche alors sous le message, et une phrase en rouge, en bas de l'écran, nomme le canal, même si vous en avez ouvert un autre. Elle reste au moins cinq secondes, puis s'en va à la touche suivante. Choisi avec ↑, le message se renvoie par `r`, ou se retire par Suppr (fn+⌫ sur Mac). Au lancement, Alpaga vous prévient s'il reste des messages de plus d'un jour dans ce cas. Une modification ou une suppression refusée se dit aussi, mais sans nommer le canal, et le message est rétabli.
 
 ### Message choisi avec ↑ ↓, saisie vide
 
@@ -161,19 +201,21 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 |---|---|
 | Entrée | ouvrir son fil |
 | `1` à `6` | réagir : 👍 ❤️ 😂 🎉 👀 ✅ |
+| `+` | réagir avec un autre emoji : se joindre à une réaction du message, retirer la sienne, ou taper un nom en français |
 | `a` | répondre en citant le message ; Échap retire la citation |
 | `o` | ouvrir son lien dans le navigateur ; s'il en a plusieurs, ou si l'adresse n'est pas écrite dans le message, une fenêtre montre d'abord les adresses |
 | `c` | copier son texte |
 | `l` | copier le lien vers ce message, à coller dans un document |
 | `t` | transférer le message : taper le nom du canal ou de la personne, Entrée, puis `o` pour confirmer |
 | `e` | modifier son propre message |
-| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation |
+| Suppr (fn+⌫ sur Mac) | supprimer son propre message, après confirmation ; s'il n'est pas parti, il disparaît seulement de votre ordinateur |
 | `p` | épingler le message au canal, ou le retirer des épinglés, si vous en avez le droit |
 | `v` | voter à un sondage |
 | `c` | clore son propre sondage, après confirmation |
+| `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger la pièce jointe dans Téléchargements |
 | `g` | enregistrer le message |
-| `r` | se le faire rappeler plus tard |
+| `r` | se le faire rappeler plus tard ; s'il n'est pas parti (« Échec de l'envoi »), le renvoyer |
 | Échap | ne plus choisir de message |
 
 Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par le système. Sous Linux, ou à travers SSH, c'est votre terminal qui copie (séquence OSC 52) : certains la refusent sans le dire, et tmux demande `set -g set-clipboard on`.
@@ -183,6 +225,8 @@ Seules les adresses `http` et `https` s'ouvrent. Sur un Mac, la copie passe par 
 | Touche | Effet |
 |---|---|
 | Ctrl+K | aller à un canal par son nom, dans toutes les équipes |
+| Ctrl+G | ouvrir le canal non lu suivant, de toutes les équipes : ceux où l'on vous mentionne d'abord |
+| Ctrl+T | rouvrir le canal d'avant ; de nouveau : revenir |
 | Ctrl+R | ouvrir le message d'un rappel arrivé à son heure |
 | Ctrl+Q | quitter ; depuis un canal, le lancement suivant le rouvre |
 
@@ -205,6 +249,7 @@ Le moteur relève, filtre et envoie : `src-tauri/src/rapports.rs`. `docs/sentry.
   - le journal `alpaga-tui.log`, refait à chaque lancement ;
   - la socket `lien.sock` ;
   - `endroit.json` : l'équipe et le canal à rouvrir au prochain lancement, avec leurs identifiants et celui du compte ; lisible par votre seule session ;
+  - `version-publiee.json` : le dernier numéro publié, et quand il a été demandé ;
   - deux fichiers vides, présents quand leur réglage est actif : `ne-pas-deranger` et `signaler-la-saisie` ;
   - dans une version qui peut envoyer des rapports d'erreur : `rapports-choix.txt` (votre choix), `rapports/` (ceux qui attendent et le dernier parti) et `rapports-annonces` (l'information a été donnée).
 - La session, dans le trousseau du système : service `fr.gouv.social.alpaga`, compte `session-terminal`. Elle est à part de celle de l'app de bureau.

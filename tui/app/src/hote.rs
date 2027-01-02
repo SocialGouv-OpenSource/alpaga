@@ -14,8 +14,9 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 
 use alpaga_moteur::{Host, notifications::Unread, storage::StoredSession};
@@ -128,19 +129,47 @@ impl Reglage {
     }
 }
 
+/// Là où le moteur enregistre les pièces jointes.
+pub(crate) fn telechargements() -> Result<PathBuf> {
+    dirs::download_dir().context("dossier Téléchargements introuvable")
+}
+
 /// Ouvre une adresse ou un dossier avec le programme du système, sans attendre.
 /// L'adresse est un argument, jamais passée à un shell.
 pub(crate) fn ouvrir(cible: &str) -> Result<()> {
-    let programme = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-    let mut enfant = Command::new(programme)
+    let mut enfant = lancer(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }, cible)?;
+    std::thread::spawn(move || enfant.wait());
+    Ok(())
+}
+
+/// Comme [`ouvrir`], en attendant un peu : un système sans application pour ce
+/// fichier le dit par un échec. Bloquant.
+pub(crate) fn ouvrir_un_fichier(cible: &str) -> Result<()> {
+    reussir(lancer(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }, cible)?)
+}
+
+/// `xdg-open` peut durer autant que l'application : sans échec rapide, c'est ouvert.
+fn reussir(mut enfant: Child) -> Result<()> {
+    let limite = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < limite {
+        match enfant.try_wait()? {
+            Some(fin) if fin.success() => return Ok(()),
+            Some(_) => return Err(anyhow!("aucune application de ce poste ne l’a ouvert")),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    std::thread::spawn(move || enfant.wait());
+    Ok(())
+}
+
+fn lancer(programme: &str, cible: &str) -> Result<Child> {
+    Command::new(programme)
         .arg(cible)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .with_context(|| format!("{programme} introuvable"))?;
-    std::thread::spawn(move || enfant.wait());
-    Ok(())
+        .with_context(|| format!("{programme} introuvable"))
 }
 
 impl Host for Hote {
@@ -221,7 +250,7 @@ impl Host for Hote {
     }
 
     fn download_dir(&self) -> Result<PathBuf> {
-        dirs::download_dir().context("dossier Téléchargements introuvable")
+        telechargements()
     }
 
     fn reveal(&self, path: &Path) -> Result<()> {
@@ -231,4 +260,18 @@ impl Host for Hote {
 
     /// Pas de pastille dans le terminal : les non-lus sont dans la liste.
     fn set_badge(&self, _unread: Unread) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `false` et `true` tiennent la place d'`open` : rien ne s'ouvre vraiment.
+    #[test]
+    fn sans_application_l_ouverture_echoue() {
+        let dit = reussir(lancer("false", "note.pdf").unwrap()).unwrap_err().to_string();
+        assert!(dit.contains("aucune application"), "{dit}");
+        assert!(reussir(lancer("true", "note.pdf").unwrap()).is_ok());
+        assert!(lancer("alpaga-commande-absente", "note.pdf").unwrap_err().to_string().contains("introuvable"));
+    }
 }
