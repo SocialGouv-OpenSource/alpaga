@@ -16,6 +16,7 @@ on:
       - outils/version-seule*
       - outils/ranger-ajouts*
       - outils/version-precedente.sh
+      - outils/notariser-dmg*
       - outils/version-du-profil*
       - outils/veille-mac*
       - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
@@ -144,6 +145,10 @@ jobs:
 
       - name: Signatures, cas fabriqués
         run: outils/verifier-signatures.essai.sh
+
+      # Avec un faux xcrun : rien ne part chez Apple.
+      - name: Notarisation du .dmg, cas fabriqués
+        run: outils/notariser-dmg.essai.sh
 
       - name: latest.json, cas fabriqués
         run: outils/assembler-latest-json.essai.sh

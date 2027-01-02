@@ -40,6 +40,7 @@ pub mod sas;
 pub mod serveurs;
 pub mod sondages;
 pub mod suivant;
+pub mod tardifs;
 pub mod transferer;
 pub mod trouve;
 pub mod vue;

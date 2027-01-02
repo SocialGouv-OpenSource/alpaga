@@ -68,6 +68,13 @@
   font-size: 13px;
   color: var(--muted);
 }
+/* Deux canaux du même nom : ce qui les distingue se lit en entier, sur deux lignes au plus (#1910). */
+.mention-id.twin {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
 /* Canal privé (#1986) : l’avertissement se lit en entier. Il passe sous le nom quand la place
    manque, et à la ligne au besoin. */
 .mention-option.warned {
@@ -77,9 +84,12 @@
 }
 .mention-warning {
   flex: 1 1 240px;
-  overflow: visible;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+/* Les deux à la fois : une ligne de plus, pour que l’avertissement ne cache pas la différence. */
+.mention-warning.twin {
+  -webkit-line-clamp: 3;
 }
 /* « @room » : une pastille ronde à la place de la photo, de la couleur de la mention reçue. */
 .mention-room {

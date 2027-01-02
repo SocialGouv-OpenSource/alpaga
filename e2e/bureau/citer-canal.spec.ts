@@ -73,6 +73,40 @@ test("à 320 px, l'avertissement d'un canal privé se lit en entier (#1986)", as
   expect(texte.y + texte.height).toBeLessThanOrEqual(ligne.y + ligne.height);
 });
 
+test("à 320 px, deux canaux privés du même nom : l'avertissement et ce qui les distingue se lisent (#1910, #1986)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: "Nouveau canal", exact: true }).click();
+  const fenetre = page.getByRole("dialog", { name: "Nouveau canal" });
+  await fenetre.getByRole("textbox", { name: "Nom", exact: true }).fill("incidents-prod");
+  await fenetre.getByRole("radio", { name: /^Sur invitation/ }).check();
+  await fenetre.getByRole("button", { name: "Créer le canal" }).click();
+  await expect(fenetre).toBeHidden();
+  await ouvrirEquipeProduit(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.keyboard.type("#incid");
+  const faits = canaux(page).getByRole("option").locator(".mention-id");
+  await expect(faits).toHaveCount(2);
+  // Le nombre de membres suit l'avertissement : visible, tout ce qui précède l'est aussi.
+  const visibles = await faits.evaluateAll((els) =>
+    els.map((el) => {
+      const noeuds = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = noeuds.nextNode(); n; n = noeuds.nextNode()) {
+        const fin = /membres?/.exec(n.textContent ?? "");
+        if (!fin) continue;
+        const portee = document.createRange();
+        portee.setStart(n, fin.index);
+        portee.setEnd(n, fin.index + fin[0].length);
+        return portee.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1;
+      }
+      return null;
+    }),
+  );
+  expect(visibles).toEqual([true, true]);
+});
+
 test("« # Titre » se tape comme avant ; Échap ferme la liste et garde le texte (#1812)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
   await saisie(page).focus();
@@ -89,4 +123,35 @@ test("« # Titre » se tape comme avant ; Échap ferme la liste et garde le text
   await page.keyboard.press("Enter");
   await expect(dernier(page).locator(".md")).toHaveText("#gen");
   await expect(dernier(page).locator("a.pill")).toHaveCount(0);
+});
+
+test("deux canaux du même nom se distinguent dans la liste, et chacun garde son lien (#1910)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  // Un second « général », dans la même équipe.
+  await page.getByRole("button", { name: "Nouveau canal", exact: true }).click();
+  const fenetre = page.getByRole("dialog", { name: "Nouveau canal" });
+  await fenetre.getByRole("textbox", { name: "Nom", exact: true }).fill("général");
+  await fenetre.getByRole("button", { name: "Créer le canal" }).click();
+  await expect(fenetre).toBeHidden();
+  await ouvrirEquipeProduit(page);
+
+  const general = canaux(page).getByRole("option", { name: /^général/ });
+  await page.keyboard.type("#general");
+  await expect(general).toHaveCount(2);
+  const nouveau = general.filter({ hasText: /^général1 membre$/ });
+  await expect(nouveau).toHaveCount(1);
+  await nouveau.click();
+  await expect(saisie(page)).toHaveValue("#général ");
+  await page.keyboard.type("et #general");
+  await general.filter({ hasNotText: /^général1 membre$/ }).click();
+  await expect(saisie(page)).toHaveValue("#général et #général (2) ");
+  await expect(etiquettes(page)).toHaveText(["#général", "#général (2)"]);
+
+  await page.keyboard.press("Enter");
+  // Une pastille dit le nom du canal, sans le numéro. Le canal créé en démo n'a pas d'identifiant
+  // Matrix : son lien n'en est pas une.
+  const liens = dernier(page).locator(".md a");
+  await expect(liens).toHaveCount(2);
+  const adresses = await liens.evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+  expect(new Set(adresses).size).toBe(2);
 });
