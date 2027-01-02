@@ -95,6 +95,7 @@ Le Trousseau de macOS peut demander, une fois, l'accès de `alpaga-tui` à sa se
 | Ctrl+P | créer un sondage, dans un canal |
 | Ctrl+L | les membres du canal ; de là, Tab invite quelqu'un |
 | Ctrl+O | les fichiers du canal |
+| Ctrl+S | rechercher dans les messages du canal ; Tab élargit la même recherche à tous les canaux, ou revient à celui-ci, et Échap revient au canal |
 | Ctrl+E | les messages épinglés du canal |
 | Ctrl+N | aller au nouveau canal, quand un bandeau dit que celui-ci a été remplacé |
 | ← → | déplacer le curseur dans la saisie ; Début (ou Ctrl+A) et Fin vont aux bouts de la ligne, Ctrl+Début et Ctrl+Fin à ceux du texte |
