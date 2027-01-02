@@ -227,6 +227,8 @@ function element(el: Element, raw: boolean): RichNode[] {
       const start = el.getAttribute("start") ?? "";
       return [node("ol", children, /^\d{1,9}$/.test(start) && Number(start) !== 1 ? { start } : undefined)];
     }
+    case "li":
+      return [raw ? node("li", children) : taskItem(children)];
     case "th":
     case "td": {
       const align = (el.getAttribute("align") ?? (el as HTMLElement).style?.textAlign ?? "").toLowerCase();
@@ -235,6 +237,24 @@ function element(el: Element, raw: boolean): RichNode[] {
     default:
       return KEPT.has(tag) ? [node(tag, children)] : children;
   }
+}
+
+// ------------------------------------------------------------ listes de tâches
+
+const TASK = /^\s*\[([ xX])\]\s+/;
+
+/** Élément de liste : « [ ] » ou « [x] » en tête, suivi d'un texte, y devient une case (#2012). */
+function taskItem(children: RichNode[]): RichElement {
+  const at = children.findIndex((n) => typeof n !== "string" || n.trim());
+  const first = children[at];
+  // Liste aérée : la case va dans le premier paragraphe, sur la ligne du texte.
+  const inside = typeof first === "object" && first.tag === "p" ? first.children : null;
+  const line = inside ?? children.slice(Math.max(at, 0));
+  const found = typeof line[0] === "string" ? TASK.exec(line[0]) : null;
+  const rest = found ? (line[0] as string).slice(found[0].length) : "";
+  if (!found || (!rest && line.length === 1)) return node("li", children);
+  const task = [node("task", [], { done: found[1] === " " ? "" : "1" }), ...(rest ? [rest] : []), ...line.slice(1)];
+  return node("li", inside ? [node("p", task), ...children.slice(at + 1)] : task, { task: "1" });
 }
 
 // ------------------------------------------------------------ Markdown : blocs
@@ -393,7 +413,7 @@ function listAt(lines: string[], start: number, depth: number): [RichElement, nu
     if (!m || RULE.test(line)) return null;
     return (ordered ? /^\d/.test(m[2]) && m[2].endsWith(kind) : m[2] === kind) ? m : null;
   };
-  const items: RichNode[][] = [];
+  const items: { content: RichNode[]; task: boolean }[] = [];
   let loose = false;
   let i = start;
   for (let item = sameList(lines[i]); item; item = i < lines.length ? sameList(lines[i]) : null) {
@@ -423,12 +443,14 @@ function listAt(lines: string[], start: number, depth: number): [RichElement, nu
       body.push(line.trim()); // suite du paragraphe, sans retrait
       i++;
     }
-    items.push(blocks(body, depth + 1));
+    // Lu dans la source : « \[x] », échappé, reste du texte.
+    items.push({ content: blocks(body, depth + 1), task: /^\[[ xX]\][ \t]+\S/.test(body[0]) });
   }
   // Liste serrée : le texte des éléments n'est pas mis en paragraphes.
-  const children = items.map((content) =>
-    node("li", loose ? content : content.flatMap((b) => (typeof b !== "string" && b.tag === "p" ? b.children : [b]))),
-  );
+  const children = items.map(({ content, task }) => {
+    const inner = loose ? content : content.flatMap((b) => (typeof b !== "string" && b.tag === "p" ? b.children : [b]));
+    return task ? taskItem(inner) : node("li", inner);
+  });
   const startAt = ordered ? parseInt(marker, 10) : 1;
   return [node(ordered ? "ol" : "ul", children, startAt !== 1 ? { start: String(startAt) } : undefined), i];
 }
@@ -721,7 +743,6 @@ const PLAIN = new Set([
   "h6",
   "blockquote",
   "ul",
-  "li",
   "b",
   "strong",
   "i",
@@ -1058,6 +1079,19 @@ function render(nodes: RichNode[], key: string, hl: RegExp | null = null): React
           <ol key={k} start={a.start ? Number(a.start) : undefined}>
             {inner()}
           </ol>
+        );
+      case "li":
+        return (
+          <li key={k} className={a.task ? "md-task" : undefined}>
+            {inner()}
+          </li>
+        );
+      case "task":
+        // Un état, pas une commande : la case ne se coche pas, l'auteur modifie son message.
+        return (
+          <span key={k} className="md-task-box" role="img" aria-label={a.done ? "Fait" : "À faire"} title={a.done ? "Fait" : "À faire"}>
+            {a.done && <IconCheck size={12} />}
+          </span>
         );
       case "table":
         return (

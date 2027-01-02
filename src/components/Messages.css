@@ -532,6 +532,28 @@ html.mobile .msg-state.failed .btn-link {
 .md li > :is(ul, ol) {
   margin-top: 2px;
 }
+/* Liste de tâches (#2012) : une case à la place de la puce. Une chaîne vide plutôt que
+   « none », qui ôterait la liste à VoiceOver. */
+.md ul > .md-task {
+  list-style-type: "";
+}
+.md-task-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  margin-right: 6px;
+  border: 1.5px solid var(--text-2);
+  border-radius: 3px;
+  color: var(--text);
+  vertical-align: -2px;
+}
+.md ul > .md-task > .md-task-box,
+.md ul > .md-task > p > .md-task-box {
+  margin-left: -20px;
+}
 .md code {
   font-family: var(--mono);
   font-size: 12.5px;

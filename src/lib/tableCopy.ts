@@ -1,7 +1,7 @@
 // Un tableau de message copié pour un tableur (#2011) : en HTML, et en texte à tabulations.
 // Ses cellules viennent d'un autre membre : aucune ne doit devenir une formule une fois collée.
 
-import type { RichNode } from "./markdown";
+import type { RichElement, RichNode } from "./markdown";
 
 /** Mise en forme gardée dans une cellule ; le reste n'y laisse que son texte. */
 const KEPT = new Set(["strong", "b", "em", "i", "del", "s", "code"]);
@@ -25,9 +25,17 @@ export function isFormula(text: string): boolean {
   return start.length > 1 && /^[=+\-@\uff1d\uff0b\uff0d\uff20]/.test(start) && !NUMBER.test(start);
 }
 
+/** Ce que montre une balise sans texte ; rien pour les autres. */
+function shownAs({ tag, attrs }: RichElement): string | null {
+  if (tag === "br") return " ";
+  if (tag === "img") return attrs?.alt ?? "";
+  if (tag === "task") return attrs?.done ? "[x] " : "[ ] ";
+  return null;
+}
+
 function cellText(nodes: RichNode[]): string {
   return nodes
-    .map((n) => (typeof n === "string" ? n : n.tag === "br" ? " " : n.tag === "img" ? (n.attrs?.alt ?? "") : cellText(n.children)))
+    .map((n) => (typeof n === "string" ? n : (shownAs(n) ?? cellText(n.children))))
     .join("");
 }
 
@@ -35,8 +43,8 @@ function cellHtml(nodes: RichNode[]): string {
   return nodes
     .map((n) => {
       if (typeof n === "string") return escapeHtml(flat(n));
-      if (n.tag === "br") return " ";
-      if (n.tag === "img") return escapeHtml(flat(n.attrs?.alt ?? ""));
+      const shown = shownAs(n);
+      if (shown !== null) return escapeHtml(flat(shown));
       const inner = cellHtml(n.children);
       const href = n.attrs?.href;
       if ((n.tag === "a" || n.tag === "mention") && href) return `<a href="${escapeHtml(href)}">${inner}</a>`;
