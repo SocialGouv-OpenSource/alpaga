@@ -122,14 +122,6 @@ async fn clear_event_cache(client: &Client) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Relance la file du salon, si elle est en pause, avant un envoi de l'utilisateur.
-pub(super) fn wake(room: &Room) {
-    let queue = room.send_queue();
-    if !queue.is_enabled() {
-        queue.set_enabled(true);
-    }
-}
-
 /// Le nom du salon dans un bandeau, comme dans la liste.
 pub(super) fn named(room: &Room) -> String {
     let name = room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name());
@@ -138,6 +130,22 @@ pub(super) fn named(room: &Room) -> String {
 }
 
 impl MatrixService {
+    /// Relance la file du salon, si elle est en pause, avant un envoi de l'utilisateur.
+    pub(super) async fn wake(&self, room: &Room) {
+        // Relancée pendant un déplacement, elle renverrait le message refusé (#2020).
+        let _still = self.queue_pause.lock().await;
+        let queue = room.send_queue();
+        if !queue.is_enabled() {
+            queue.set_enabled(true);
+        }
+    }
+
+    /// Relance toutes les files. Même attente que `wake`.
+    pub(super) async fn wake_all(&self, client: &Client) {
+        let _still = self.queue_pause.lock().await;
+        client.send_queue().set_enabled(true).await;
+    }
+
     /// La synchronisation marche (`true`) ou est en panne (#563).
     fn emit_sync_status(&self, online: bool) {
         let _ = self.app.emit("sync-status", online);
@@ -305,7 +313,7 @@ impl MatrixService {
                     }
                     queue_delay = FIRST_RETRY;
                     queue_retry = None;
-                    client.send_queue().set_enabled(true).await;
+                    self.wake_all(&client).await;
                 }
                 () = wait_until(back) => {
                     back_at = None;
@@ -315,7 +323,7 @@ impl MatrixService {
                 }
                 () = wait_until(queue_at) => {
                     queue_retry = None;
-                    client.send_queue().set_enabled(true).await;
+                    self.wake_all(&client).await;
                 }
                 () = wait_until(restart_at) => {
                     sync_restart = None;

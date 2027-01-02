@@ -28,6 +28,8 @@ use matrix_sdk::{
 use matrix_sdk_store_encryption::StoreCipher;
 use matrix_sdk_ui::timeline::EventSendState;
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use tokio::sync::Notify;
 
 use super::{Arc, Context, MatrixService, Result, anyhow, reminders::now_ms, saved::LocalBase, sending};
 
@@ -143,7 +145,7 @@ impl MatrixService {
         let _one = self.unsent_moves.lock().await;
         let (room, handle) = self.failed(room_id, thread_root, id).await?;
         handle.unwedge().await.context("renvoi du message")?;
-        sending::wake(&room);
+        self.wake(&room).await;
         Ok(())
     }
 
@@ -247,6 +249,8 @@ impl MatrixService {
         }
         // Avant la pause : l'ouverture de la clé est lente.
         let cipher = self.device_cipher(base).await?;
+        // Personne ne relance la file avant la fin : reposé, un refusé n'est marqué refusé qu'ensuite.
+        let _still = self.queue_pause.lock().await;
         let queue = room.send_queue();
         let enabled = queue.is_enabled();
         queue.set_enabled(false);
@@ -283,8 +287,14 @@ impl MatrixService {
         let Some(kept) = store.get_custom_value(MOVING_KEY).await? else { return Ok(()) };
         let moving: Moving = self.device_cipher(base).await?.decrypt_value(&kept).context("déchiffrement")?;
         let requests = store.load_send_queue_requests(&moving.room_id).await?;
-        if !requests.iter().any(|request| request.transaction_id == moving.transaction_id) {
-            insert(client, &moving).await?;
+        match requests.iter().find(|request| request.transaction_id == moving.transaction_id) {
+            None => insert(client, &moving).await?,
+            // Reposée, pas encore marquée : sans cela, elle repartirait sans l'agent (#2020).
+            Some(request) if request.error.is_none() => {
+                let refused = Some(moving.error);
+                store.update_send_queue_request_status(&moving.room_id, &moving.transaction_id, refused).await?;
+            }
+            Some(_) => {}
         }
         store.remove_custom_value(MOVING_KEY).await?;
         Ok(())
@@ -337,13 +347,40 @@ async fn insert(client: &Client, moving: &Moving) -> Result<()> {
     let Moving { room_id, transaction_id, created_at, kind, priority, error } = moving;
     let store = client.state_store();
     store.save_send_queue_request(room_id, transaction_id.clone(), *created_at, kind.clone(), *priority).await?;
+    #[cfg(test)]
+    stopped_between_writes(transaction_id).await;
     store.update_send_queue_request_status(room_id, transaction_id, Some(error.clone())).await?;
     Ok(())
 }
 
-/// L'app s'arrête juste après avoir retiré la première demande du salon.
+/// Arrête le prochain déplacement de cette demande entre ses deux écritures : reposée dans la file,
+/// pas encore marquée refusée. Le premier signal dit qu'il y est, le second le laisse finir.
 #[cfg(test)]
-pub(super) async fn stop_while_moving(service: &MatrixService, base: &LocalBase, room_id: &RoomId) {
+pub(super) fn stop_between_writes(id: OwnedTransactionId) -> (Arc<Notify>, Arc<Notify>) {
+    let signals = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    BETWEEN_WRITES.lock().unwrap().insert(id, signals.clone());
+    signals
+}
+
+#[cfg(test)]
+static BETWEEN_WRITES: std::sync::LazyLock<Stops> = std::sync::LazyLock::new(Stops::default);
+
+#[cfg(test)]
+type Stops = std::sync::Mutex<HashMap<OwnedTransactionId, (Arc<Notify>, Arc<Notify>)>>;
+
+#[cfg(test)]
+async fn stopped_between_writes(id: &OwnedTransactionId) {
+    let signals = BETWEEN_WRITES.lock().unwrap().remove(id);
+    if let Some((reached, resume)) = signals {
+        reached.notify_one();
+        resume.notified().await;
+    }
+}
+
+/// L'app s'arrête juste après avoir retiré la première demande du salon. `put_back` : juste après
+/// l'avoir reposée, pas encore marquée refusée.
+#[cfg(test)]
+pub(super) async fn stop_while_moving(service: &MatrixService, base: &LocalBase, room_id: &RoomId, put_back: bool) {
     let store = base.client.state_store();
     let request = store.load_send_queue_requests(room_id).await.unwrap().remove(0);
     let moving = Moving {
@@ -357,6 +394,10 @@ pub(super) async fn stop_while_moving(service: &MatrixService, base: &LocalBase,
     let copy = service.device_cipher(base).await.unwrap().encrypt_value(&moving).unwrap();
     store.set_custom_value_no_read(MOVING_KEY, copy).await.unwrap();
     store.remove_send_queue_request(room_id, &moving.transaction_id).await.unwrap();
+    if put_back {
+        let Moving { transaction_id, created_at, kind, priority, .. } = moving;
+        store.save_send_queue_request(room_id, transaction_id, created_at, kind, priority).await.unwrap();
+    }
 }
 
 #[cfg(test)]

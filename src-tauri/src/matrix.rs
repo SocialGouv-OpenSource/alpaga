@@ -507,6 +507,9 @@ pub struct MatrixService {
     follow_writes: AsyncMutex<()>,
     /// Un changement à la fois parmi les envois refusés (#1940).
     unsent_moves: AsyncMutex<()>,
+    /// Tenu tant qu'un refusé change de place, la file en pause : qui relance une file l'attend
+    /// (#2020). Il se prend après `unsent_moves`, jamais avant.
+    queue_pause: AsyncMutex<()>,
     /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
     /// s'il ne les suivait plus (#1773).
     written_threads: StdMutex<HashMap<String, String>>,
@@ -644,6 +647,7 @@ impl MatrixService {
             section_writes: AsyncMutex::new(()),
             follow_writes: AsyncMutex::new(()),
             unsent_moves: AsyncMutex::new(()),
+            queue_pause: AsyncMutex::new(()),
             written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -4549,7 +4553,7 @@ impl MatrixService {
                 }
                 None => content.with_relation(None),
             };
-            sending::wake(timeline.room());
+            this.wake(timeline.room()).await;
             timeline.send_with_extra_content(content.into(), extra).await.context("envoi du message")?;
             if let Some(root) = thread {
                 this.wrote_in_thread(&room_id, &root);
@@ -4571,7 +4575,7 @@ impl MatrixService {
         self.in_turn(&to, async move {
             let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
             let content = compose::emote_content(body, mentions)?.with_relation(None);
-            sending::wake(timeline.room());
+            this.wake(timeline.room()).await;
             timeline.send(content.into()).await.context("envoi du message")?;
             if let Some(root) = thread_root {
                 this.wrote_in_thread(&room_id, &root);
@@ -4624,7 +4628,7 @@ impl MatrixService {
                     "Ce fichier est chiffré\u{a0}: il ne peut être transféré que vers un canal chiffré, pour ne pas y laisser sa clé en clair."
                 ));
             }
-            sending::wake(&target);
+            this.wake(&target).await;
             let content = RoomMessageEventContent::new(msgtype).add_mentions(matrix_sdk::ruma::events::Mentions::new());
             target.send_queue().send(content.into()).await.context("transfert du message")?;
             Ok(())
@@ -4642,7 +4646,7 @@ impl MatrixService {
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let content = UnstablePollResponseEventContent::new(answers, EventId::parse(&poll_id)?);
-        sending::wake(timeline.room());
+        self.wake(timeline.room()).await;
         timeline.send(content.into()).await.context("vote au sondage")?;
         Ok(())
     }
@@ -4686,7 +4690,7 @@ impl MatrixService {
             let content =
                 NewUnstablePollStartEventContent::plain_text(format!("{question}\n{}", listed.join("\n")), block);
             let timeline = this.timeline(&room_id, None).await?;
-            sending::wake(timeline.room());
+            this.wake(timeline.room()).await;
             timeline.send(UnstablePollStartEventContent::New(content).into()).await.context("envoi du sondage")?;
             Ok(())
         })
@@ -4702,7 +4706,7 @@ impl MatrixService {
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
         let content = UnstablePollEndEventContent::new("Le sondage est terminé.", EventId::parse(&poll_id)?);
-        sending::wake(timeline.room());
+        self.wake(timeline.room()).await;
         timeline.send(content.into()).await.context("clôture du sondage")?;
         Ok(())
     }
@@ -4779,7 +4783,7 @@ impl MatrixService {
         key: String,
     ) -> Result<()> {
         let timeline = self.timeline(&room_id, thread_root.as_deref()).await?;
-        sending::wake(timeline.room());
+        self.wake(timeline.room()).await;
         timeline
             .toggle_reaction(&TimelineEventItemId::EventId(EventId::parse(&event_id)?), &key)
             .await

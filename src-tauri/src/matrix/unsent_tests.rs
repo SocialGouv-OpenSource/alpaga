@@ -208,6 +208,40 @@ async fn ecrits_pendant_un_envoi_ils_partent_aussi() {
     assert_eq!(failed_texts(&bench).await, ["un"]);
 }
 
+/// Un refusé qui change de place a un instant l'air d'un envoi normal. La file relancée à cet
+/// instant, par un autre message ou par la reprise du réseau, ne le renvoie pas (#2020).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deplace_il_ne_repart_pas_sans_l_agent() {
+    for by_a_message in [true, false] {
+        let server = mock_server().await;
+        Refusing::mount(&server, &["un"]).await;
+        let bench = session_with_room(&server).await;
+        send(&bench, "un").await;
+        until("« un » n'est pas en échec", async || failed_texts(&bench).await == ["un"]).await;
+        let client = bench.service.client().await.unwrap();
+        let requests = client.state_store().load_send_queue_requests(ROOM.try_into().unwrap()).await.unwrap();
+        let (reached, resume) = unsent::stop_between_writes(requests[0].transaction_id.clone());
+        send(&bench, "deux").await;
+        tokio::time::timeout(Duration::from_secs(10), reached.notified()).await.expect("« un » n'est pas déplacé");
+        let restart = async {
+            if by_a_message {
+                send(&bench, "trois").await;
+            } else {
+                bench.service.wake_all(&client).await;
+            }
+        };
+        let ((), ()) = tokio::join!(restart, async {
+            quiet().await;
+            resume.notify_one();
+        });
+        let expected: &[&str] = if by_a_message { &["un", "deux", "trois"] } else { &["un", "deux"] };
+        until_asked(&server, expected).await;
+        quiet().await;
+        assert_eq!(asked(&server).await, expected);
+        assert_eq!(failed_texts(&bench).await, ["un"]);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tous_refuses_chacun_n_est_demande_qu_une_fois() {
     let server = mock_server().await;
@@ -296,30 +330,33 @@ async fn une_piece_jointe_refusee_ne_bloque_rien() {
 /// la file repart et le message refusé est toujours là.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn au_lancement_la_file_repart_et_rien_n_est_perdu() {
-    let server = mock_server().await;
-    Refusing::mount(&server, &["un"]).await;
-    let mut bench = session_with_room(&server).await;
-    send(&bench, "un").await;
-    until("« un » n'est pas en échec", async || failed_texts(&bench).await == ["un"]).await;
-    let room: &RoomId = ROOM.try_into().unwrap();
-    {
-        let base = base(&bench).await;
-        unsent::stop_while_moving(&bench.service, &base, room).await;
-        assert!(base.client.state_store().load_send_queue_requests(room).await.unwrap().is_empty());
-    }
-    // Un second lancement ne le double pas.
-    for _ in 0..2 {
-        relaunch(&mut bench).await;
-        let client = bench.service.client().await.unwrap();
-        let back = client.state_store().load_send_queue_requests(room).await.unwrap();
-        assert_eq!(back.len(), 1);
-        assert!(back[0].error.is_some(), "il repartirait seul");
+    for put_back in [false, true] {
+        let server = mock_server().await;
+        Refusing::mount(&server, &["un"]).await;
+        let mut bench = session_with_room(&server).await;
+        send(&bench, "un").await;
+        until("« un » n'est pas en échec", async || failed_texts(&bench).await == ["un"]).await;
+        let room: &RoomId = ROOM.try_into().unwrap();
+        {
+            let base = base(&bench).await;
+            unsent::stop_while_moving(&bench.service, &base, room, put_back).await;
+            let left = base.client.state_store().load_send_queue_requests(room).await.unwrap();
+            assert!(left.iter().all(|request| request.error.is_none()) && left.len() == usize::from(put_back));
+        }
+        // Un second lancement ne le double pas.
+        for _ in 0..2 {
+            relaunch(&mut bench).await;
+            let client = bench.service.client().await.unwrap();
+            let back = client.state_store().load_send_queue_requests(room).await.unwrap();
+            assert_eq!(back.len(), 1);
+            assert!(back[0].error.is_some(), "il repartirait seul");
+            assert_eq!(failed_texts(&bench).await, ["un"]);
+        }
+        send(&bench, "deux").await;
+        until("la suite ne part pas", async || asked(&server).await == ["un", "deux"]).await;
         assert_eq!(failed_texts(&bench).await, ["un"]);
+        assert_eq!(bench.emitted("notice").len(), 1, "{:?}", bench.emitted("notice"));
     }
-    send(&bench, "deux").await;
-    until("la suite ne part pas", async || asked(&server).await == ["un", "deux"]).await;
-    assert_eq!(failed_texts(&bench).await, ["un"]);
-    assert_eq!(bench.emitted("notice").len(), 1, "{:?}", bench.emitted("notice"));
 }
 
 /// Pose une demande dans la file sans réveiller le SDK, comme une ancienne version l'y a laissée.
@@ -412,6 +449,6 @@ async fn un_message_deplace_ne_se_lit_pas_sur_le_disque() {
         store.load_send_queue_requests(ROOM.try_into().unwrap()).await.unwrap().len() == 1
     })
     .await;
-    unsent::stop_while_moving(&bench.service, &base, ROOM.try_into().unwrap()).await;
+    unsent::stop_while_moving(&bench.service, &base, ROOM.try_into().unwrap(), false).await;
     assert!(!on_disk(&base.store_dir, SECRET), "lisible pendant le déplacement");
 }
