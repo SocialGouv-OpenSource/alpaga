@@ -532,6 +532,32 @@ describe("la fenêtre de la Synthèse sans clé (#1023)", () => {
     about: [() => store.openModal("about")],
     "error-reports": [() => store.openModal("error-reports")],
     remind: [() => store.askReminder("r", null, message), (s) => s.remindTarget],
+    "send-later": [
+      () => {
+        store.setDraft(store.tlKey("r", null), "Bonjour");
+        store.askSendLater("r", null);
+      },
+      (s) => s.laterTarget,
+    ],
+    "send-again": [
+      () =>
+        store.sendScheduledNow({
+          key: "p1",
+          roomId: "r",
+          roomName: "#atlas",
+          threadRoot: null,
+          text: "Bonjour",
+          html: null,
+          markdown: "Bonjour",
+          mentions: null,
+          reply: null,
+          at: 1,
+          fate: "doubtful",
+          reason: null,
+          roomConfirmed: false,
+          asksRoom: false,
+        }),
+    ],
     "do-not-disturb": [() => store.openModal("do-not-disturb")],
     viewer: [() => store.openViewer(message), (s) => s.viewing],
     "message-versions": [() => store.askVersions("r", message), (s) => s.versionsOf],

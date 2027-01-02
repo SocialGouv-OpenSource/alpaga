@@ -4,7 +4,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { dayStart } from "../lib/commands";
 import { isNarrow } from "../lib/drawer";
 import { backToComposer, focusIsLost, nearestRow, useDialogFocus } from "../lib/focus";
-import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, plural, quotePreview, tomorrowAtNine } from "../lib/format";
+import { doNotDisturbEnd, errorText, fold, formatFullDate, frenchList, hasVisibleText, mondayAtNine, plural, quotePreview, tomorrowAtNine } from "../lib/format";
 import { HIT_LIMIT, longEnough, nameScore, searchHits, shownText, snippet, type Hit } from "../lib/search";
 import {
   channelById,
@@ -19,6 +19,7 @@ import {
   chooseNotificationSound,
   closeModal,
   confirmDelete,
+  confirmResend,
   confirmRoomNotice,
   answerTeamInvite,
   confirmReport,
@@ -72,9 +73,11 @@ import {
   previewNotificationSound,
   railTeams,
   removeAvatar,
+  reminderWhen,
   renameSection,
   resetNotificationSound,
   saveAutostart,
+  scheduleMessage,
   saveNotificationPrefs,
   saveRedList,
   saveRoomSettings,
@@ -2757,6 +2760,8 @@ function OpenModal() {
   if (modal === "error-reports") return <ErrorReportsDialog />;
   if (modal === "release-notes") return <ReleaseNotesDialog onClose={closeModal} />;
   if (modal === "remind") return <RemindDialog />;
+  if (modal === "send-later") return <SendLaterDialog />;
+  if (modal === "send-again") return <SendAgainDialog />;
   if (modal === "go-to-date") return <GoToDateDialog />;
   if (modal === "do-not-disturb") return <DoNotDisturbDialog />;
   if (modal === "digest") return <DigestSetupDialog />;
@@ -2991,6 +2996,97 @@ function RemindDialog() {
               Programmer
             </button>
           </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+// ---------------------------------------------------------------- envoyer plus tard (#1776)
+
+/** « Envoyer plus tard » : l’heure, d’un clic, ou une heure choisie. C’est l’app qui envoie, et elle le dit. */
+function SendLaterDialog() {
+  const [custom, setCustom] = useState(() => localInput(Date.now() + 60 * 60_000));
+  const id = useId();
+  const [tomorrow, monday] = [tomorrowAtNine(), mondayAtNine()];
+  const chosen = new Date(custom).getTime();
+  const valid = Number.isFinite(chosen) && chosen > Date.now();
+  return (
+    <Overlay label="Envoyer plus tard" top={56}>
+      <div className="dialog">
+        <DialogHead title="Envoyer plus tard" sub="Le message attend sur cet ordinateur, chiffré." />
+        <div className="dialog-body">
+          <div className="note">
+            <IconAlert />
+            <span>
+              Alpaga doit être ouvert et l’ordinateur allumé à l’heure choisie. Sinon, le message ne part pas : Alpaga
+              vous prévient, et vous décidez.
+            </span>
+          </div>
+          <div className="quiet-choices" role="group" aria-label="Quand">
+            <button type="button" className="btn btn-secondary" autoFocus onClick={() => void scheduleMessage(tomorrow)}>
+              Demain à 9 h
+            </button>
+            {monday !== tomorrow && (
+              <button type="button" className="btn btn-secondary" onClick={() => void scheduleMessage(monday)}>
+                Lundi à 9 h
+              </button>
+            )}
+          </div>
+          <label className="label" htmlFor={`${id}-at`}>
+            Une autre heure
+          </label>
+          <div className="remind-custom">
+            <input
+              id={`${id}-at`}
+              className="field"
+              type="datetime-local"
+              autoComplete="off"
+              value={custom}
+              min={localInput(Date.now())}
+              onChange={(e) => setCustom(e.target.value)}
+            />
+            <button type="button" className="btn btn-primary" disabled={!valid} onClick={() => void scheduleMessage(chosen)}>
+              Programmer
+            </button>
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Le message est peut-être déjà dans la conversation : le renvoyer se confirme. */
+function SendAgainDialog() {
+  const message = useStore((s) => s.resending);
+  const id = useId();
+  if (!message) return null;
+  return (
+    <Overlay label="Renvoyer le message" top={56} alert={{ title: `${id}-title`, text: `${id}-text` }}>
+      <div className="dialog dialog-confirm">
+        <div className="dialog-head">
+          <div className="dialog-head-text">
+            <h2 id={`${id}-title`}>Renvoyer le message ?</h2>
+          </div>
+        </div>
+        <div className="dialog-body">
+          <p id={`${id}-text`}>
+            Il est peut-être déjà parti : vérifiez d’abord dans la conversation. S’il y est, le renvoyer peut
+            l’afficher deux fois.
+          </p>
+          <blockquote className="confirm-quote">
+            <div className="confirm-quote-body">
+              <div className="confirm-quote-text">{quotePreview(message.text)}</div>
+            </div>
+          </blockquote>
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn btn-secondary" autoFocus onClick={closeModal}>
+            Annuler
+          </button>
+          <button type="button" className="btn btn-primary" onClick={confirmResend}>
+            Renvoyer
+          </button>
         </div>
       </div>
     </Overlay>
@@ -3737,7 +3833,8 @@ export function NotifyRoomDialog() {
         </div>
         <div className="dialog-body">
           <p id={`${id}-text`}>
-            Avec « @room », {edit ? "cette modification" : "ce message"} envoie une notification à tout le canal.
+            Avec « @room », {edit ? "cette modification" : "ce message"}{" "}
+            {notice.at ? `enverra une notification à tout le canal ${reminderWhen(notice.at)}` : "envoie une notification à tout le canal"}.
           </p>
         </div>
         <div className="dialog-foot">
@@ -3745,7 +3842,7 @@ export function NotifyRoomDialog() {
             Annuler
           </button>
           <button type="button" className="btn btn-primary" onClick={confirm}>
-            {edit ? "Enregistrer" : "Envoyer"}
+            {edit ? "Enregistrer" : notice.at ? "Programmer" : "Envoyer"}
           </button>
         </div>
       </div>

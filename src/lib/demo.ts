@@ -35,6 +35,7 @@ import type {
   Placement,
   ReactionSender,
   Reminder,
+  Scheduled,
   RoomSettings,
   SavedMessage,
   Section,
@@ -1418,6 +1419,7 @@ export function createDemoBackend(): Backend {
   let quiet: DoNotDisturb | null = null;
   let reports = demoReports();
   let reminders: Reminder[] = [];
+  let scheduled: Scheduled[] = [];
   let digest = demoDigest(channels, messages, replies);
   /** Adresse pour laquelle une clé est confirmée (#1023) ; la clé elle-même n'existe nulle part dans la démo. */
   let digestKeyFor = digest.config?.service.baseUrl ?? null;
@@ -2124,6 +2126,24 @@ export function createDemoBackend(): Backend {
     reminderRemove: async (key) => {
       reminders = reminders.filter((r) => r.key !== key);
       return [...reminders];
+    },
+    // Messages programmés (#1776) : la démo les garde, sans les envoyer seule.
+    scheduledList: async () => [...scheduled],
+    scheduledAdd: async (message) => {
+      const added: Scheduled = { ...message, key: `later-${++counter}`, fate: "waiting", reason: null, asksRoom: false };
+      scheduled = [...scheduled, added].sort((a, b) => a.at - b.at);
+      return [...scheduled];
+    },
+    scheduledRemove: async (key) => {
+      scheduled = scheduled.filter((m) => m.key !== key);
+      return [...scheduled];
+    },
+    async scheduledSendNow(key) {
+      const message = scheduled.find((m) => m.key === key);
+      if (!message) throw new Error("Ce message est déjà parti, ou en train de partir.");
+      scheduled = scheduled.filter((m) => m !== message);
+      await this.sendMessage(message.roomId, message.threadRoot, message.markdown, message.mentions);
+      return [...scheduled];
     },
     // Synthèse (#1022), en mémoire : rien ne sort de la page, les synthèses sont écrites d'avance.
     digestState: async () => {

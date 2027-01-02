@@ -40,10 +40,7 @@ use matrix_sdk::{
     event_cache::EventCacheError,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     notification_settings::{NotificationSettings, RoomNotificationMode},
-    room::{
-        ListThreadsOptions,
-        reply::{EnforceThread, Reply},
-    },
+    room::{ListThreadsOptions, reply::EnforceThread},
     ruma::{
         DeviceId, EventEncryptionAlgorithm, EventId, Int, OwnedDeviceId, OwnedEventId, OwnedMxcUri, OwnedRoomId,
         OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId, RoomOrAliasId, RoomVersionId, ServerName, UInt,
@@ -80,8 +77,8 @@ use matrix_sdk::{
                 join_rules::JoinRule,
                 member::MembershipState,
                 message::{
-                    AddMentions, EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
-                    ReplyWithinThread, RoomMessageEventContent,
+                    EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType, ReplyWithinThread,
+                    RoomMessageEventContent,
                 },
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
@@ -219,6 +216,9 @@ pub(crate) mod room_mentions;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
+pub(crate) mod scheduled;
+#[cfg(test)]
+mod scheduled_tests;
 pub(crate) mod search;
 #[cfg(all(test, desktop, not(sans_tauri)))]
 mod search_tests;
@@ -349,10 +349,6 @@ impl TimelineHandle {
         }
     }
 }
-
-/// Au-delà, la réponse à un message que l'appareil n'a pas gardé est refusée (#1631) : le SDK
-/// insiste un quart d'heure, et les messages suivants attendent leur tour.
-const REPLY_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 15 });
 
 /// Canal ouvert sur un message (#614), avec la timeline centrée qui le montre :
 /// une timeline remplacée entre-temps n'en hérite pas.
@@ -1282,6 +1278,8 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
+        // Messages à envoyer plus tard (#1776).
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().scheduled_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
         active.tasks.push(tauri::async_runtime::spawn(search::backfill(
@@ -4545,17 +4543,7 @@ impl MatrixService {
                         Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
                         None => EnforceThread::MaybeThreaded,
                     };
-                    let reply =
-                        Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
-                    {
-                        let made = timeline.room().make_reply_event(content, reply);
-                        tokio::time::timeout(REPLY_PATIENCE, made)
-                            .await
-                            .map_err(|_| {
-                                anyhow!("le serveur n'a pas donné à temps le message cité. Réessayez dans un moment.")
-                            })?
-                            .context("réponse au message cité")?
-                    }
+                    compose::replying(timeline.room(), content, EventId::parse(&event_id)?, enforce_thread).await?
                 }
                 None => content.with_relation(None),
             };

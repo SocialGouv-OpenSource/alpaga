@@ -650,6 +650,8 @@ export interface BackendEvents {
   searchIndex(index: SearchIndex): void;
   /** Rappels (#661) : la liste a changé (un rappel ajouté, annulé ou échu). */
   reminders(list: Reminder[]): void;
+  /** Messages programmés (#1776) : l’un d’eux est parti, ou n’a pas pu partir. */
+  scheduledMessages(list: Scheduled[]): void;
   /** Un rappel vient d’échoir : sa bannière est montrée ; un clic ouvrira son salon. */
   reminderDue(reminder: Reminder): void;
   /** Linux (#993) : une bannière vient d’être montrée, sans son ; la page joue son son. */
@@ -789,6 +791,33 @@ export interface Reminder {
   body: string;
   ts: number;
   at: number;
+}
+
+/** Où en est un message programmé. `retrying` : sans réponse claire, un autre essai suit. `missed`, `refused` et `doubtful` attendent une décision de l’agent. */
+export type ScheduledFate = "waiting" | "sending" | "retrying" | "missed" | "refused" | "doubtful";
+
+/** Un message à envoyer plus tard (#1776). */
+export interface Scheduled {
+  key: string;
+  roomId: string;
+  roomName: string;
+  threadRoot: string | null;
+  /** Le texte tapé et ses mentions, comme un brouillon, pour le modifier. */
+  text: string;
+  html: string | null;
+  /** Ce qui part. */
+  markdown: string;
+  mentions: OutgoingMentions | null;
+  /** Message cité. */
+  reply: { eventId: string; senderName: string; excerpt: string } | null;
+  at: number;
+  fate: ScheduledFate;
+  /** Pourquoi il a été refusé. */
+  reason: string | null;
+  /** L’agent a confirmé que « @room » préviendrait tout un grand canal ; sinon, l’envoi le revérifie. */
+  roomConfirmed: boolean;
+  /** « @room » préviendrait un grand canal sans que l’agent l’ait confirmé : à demander avant l’envoi. Dit par le moteur. */
+  asksRoom: boolean;
 }
 
 /** Service du modèle qui écrit les synthèses (#1018) : son adresse, le modèle et l’effort demandé. */
@@ -1112,6 +1141,17 @@ export interface Backend {
   /** Ajoute un rappel (un par message, le dernier choisi) ; rend la liste. */
   reminderAdd(reminder: Reminder): Promise<Reminder[]>;
   reminderRemove(key: string): Promise<Reminder[]>;
+  /** Messages à envoyer plus tard (#1776), du plus proche au plus lointain, gardés chiffrés sur l’appareil. */
+  scheduledList(): Promise<Scheduled[]>;
+  /** Programme un message ; rend la liste. */
+  scheduledAdd(message: Omit<Scheduled, "key" | "fate" | "reason" | "asksRoom">): Promise<Scheduled[]>;
+  /** L’annule, ou le reprend pour le modifier. Refusé s’il part ou s’il est parti. */
+  scheduledRemove(key: string): Promise<Scheduled[]>;
+  /**
+   * L’envoie sans attendre ; une erreur dit pourquoi il n’est pas parti. `resend` : l’agent sait qu’il est
+   * peut-être déjà parti. `notifyRoom` : il confirme « @room ».
+   */
+  scheduledSendNow(key: string, resend: boolean, notifyRoom: boolean): Promise<Scheduled[]>;
   /** Synthèse (#1018) : réglages, synthèses gardées et dernière exécution. */
   digestState(): Promise<DigestState>;
   /** L’agent a vu les synthèses jusqu’à `ts` (ms) ; rend l’état. */
