@@ -86,10 +86,10 @@ verifier_regle() {
 # d'essai d'un fichier Rust. Un module finit à l'accolade du même retrait : rustfmt y veille.
 ajoutees() {
   { git show "$JUSQUA:$1" 2>/dev/null || true; } | awk '
-    NR == FNR { if (/^@@/) { split($3, p, /[+,]/); n = p[2] + 0 } else if (/^\+/ && !/^\+\+\+ /) neuves[n++] = 1; next }
+    NR == FNR { if (/^@@/) { split($3, p, /[+,]/); n = p[2] + 0; lu = 1 } else if (lu && /^\+/) neuves[n++] = 1; next }
     {
       match($0, /^[ \t]*/); retrait = substr($0, 1, RLENGTH); reste = substr($0, RLENGTH + 1)
-      if (dedans) { if ($0 == fin) dedans = 0; next }
+      if (dedans) { if (index($0, fin) == 1) dedans = 0; next }
       if (essai && reste ~ /^(pub(\([a-z]+\))? )?mod [A-Za-z_0-9]+ \{$/) { dedans = 1; fin = retrait "}"; essai = 0; next }
       if (reste !~ /^#\[/) essai = 0
       if (reste ~ /^#\[cfg\((all\()?test[,)]/) essai = 1
@@ -123,8 +123,9 @@ signaler_regle() {
         case "$fichier" in
           *_tests.rs | */tests.rs | */essais.rs | */tests/* | *.test.ts | *.test.tsx) continue ;;
         esac
-        # Les trois premières lignes, sans accent grave : le texte vient de la PR.
-        n=$(ajoutees "$fichier" | grep -Ei -- "$motif" | tr -d '`' | awk -F'\t' '
+        # Les trois premières lignes. Le texte vient de la PR : un accent grave ou un retour
+        # chariot le ferait sortir de son cadre, et s'afficher comme du Markdown.
+        n=$(ajoutees "$fichier" | grep -Ei -- "$motif" | tr -d '`\r' | awk -F'\t' '
           NR <= 3 { texte = $0; sub(/^[^\t]*\t/, "", texte); gsub(/\t/, " ", texte); vus = vus (NR > 1 ? " ; " : "") "ligne " $1 " `" substr(texte, 1, 100) "`" }
           END { if (NR) print NR " ligne(s) ajoutée(s) : " vus (NR > 3 ? " ; …" : "") }' || true)
         [ -n "$n" ] && printf '%s\t- `%s` : %s\n' "$famille" "$fichier" "$n"
@@ -145,7 +146,7 @@ signaler_regle() {
         [ -n "$n" ] && printf '%s\t- `%s` : paquets %s\n' "$famille" "$fichier" "$n"
         ;;
     esac
-  done < <(git diff --name-only "$DEPUIS" "$JUSQUA" -- "$chemin")
+  done < <(git -c core.quotePath=false diff --name-only "$DEPUIS" "$JUSQUA" -- "$chemin")
   return 0
 }
 

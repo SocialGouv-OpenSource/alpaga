@@ -97,6 +97,7 @@ tui/app/src/*.rs + fs::(write|copy|rename)|File::create|OpenOptions
 # Ce que la page garde.
 src/*.ts + (local|session)Storage\.setItem|indexedDB|document\.cookie
 src/*.tsx + (local|session)Storage\.setItem|indexedDB|document\.cookie
+src-tauri/src/*.js + (local|session)Storage\.setItem|indexedDB|document\.cookie
 
 [Appels de groupe : réseau, micro, caméra et droits de la page]
 src-tauri/src/appel.rs

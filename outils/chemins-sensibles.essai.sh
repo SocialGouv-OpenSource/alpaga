@@ -89,6 +89,12 @@ module='#[cfg(test)]\n#[allow(unused)]\nmod tests {\n    fn un() {\n        fs::
 printf "fn garder() {}\n\n$module" > src/neuf.rs; cas "module d'essai" non
 printf "fn garder() {}\n\n$module\nfn apres() {\n    fs::write(a, b);\n}\n" > src/neuf.rs; cas "après un module d'essai" oui
 printf '#[cfg(not(test))]\nmod vrai {\n    fn un() { fs::write(a, b); }\n}\n#[cfg(test)]\nmod ailleurs;\nfn un() {}\n' > src/neuf.rs; cas "module hors des essais" oui
+printf "fn garder() {}\n\n${module%??} // fin\nfn apres() {\n    fs::write(a, b);\n}\n" > src/neuf.rs; cas "module d'essai fermé par un commentaire" oui
+printf '++ b;\nfs::write(a);\n' > src/neuf.rs; cas "ligne qui commence par ++" oui
+printf 'fn garder() {}\n' > "src/clé.rs"; cas "fichier accentué, sans motif" non
+printf 'fs::write(a);\n' > "src/clé.rs"; cas "fichier accentué" oui
+printf 'fs::write(a);\r\r![image](https://exemple.fr)\n' > src/neuf.rs; cas "retour chariot" oui
+if compare HEAD~1 HEAD | grep -q "$(printf '\r')"; then echo "ÉCHEC : un retour chariot sort dans le signalement"; exit 1; fi
 for i in 1 2 3 4 5; do printf 'fs::write(%s);\n' $i; done > src/neuf.rs; cas "cinq lignes" oui
 compare HEAD~1 HEAD | grep -qF '5 ligne(s) ajoutée(s) : ligne 1 `fs::write(1);` ; ligne 2 `fs::write(2);` ; ligne 3 `fs::write(3);` ; …' || { echo "ÉCHEC : trois lignes sur cinq attendues"; compare HEAD~1 HEAD; exit 1; }
 git reset -q --hard "$depart"
