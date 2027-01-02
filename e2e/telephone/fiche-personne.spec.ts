@@ -1,6 +1,6 @@
 // La fiche d'une personne au téléphone (#531), en mode démo : ses canaux en commun (#1815),
 // dans la feuille du bas ; toucher l'un d'eux ferme la feuille et l'ouvre.
-import { ciblesPetites, contrastesFaibles, expect, ouvrirDemo, sansNom, test } from "../outils";
+import { ciblesPetites, contrastesFaibles, expect, immobile, ouvrirDemo, sansNom, test } from "../outils";
 
 test("toucher un canal en commun ferme la fiche et l'ouvre (#1815)", async ({ page, depart }) => {
   await ouvrirDemo(page, depart);
@@ -43,6 +43,8 @@ test("« Envoyer un message » à une personne sans conversation : le premier me
   await expect(page).toHaveTitle(new RegExp(`^${PERSONNE} `));
   await expect(canal, "le canal dessous ne se lit plus").toHaveAttribute("inert");
 
+  // L’écran glisse encore : un bouton de 44 px s’y mesure à 43,99998.
+  await immobile(page);
   expect(await sansNom(page)).toEqual([]);
   expect(await ciblesPetites(debut, 44)).toEqual([]);
   expect(await contrastesFaibles(page, ".m-channel:not([inert])")).toEqual([]);
@@ -76,6 +78,7 @@ test("la recherche de personnes ouvre aussi la conversation à commencer, et Ret
   await personne.tap();
   const debut = page.getByRole("region", { name: `Nouvelle conversation avec ${PERSONNE}` });
   await expect(debut.getByRole("textbox", { name: `Message à ${PERSONNE}` })).toBeVisible();
+  await expect(page.locator(".m-page"), "la recherche dessous ne se lit plus").toHaveAttribute("inert");
   await debut.getByRole("button", { name: "Retour", exact: true }).tap();
   await expect(debut).toBeHidden();
   await expect(personne).toBeFocused();
