@@ -301,6 +301,14 @@ export const IconCopy = ({ size }: P) => (
   </Icon>
 );
 
+/** Texte à sélectionner : un curseur de texte entre deux crochets. */
+export const IconSelectText = ({ size }: P) => (
+  <Icon size={size}>
+    <path d="M9 4h1a2 2 0 0 1 2 2 2 2 0 0 1 2-2h1M15 20h-1a2 2 0 0 1-2-2 2 2 0 0 1-2 2H9M12 6v12" />
+    <path d="M6 8H4a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2M18 8h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2" />
+  </Icon>
+);
+
 /** Lien qui s’ouvre dans le navigateur. */
 export const IconExternal = ({ size }: P) => (
   <Icon size={size}>

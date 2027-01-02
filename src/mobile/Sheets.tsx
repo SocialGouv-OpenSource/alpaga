@@ -27,6 +27,7 @@ import {
   IconPlus,
   IconQuoteReply,
   IconReply,
+  IconSelectText,
   IconSettings,
   IconSmile,
   IconTrash,
@@ -43,6 +44,7 @@ import { copyText } from "../lib/clipboard";
 import { returnFocusQuietly, useDialogFocus } from "../lib/focus";
 import { errorText, plural, quotePreview, stripReplyFallback } from "../lib/format";
 import { openExternal } from "../lib/links";
+import { RichBody } from "../lib/markdown";
 import { PINS_WAIT_MS, pinnedLinks } from "../lib/pinned";
 import { messagePermalink } from "../lib/permalinks";
 import {
@@ -141,7 +143,49 @@ export function findMessage(roomId: string, threadRoot: string | null, id: strin
   return inChannel ? { m: inChannel, threadRoot: null } : null;
 }
 
-function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> }) {
+/**
+ * Le texte d’un message, à sélectionner au doigt (#2041) : dans la conversation, l’appui long ouvre
+ * les actions. Mis en forme comme dans le message ; un texte masqué le reste, et ne se copie pas.
+ */
+function SelectableText({ m, text }: { m: Message; text: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  // Le bouton touché disparaît : le focus va au texte, pour VoiceOver et TalkBack. La feuille, qui
+  // avait pu défiler jusqu’au bouton, repart du haut.
+  useEffect(() => {
+    box.current?.focus({ preventScroll: true });
+    box.current?.closest(".m-sheet")?.scrollTo({ top: 0 });
+  }, []);
+  return (
+    <>
+      <div className="m-sheet-preview">
+        <strong>{m.senderName}</strong>
+        <span>Appuyez longuement sur un mot, puis étendez la sélection.</span>
+      </div>
+      <div
+        ref={box}
+        className="m-sheet-text"
+        tabIndex={-1}
+        // Une personne ou un canal cité, ouvert au lecteur d’écran, ne reste pas sous la feuille.
+        onClick={(e) => {
+          if ((e.target as Element).closest("a.pill")) closeSheet();
+        }}
+      >
+        <RichBody body={text} html={m.html} />
+      </div>
+    </>
+  );
+}
+
+function MessageSheet({
+  sheet,
+  selecting,
+  onSelect,
+}: {
+  sheet: Extract<Sheet, { kind: "message" }>;
+  /** Le texte à sélectionner a pris la place des actions (#2041). */
+  selecting: boolean;
+  onSelect: () => void;
+}) {
   // Suit les mises à jour (réactions) tant que la feuille est ouverte.
   useStore((s) => s.timelines);
   const found = findMessage(sheet.roomId, sheet.threadRoot, sheet.messageId);
@@ -162,6 +206,8 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   if (!found) return null;
   const { m, threadRoot } = found;
   const canAct = !!m.eventId && m.kind !== "redacted";
+  // Une pièce jointe sans légende n’a que son nom de fichier : rien à copier (#336).
+  const text = m.attachment ? captionOf(m) : stripReplyFallback(m.body);
   // Pièce jointe saine : la garder, par le système (#336).
   const keep = canAct && !!m.attachment && knownVerdict(m.eventId as string) === "clean" && canShare();
   const preview = (
@@ -173,6 +219,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
   );
   // Supprimé pendant que la feuille est ouverte : plus rien à en faire (#995).
   if (m.kind === "redacted") return preview;
+  if (selecting && text) return <SelectableText m={m} text={text} />;
   if (picking && canAct)
     return (
       <>
@@ -251,8 +298,7 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
           onClick={() => void shareAttachment(m.eventId as string)}
         />
       )}
-      {/* Une pièce jointe sans légende n’a que son nom de fichier : rien à copier (#336). */}
-      {(m.attachment ? captionOf(m) : m.body) && (
+      {text && (
         <Action
           icon={<IconCopy size={20} />}
           label="Copier le texte"
@@ -263,6 +309,13 @@ function MessageSheet({ sheet }: { sheet: Extract<Sheet, { kind: "message" }> })
             )
           }
         />
+      )}
+      {/* Une partie du texte (#2041) : un numéro, une adresse, une phrase. La feuille reste ouverte. */}
+      {text && (
+        <button type="button" className="m-sheet-item" onClick={onSelect}>
+          <IconSelectText size={20} />
+          Sélectionner du texte…
+        </button>
       )}
       {/* Le lien du message (#958), comme au bureau (#938) : collé dans un document, il ouvre le message dans Tchap. */}
       {canAct && (
@@ -775,6 +828,9 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
   const [notifying, setNotifying] = useState(false);
   const titleId = useId();
   const notifications = sheet.kind === "channel" && notifying;
+  // « Sélectionner du texte… » d’un message (#2041) : de même, un autre nom, et « Fermer ».
+  const [selecting, setSelecting] = useState(false);
+  const text = sheet.kind === "message" && selecting;
   return (
     <div
       className="m-sheet-backdrop"
@@ -788,11 +844,11 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         className="m-sheet"
         role="dialog"
         aria-modal="true"
-        aria-label={notifications ? undefined : SHEET_LABEL[sheet.kind]}
+        aria-label={notifications ? undefined : text ? "Texte du message" : SHEET_LABEL[sheet.kind]}
         aria-labelledby={notifications ? titleId : undefined}
       >
         <div className="m-sheet-grip" aria-hidden="true" />
-        {sheet.kind === "message" && <MessageSheet sheet={sheet} />}
+        {sheet.kind === "message" && <MessageSheet sheet={sheet} selecting={selecting} onSelect={() => setSelecting(true)} />}
         {sheet.kind === "reactions" && <ReactionsSheet sheet={sheet} />}
         {sheet.kind === "channel" &&
           (notifying ? (
@@ -805,7 +861,7 @@ function SheetFrame({ sheet }: { sheet: Sheet }) {
         {sheet.kind === "person" && <PersonSheet person={sheet} />}
         {sheet.kind === "attach" && <AttachSheet pick={sheet.pick} />}
         <button type="button" className="m-sheet-cancel" onClick={closeSheet}>
-          {sheet.kind === "reactions" || sheet.kind === "person" || notifications ? "Fermer" : "Annuler"}
+          {sheet.kind === "reactions" || sheet.kind === "person" || notifications || text ? "Fermer" : "Annuler"}
         </button>
       </div>
     </div>
