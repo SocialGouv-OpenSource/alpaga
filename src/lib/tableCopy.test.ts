@@ -22,6 +22,30 @@ describe("copier un tableau reçu (#2011)", () => {
     expect(html).toContain("<td>un deux trois</td>");
   });
 
+  it("les blocs d'une cellule ne se collent pas entre eux", () => {
+    const cellules = [
+      ["<p>p1</p><p>p2</p>", "p1 p2"],
+      ["<ul><li>un</li><li>deux</li></ul>", "un deux"],
+      ["avant<div>dedans</div>après", "avant dedans après"],
+      ["a<hr>b", "a b"],
+    ];
+    const [table] = parseHtml(`<table><tr>${cellules.map(([html]) => `<td>${html}</td>`).join("")}</tr></table>`);
+    const { html, text } = tableForClipboard([table]);
+    expect(text).toBe(cellules.map(([, lu]) => lu).join("\t"));
+    // Un tableur réduit les blancs du HTML à une espace.
+    expect(html.replace(/ +/g, " ")).toBe(`<table><tr>${cellules.map(([, lu]) => `<td>${lu}</td>`).join("")}</tr></table>`);
+  });
+
+  it("copie ce qui se lit : le nom connu d'une personne citée, et rien d'un texte masqué", () => {
+    const lien = "https://matrix.to/#/@agent:exemple.fr";
+    const [table] = parseHtml(
+      `<table><tr><td><a href="${lien}">Directeur général</a></td><td>code <span data-mx-spoiler="secret">1234</span></td></tr></table>`,
+    );
+    const { html, text } = tableForClipboard([table], () => "=Camille");
+    expect(text).toBe("'=Camille\tcode [texte masqué]");
+    expect(html).toBe(`<table><tr><td>'<a href="${lien}">=Camille</a></td><td>code [texte masqué]</td></tr></table>`);
+  });
+
   it("collé dans Alpaga, il redevient le même tableau", () => {
     const source = "| Poste | Lien |\n| --- | --- |\n| **Salle** | [plan](https://exemple.fr/plan) |";
     const { html } = copie(source);
