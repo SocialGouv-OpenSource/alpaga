@@ -138,7 +138,13 @@ impl MatrixService {
     /// Le serveur a refusé un envoi : le dire, si c'est un nouveau message (#1919). Une
     /// modification et une suppression ont leur propre suivi (`edits.rs`) ; une réaction
     /// n'est pas un message.
-    async fn tell_refused(self: Arc<Self>, client: Client, room_id: OwnedRoomId, refused: OwnedTransactionId) {
+    async fn tell_refused(
+        self: Arc<Self>,
+        client: Client,
+        room_id: OwnedRoomId,
+        refused: OwnedTransactionId,
+        error: Arc<matrix_sdk::Error>,
+    ) {
         let Some(room) = client.get_room(&room_id) else { return };
         let Ok((waiting, _)) = room.send_queue().subscribe().await else { return };
         let Some(echo) = waiting.into_iter().find(|echo| echo.transaction_id == refused) else { return };
@@ -150,7 +156,7 @@ impl MatrixService {
         let name = room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name());
         let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
         let name = notifications::room_label(name.unwrap_or_else(|| room_id.to_string()), false, &direct);
-        self.notice(&format!("Message non envoyé dans «\u{a0}{name}\u{a0}»\u{a0}: le serveur l’a refusé."));
+        self.notice(&not_sent(&name, &error));
     }
 
     /// Après une coupure : voir le haut du module.
@@ -258,10 +264,10 @@ impl MatrixService {
                     }
                     Ok(SendQueueUpdate {
                         room_id,
-                        update: RoomSendQueueUpdate::SendError { transaction_id, is_recoverable: false, .. },
+                        update: RoomSendQueueUpdate::SendError { transaction_id, error, is_recoverable: false },
                     }) => {
                         let client = client.clone();
-                        self.spawn_in_session(self.clone().tell_refused(client, room_id, transaction_id));
+                        self.spawn_in_session(self.clone().tell_refused(client, room_id, transaction_id, error));
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
@@ -329,6 +335,16 @@ fn describe(state: &State) -> String {
     }
 }
 
+/// La phrase du bandeau. Le SDK range avec les refus ce qui échoue sur le poste, chiffrement ou
+/// base locale : le serveur n'est nommé que s'il a répondu.
+fn not_sent(name: &str, error: &matrix_sdk::Error) -> String {
+    let why = match error.as_ruma_api_error() {
+        Some(_) => "\u{a0}: le serveur l’a refusé.",
+        None => ".",
+    };
+    format!("Message non envoyé dans «\u{a0}{name}\u{a0}»{why}")
+}
+
 /// Un message ou un sondage de plus dans le canal, et pas la modification d'un autre.
 fn new_message(kind: &str, content: &str) -> bool {
     if !matches!(kind, "m.room.message" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start") {
@@ -357,6 +373,14 @@ fn schedule(retry: &mut Option<Instant>, delay: &mut Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un échec sur le poste n'accuse pas le serveur (#1919). Son refus, lui, est joué en entier
+    /// dans `messages_tests`.
+    #[test]
+    fn a_local_failure_does_not_blame_the_server() {
+        let said = not_sent("général", &matrix_sdk::Error::InsufficientData);
+        assert_eq!(said, "Message non envoyé dans «\u{a0}général\u{a0}».");
+    }
 
     /// Ce qu'un refus fait dire (#1919) : les messages nouveaux, pas ce qui change un autre message.
     #[test]
