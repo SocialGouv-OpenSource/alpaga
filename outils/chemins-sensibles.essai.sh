@@ -22,6 +22,8 @@ src/moteur.rs fn ^login|restore
 [Lignes]
 src/moteur.rs ~ passphrase
 conf.json ! "version":
+[Ajouts]
+src/*.rs + store_dir|fs::write
 [Paquets]
 Cargo.lock @ ^matrix-sdk
 [Jamais]
@@ -68,6 +70,37 @@ attendre "chaque forme" \
   '`src/moteur.rs` : 1 ligne(s)' \
   '`conf.json` : 2 ligne(s)' \
   '`Cargo.lock` : paquets matrix-sdk' '! serde'
+
+# Les lignes ajoutées : dans n'importe quel fichier, hors commentaires et essais (#1961).
+compare() { LISTE=liste.txt "$SCRIPT" "$1" "$2"; }
+cas() { # titre, « oui » ou « non » : la dernière modification est-elle signalée ?
+  local sortie; git add -A; git commit -qm "$1"; sortie=$(compare HEAD~1 HEAD)
+  if grep -qF '**Ajouts**' <<< "$sortie"; then vu=oui; else vu=non; fi
+  [ "$vu" = "$2" ] || { echo "ÉCHEC ($1) : signalé $vu, attendu $2"; echo "$sortie"; exit 1; }
+}
+depart=$(git rev-parse HEAD)
+printf 'fn garder() {\n    fs::write(a, `b`);\n}\n' > src/neuf.rs; cas "ligne ajoutée" oui
+compare HEAD~1 HEAD | grep -qxF -- '- `src/neuf.rs` : 1 ligne(s) ajoutée(s) : ligne 2 `fs::write(a, b);`' || { echo "ÉCHEC : la ligne en cause attendue"; compare HEAD~1 HEAD; exit 1; }
+printf 'fn garder() {}\n' > src/neuf.rs; cas "ligne retirée" non
+printf 'fn garder() {}\n// fs::write ici\n/// et fs::write là\n' > src/neuf.rs; cas "commentaires" non
+mkdir -p src/tests
+for f in src/neuf_tests.rs src/essais.rs src/tests/neuf.rs; do printf 'fs::write(a, b);\n' > "$f"; done; cas "fichiers d'essai" non
+module='#[cfg(test)]\n#[allow(unused)]\nmod tests {\n    fn un() {\n        fs::write(a, b);\n    }\n}\n'
+printf "fn garder() {}\n\n$module" > src/neuf.rs; cas "module d'essai" non
+printf "fn garder() {}\n\n$module\nfn apres() {\n    fs::write(a, b);\n}\n" > src/neuf.rs; cas "après un module d'essai" oui
+printf '#[cfg(not(test))]\nmod vrai {\n    fn un() { fs::write(a, b); }\n}\n#[cfg(test)]\nmod ailleurs;\nfn un() {}\n' > src/neuf.rs; cas "module hors des essais" oui
+for i in 1 2 3 4 5; do printf 'fs::write(%s);\n' $i; done > src/neuf.rs; cas "cinq lignes" oui
+compare HEAD~1 HEAD | grep -qF '5 ligne(s) ajoutée(s) : ligne 1 `fs::write(1);` ; ligne 2 `fs::write(2);` ; ligne 3 `fs::write(3);` ; …' || { echo "ÉCHEC : trois lignes sur cinq attendues"; compare HEAD~1 HEAD; exit 1; }
+git reset -q --hard "$depart"
+
+# Une liste absente, sans règle ou au motif invalide : le script s'arrête, et ne dit pas « rien ».
+printf '# Rien.\n[Vide]\n' > vide.txt
+printf '[Faux]\nsrc/*.rs + fs::(write\n' > faux.txt
+for l in absente.txt vide.txt faux.txt; do
+  code=0; sortie=$(LISTE=$l "$SCRIPT" v1.0.0 HEAD 2> /dev/null) || code=$?
+  [ "$code" = 2 ] && [ -z "$sortie" ] || { echo "ÉCHEC ($l) : code 2 sans réponse attendu, reçu $code « $sortie »"; exit 1; }
+done
+rm vide.txt faux.txt
 
 # Dans un workflow : la réponse va aussi dans $GITHUB_OUTPUT.
 GITHUB_OUTPUT=$D/sortie.txt LISTE=liste.txt "$SCRIPT" v1.0.0 HEAD > /dev/null
