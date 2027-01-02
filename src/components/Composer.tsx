@@ -27,9 +27,9 @@ import { commandOptions, commandQuery, commandText, type Command } from "../lib/
 import { emoticonBefore } from "../lib/emoticones";
 import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
-import { channelQuery, distinctLabel, distinctPerson, mentionQuery, type MentionRef } from "../lib/mentions";
+import { channelQuery, distinctLabel, distinctPerson, mentionQuery, mentionRanges, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
-import { insertion, inFence, richPaste } from "../lib/richPaste";
+import { insertion, inFence, linkPaste, richPaste } from "../lib/richPaste";
 import {
   announce,
   askSendLater,
@@ -360,6 +360,19 @@ export function Composer({
     if (!rich) return false;
     retype(el, from, to, insertion(rich, before.slice(0, from), before.slice(to)));
     richPasted.current = text ? { before, after: el.value, from, to, text } : null;
+    if (live && !editing) noteTyping(live, el.value);
+    return true;
+  };
+
+  /** Une adresse collée sur un texte choisi en fait un lien (#2005). Une annulation rend le texte. */
+  const pasteLink = (el: HTMLTextAreaElement, text: string) => {
+    const { selectionStart: from, selectionEnd: to, value: before } = el;
+    // Une mention choisie porte déjà son lien.
+    if (from === to || mentionRanges(before, mentionRefs).some(([start, end]) => start < to && from < end)) return false;
+    const link = linkPaste(text, before.slice(0, from), before.slice(from, to), before.slice(to));
+    if (!link) return false;
+    retype(el, from, to, link);
+    richPasted.current = null;
     if (live && !editing) noteTyping(live, el.value);
     return true;
   };
@@ -956,7 +969,7 @@ export function Composer({
             const pasted = cells ? [] : [...data.files];
             if (!pasted.length) {
               // ⌘⇧V, Ctrl Maj V : le texte brut, que le navigateur colle lui-même.
-              if (html && !bare && pasteRich(e.currentTarget, html, text)) e.preventDefault();
+              if (!bare && (pasteLink(e.currentTarget, text) || (html && pasteRich(e.currentTarget, html, text)))) e.preventDefault();
               return;
             }
             if (!canAttach) return;

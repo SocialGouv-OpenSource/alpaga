@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 
-const LINKS = ".md a[href]:not(.pill), .head a[href]";
+const LINKS = ".md a[href]:not(.pill), .head a[href]:not(.pill)";
 
 export function LinkStatus() {
   const [shown, setShown] = useState<{ href: string; right: boolean } | null>(null);

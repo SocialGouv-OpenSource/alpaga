@@ -18,7 +18,7 @@ import {
   inTeam,
   isDirect,
   isExternal,
-  logout,
+  askLogout,
   moveSection,
   moveTeam,
   placeTeam,
@@ -406,7 +406,7 @@ function UserMenu() {
             className="menu-item"
             onClick={() => {
               setOpen(false);
-              void logout();
+              askLogout();
             }}
           >
             <IconLogout />

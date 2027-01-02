@@ -543,10 +543,10 @@ html.mobile .msg-state.failed .btn-link {
   list-style-type: "";
 }
 .md-task-box {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  position: relative;
+  display: inline-block;
   box-sizing: border-box;
+  overflow: hidden;
   width: 14px;
   height: 14px;
   margin-right: 6px;
@@ -554,6 +554,16 @@ html.mobile .msg-state.failed .btn-link {
   border-radius: 3px;
   color: var(--text);
   vertical-align: -2px;
+}
+.md-task-mark {
+  color: transparent;
+  font-size: 1px;
+  white-space: pre;
+}
+.md-task-box > svg {
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 .md ul > .md-task > .md-task-box,
 .md ul > .md-task > p > .md-task-box {
@@ -653,6 +663,9 @@ html.mobile .msg-state.failed .btn-link {
   border-radius: 7px;
   background: var(--code);
   opacity: 0;
+  /* « Copier » n'entre pas dans un message sélectionné à la main. */
+  -webkit-user-select: none;
+  user-select: none;
 }
 /* Tableau : en bas, hors de la barre d’actions, qui couvre le haut d’un message à la suite. */
 .md-table-block > .md-tools {

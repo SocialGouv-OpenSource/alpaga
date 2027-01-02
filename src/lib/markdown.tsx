@@ -21,7 +21,7 @@ import { errorText, trimEndOf, withoutOrganisation } from "./format";
 import type { CodeToken } from "./highlight";
 import { openExternal, textShowsDestination } from "./links";
 import { isPermalinkTo, parsePermalink, type Permalink } from "./permalinks";
-import { avatarSrc, channelTitle, notify, openPermalink, personName, useStore } from "./store";
+import { avatarSrc, channelTitle, getState, notify, openPermalink, personName, useStore, type State } from "./store";
 import { tableForClipboard } from "./tableCopy";
 
 /** Nœud de l'arbre : du texte, ou une balise connue. */
@@ -776,6 +776,13 @@ function colors(attrs: Record<string, string>): CSSProperties | undefined {
   return attrs.color || attrs.bg ? { color: attrs.color, backgroundColor: attrs.bg } : undefined;
 }
 
+/** Ce qu'Alpaga sait d'une personne ou d'un canal cité ; `null` : canal dont on n'est pas membre. */
+function pillName(s: State, kind: "room" | "user", id: string): string | null {
+  if (kind === "user") return personName(s, id);
+  const known = [...s.channels, ...s.replaced].find((c) => isPermalinkTo(c, { kind, id }));
+  return known ? channelTitle(known) : null;
+}
+
 /**
  * Personne ou canal Tchap cité : un clic ouvre la conversation dans Alpaga
  * (un canal dont on n'est pas membre s'ouvre dans Tchap, dans le navigateur).
@@ -797,11 +804,7 @@ function Pill({
   bare: boolean;
   children: ReactNode;
 }) {
-  const label = useStore((s) => {
-    if (kind === "user") return personName(s, id);
-    const known = [...s.channels, ...s.replaced].find((c) => isPermalinkTo(c, { kind, id }));
-    return known ? channelTitle(known) : null;
-  });
+  const label = useStore((s) => pillName(s, kind, id));
   const open = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
     openPermalink(parsePermalink(href) ?? { kind, id }, href);
@@ -947,7 +950,9 @@ function CodeBlock({ lang, text, children }: { lang?: string; text: string; chil
 /** Tableau (#2011) : « Copier », comme pour le code, le rend prêt à coller dans un tableur. */
 function TableBlock({ nodes, children }: { nodes: RichNode[]; children: ReactNode }) {
   const copy = () => {
-    const { html, text } = tableForClipboard(nodes);
+    const { html, text } = tableForClipboard(nodes, ({ attrs }) =>
+      pillName(getState(), attrs?.kind === "room" ? "room" : "user", attrs?.id ?? ""),
+    );
     // Sans le HTML, le texte à tabulations suffit à un tableur.
     return copyRich(html, text, null).catch(() => copyText(text));
   };
@@ -1090,6 +1095,8 @@ function render(nodes: RichNode[], key: string, hl: RegExp | null = null): React
         // Un état, pas une commande : la case ne se coche pas, l'auteur modifie son message.
         return (
           <span key={k} className="md-task-box" role="img" aria-label={a.done ? "Fait" : "À faire"} title={a.done ? "Fait" : "À faire"}>
+            {/* Invisible : une liste sélectionnée à la main garde l'état de ses tâches. */}
+            <span className="md-task-mark">{a.done ? "[x] " : "[ ] "}</span>
             {a.done && <IconCheck size={12} />}
           </span>
         );
