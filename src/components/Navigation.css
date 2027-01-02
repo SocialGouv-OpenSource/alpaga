@@ -36,6 +36,32 @@
     0 0 0 2px var(--rail),
     0 0 0 4px var(--rail-ring);
 }
+/* Équipe glissée (#1816) : un trait, dans l'espace entre deux équipes, dit où elle ira. */
+.rail-slot {
+  position: relative;
+  /* Jusqu'à mi-chemin de ses voisines : entre deux équipes, on dépose aussi. */
+  margin: -7px 0;
+  padding: 7px 0;
+}
+.rail-slot.dragging .rail-team {
+  opacity: 0.5;
+}
+.rail-slot.drop-before::before,
+.rail-slot.drop-after::after {
+  content: "";
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rail-ring);
+}
+.rail-slot.drop-before::before {
+  top: -2px;
+}
+.rail-slot.drop-after::after {
+  bottom: -2px;
+}
 .rail-dot {
   position: absolute;
   top: -4px;

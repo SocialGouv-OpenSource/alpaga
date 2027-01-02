@@ -1010,6 +1010,12 @@ export const byRecency = (a: Channel, b: Channel) => a.order - b.order;
 export const hasDraft = (s: State, roomId: string) => Boolean(s.drafts[tlKey(roomId, null)]?.trim());
 export const isDirect = (c: Channel) => c.kind === "dm" || c.kind === "group";
 
+/** Les équipes dans cet ordre (#1816) ; une équipe que l’ordre ne cite pas vient après, à sa place. */
+export function teamsIn(order: string[], teams: Team[]): Team[] {
+  const at = (t: Team) => (order.includes(t.id) ? order.indexOf(t.id) : order.length);
+  return [...teams].sort((a, b) => at(a) - at(b));
+}
+
 /** Colonne des équipes : l’espace par défaut (salons rangés dans aucun espace) en tête. */
 export function railTeams(teams: Team[], channels: Channel[]): RailTeam[] {
   const list: RailTeam[] = teams.map((t) => ({ id: t.id, name: t.name, avatar: t.avatar, memberCount: t.memberCount }));
@@ -1861,6 +1867,7 @@ function forgetAccount() {
   pendingTeam = null;
   pendingPlaces.clear();
   pendingLayout = null;
+  pendingTeams = null;
   openInEngine.clear();
   underway = new Map();
   givenBack.clear();
@@ -5917,6 +5924,7 @@ const pendingNotify = new Map<string, { mode: NotifyMode | null; token: object }
 const pendingHidden = new Map<string, { hidden: boolean; token: object }>();
 const pendingRoomMention = new Map<string, { ignored: boolean; token: object }>();
 let pendingLayout: { sections: Section[]; sectionOrder: string[]; token: object } | null = null;
+let pendingTeams: { order: string[]; token: object } | null = null;
 const SETTLE_MS = 1500;
 
 function withPending(update: RoomsUpdate): Partial<State> {
@@ -5935,7 +5943,7 @@ function withPending(update: RoomsUpdate): Partial<State> {
         })
       : update.channels;
   return {
-    teams: update.teams,
+    teams: pendingTeams ? teamsIn(pendingTeams.order, update.teams) : update.teams,
     teamInvites: update.teamInvites ?? [],
     replaced: update.replaced ?? [],
     channels,
@@ -6236,6 +6244,44 @@ export async function moveSection(id: string, shown: string[], step: -1 | 1) {
   order.splice(step < 0 ? at : at + 1, 0, id);
   const failure = await changeLayout(state.sections, order, () => backend.setSectionOrder(order));
   if (failure) notify(`Déplacement impossible : ${failure}`);
+}
+
+/**
+ * Met une équipe avant une autre dans la colonne de gauche (#1816), ou à la fin (`before` nul).
+ * Le choix est gardé dans le compte : il vaut sur tous ses appareils, et dans Tchap web.
+ */
+export async function placeTeam(id: string, before: string | null) {
+  const ids = state.teams.map((t) => t.id);
+  const order = ids.filter((x) => x !== id);
+  const at = before === null ? order.length : order.indexOf(before);
+  if (!ids.includes(id) || at < 0) return;
+  order.splice(at, 0, id);
+  if (order.every((x, i) => x === ids[i])) return;
+  const token = {};
+  pendingTeams = { order, token };
+  setState((s) => ({ teams: teamsIn(order, s.teams) }));
+  announce(`${state.teams[at].name}, équipe ${at + 1} sur ${order.length}`);
+  const release = () => {
+    if (pendingTeams?.token === token) pendingTeams = null;
+  };
+  try {
+    await backend.setTeamOrder(order);
+    window.setTimeout(release, SETTLE_MS);
+  } catch (e) {
+    // Un autre déplacement est parti depuis : c’est lui qui dira ce qu’il en est.
+    if (pendingTeams?.token !== token) return;
+    release();
+    await resyncRooms();
+    notify(`Déplacement impossible : ${errorText(e)}`);
+  }
+}
+
+/** Monte ou descend une équipe d’un cran. */
+export function moveTeam(id: string, step: -1 | 1) {
+  const ids = state.teams.map((t) => t.id);
+  const at = ids.indexOf(id);
+  if (at < 0 || at + step < 0 || at + step >= ids.length) return;
+  void placeTeam(id, ids[step < 0 ? at - 1 : at + 2] ?? null);
 }
 
 // ------------------------------------------------- conversations directes
