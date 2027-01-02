@@ -72,8 +72,9 @@ jobs:
           ALPAGA_RUST_DEJA_COMPILE: "1"
         run: |
           ./gradlew --stop
-          rm -rf ~/.gradle/caches .gradle build app/build buildSrc/build
-          git diff --quiet -- gradle/verification-metadata.xml || true
+          rm -rf .gradle build app/build buildSrc/build
+          # Un dossier neuf plutôt qu'effacer l'ancien, où le démon écrivait encore.
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-neuf"
           ./gradlew :app:assembleUniversalDebug :app:assembleUniversalRelease -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64
       - name: Une empreinte faussée doit tout arrêter
         working-directory: src-tauri/gen/android
@@ -87,5 +88,6 @@ jobs:
           s=s[:j]+('0' if s[j]!='0' else '1')+s[j+1:]; open(p,'w').write(s)
           PY
           rm -rf .gradle build app/build buildSrc/build
+          export GRADLE_USER_HOME="$RUNNER_TEMP/gradle-faux"
           if ./gradlew :app:assembleUniversalDebug -PabiList=arm64-v8a -ParchList=arm64 -PtargetList=aarch64 > sortie.txt 2>&1; then echo "::error::accepté"; exit 1; fi
           grep -i -A6 "verification failed" sortie.txt
