@@ -139,6 +139,15 @@ export function focusComposer() {
 }
 
 /**
+ * Choisir un fichier à joindre (#2008), pour la zone de saisie qui a le focus, sinon celle du
+ * canal. Rien si elle n’en prend pas : un message qu’on modifie.
+ */
+export function pickFilesForComposer() {
+  const composer = document.activeElement?.closest(".composer") ?? document.querySelector("main .composer[data-draft]");
+  composer?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
+}
+
+/**
  * Zone de saisie du panneau de droite, dès qu'elle s'affiche (une seconde au plus) : la
  * réponse au dernier message (Maj+↑, #740) s'écrit tout de suite, comme dans Mattermost.
  */
