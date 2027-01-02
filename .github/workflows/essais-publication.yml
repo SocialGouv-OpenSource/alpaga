@@ -12,11 +12,14 @@ on:
       - outils/assembler-latest-json*
       - outils/verifier-latest-json.sh
       - outils/retirer-version*
+      - outils/commit-de-version*
       - outils/version-precedente.sh
       - outils/version-du-profil*
       - outils/veille-mac*
       - .github/workflows/checks.yml # les jobs et les étapes que la veille nomme
       - outils/choix-mac.essai.sh
+      - outils/brouillon.essai.sh
+      - outils/arret-file.essai.sh
       - .github/workflows/build.yml # le choix de la machine du Mac
       - .github/workflows/tui.yml
       - .github/workflows/tui-version.yml
@@ -76,9 +79,17 @@ jobs:
       - name: Installer minisign
         run: outils/apt-installer.sh minisign
 
+      # Lu dans checks.yml, avec un faux gh : rien n'est annulé. Ne sert, lui aussi, que dans la file.
+      - name: Arrêt de la file au premier échec
+        run: outils/arret-file.essai.sh
+
       # Rien à voir avec la publication, mais comme elle, il ne sert que hors des PR : dans la file.
       - name: Veille du Mac de l'utilisateur, cas fabriqués
         run: outils/veille-mac.essai.sh
+
+      # Ce que « Vérifications » lance sur un brouillon : lu dans les workflows.
+      - name: Brouillons, cas fabriqués
+        run: outils/brouillon.essai.sh
 
       # La version de Rust : exacte, et installée par .github/actions/rust seulement.
       - name: Version de Rust
@@ -90,6 +101,10 @@ jobs:
       # Lu dans les workflows : la file seule sur ce Mac, une version sur des machines neuves.
       - name: Choix de la machine du Mac et versions sans cache
         run: outils/choix-mac.essai.sh
+
+      # Dans un petit dépôt fabriqué : des poussées de plusieurs commits (version.yml, #1833).
+      - name: Commit de version, cas fabriqués
+        run: outils/commit-de-version.essai.sh
 
       # Dans un petit dépôt fabriqué, avec un faux gh.
       - name: Version du profil relu, cas fabriqués

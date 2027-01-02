@@ -2,12 +2,13 @@
 // Même moteur et même magasin que le bureau ; les fenêtres (inviter, paramètres,
 // compte…) sont celles du bureau, affichées en plein écran.
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Announcer } from "../components/Announcer";
 import { Modals } from "../components/Dialogs";
 import { IconAt, IconSearch, IconThreads, IconUser } from "../components/icons";
 import { AppProtection, Protection } from "../components/Protection";
 import { panelKey, panelTitle, RightPanel } from "../components/RightPanel";
+import { useThreads } from "../components/useThreads";
 import { RescueScreen } from "../components/Rescue";
 import { LoginScreen, RecoveryDialog, RecoveryScreen, WaitingBrowser } from "../components/Welcome";
 import { pageTitle, sessionScreen } from "../lib/a11y";
@@ -24,10 +25,11 @@ import {
   closeModal,
   closeRhs,
   getState,
-  knownThreads,
   markCurrentRead,
   setAutoOpen,
   setState,
+  teamsWithUnreadThreads,
+  unreadThreadCount,
   useStore,
   type State,
 } from "../lib/store";
@@ -323,28 +325,24 @@ function Toast() {
 function TabBar({ covered }: { covered: boolean }) {
   const tab = useNav((n) => n.tab);
   const channels = useStore((s) => s.channels);
-  const timelines = useStore((s) => s.timelines);
-  const participated = useStore((s) => s.participated);
-  const threadsRead = useStore((s) => s.threadsRead);
-  const threadsFilter = useStore((s) => s.threadsFilter);
   const unverified = useStore((s) => s.mode === "tauri" && s.session.kind === "ready" && !s.session.verified);
   // Une invitation à une équipe (#1080) attend dans cet onglet, comme celle à un canal.
   const teamInvites = useStore((s) => s.teamInvites.length);
   const unreadChats = channels.filter((c) => (c.unread || c.invited) && !c.lowPriority).length + teamInvites;
   const mentions = channels.reduce((n, c) => n + c.mentions, 0);
-  const freshThreads = useMemo(
-    () => knownThreads(getState()).filter((t) => t.fresh).length,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [timelines, channels, participated, threadsRead, threadsFilter],
-  );
+  const freshThreads = useThreads(unreadThreadCount);
+  // Un de « Mes fils » attend dans une autre équipe : l’onglet « Fils » ne le montre pas, et c’est
+  // d’ici qu’on ouvre le tiroir des équipes (#1643).
+  const elsewhere = useThreads(teamsWithUnreadThreads);
+  const waiting = unreadChats > 0 || elsewhere.size > 0;
   // `spoken` : ce que disent la pastille ou le point, pour les lecteurs d’écran.
   const items: { id: Tab; label: string; icon: ReactNode; badge?: number; dot?: boolean; spoken?: string }[] = [
     {
       id: "home",
       label: "Canaux",
       icon: <IconChats />,
-      dot: unreadChats > 0,
-      spoken: unreadChats > 0 ? "messages non lus" : undefined,
+      dot: waiting,
+      spoken: waiting ? "messages non lus" : undefined,
     },
     {
       id: "threads",

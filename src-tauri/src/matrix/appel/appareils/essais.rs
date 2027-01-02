@@ -116,15 +116,16 @@ async fn une_cle_de_notre_appareil_est_ecartee() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn une_cle_d_un_appareil_non_signe_est_ecartee() {
     let (_server, _bench, room) = call_room().await;
-    for level in [
-        VerificationLevel::UnsignedDevice,
-        VerificationLevel::None(DeviceLinkProblem::MissingDevice),
-        VerificationLevel::None(DeviceLinkProblem::InsecureSource),
-        VerificationLevel::MismatchedSender,
+    // Les deux premiers niveaux font relire l'appareil, que ce serveur ne montre pas.
+    for (level, expected) in [
+        (VerificationLevel::UnsignedDevice, Discarded::Unread),
+        (VerificationLevel::None(DeviceLinkProblem::MissingDevice), Discarded::Unread),
+        (VerificationLevel::None(DeviceLinkProblem::InsecureSource), Discarded::Unsigned),
+        (VerificationLevel::MismatchedSender, Discarded::Unsigned),
     ] {
         let encryption = from(OTHER, "AUTRE", VerificationState::Unverified(level));
         let verdict = judge(&room, OTHER, content("AUTRE", ROOM), Some(encryption)).await;
-        assert_eq!(verdict, Err(Discarded::Unsigned));
+        assert_eq!(verdict, Err(expected));
     }
 }
 
@@ -298,6 +299,27 @@ async fn la_cle_ne_va_qu_aux_appareils_signes_par_leur_proprietaire() {
     assert_eq!(nobody, serde_json::json!({}));
 }
 
+/// Un compte resté sans réponse n'est pas redemandé : la file n'attend qu'une fois.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn un_destinataire_sans_reponse_n_est_demande_qu_une_fois() {
+    let server = mock_server().await;
+    let bench = banc::signed_session(&server).await;
+    sync(&bench, &server, banc::room(vec![])).await;
+    let room = bench.service.client().await.unwrap().get_room(room_id!("!salon:localhost")).unwrap();
+    Mock::given(path_regex("/keys/query$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})).set_delay(READ * 3))
+        .with_priority(1)
+        .mount(server.server())
+        .await;
+    let mut messages = serde_json::json!({ "@inconnu:localhost": { "X": {} } });
+    let mut devices = Devices::new(room);
+    assert!(!devices.recipients(&mut messages).await);
+    let requests = server.server().received_requests().await.unwrap();
+    let asked = requests.iter().filter(|request| String::from_utf8_lossy(&request.body).contains("@inconnu:localhost"));
+    assert_eq!(asked.count(), 1);
+    assert_eq!(devices.unread(), BTreeMap::from([("@inconnu:localhost".to_owned(), vec!["X".to_owned()])]));
+}
+
 /// Une relecture ratée ne vaut pas « déjà relu » : la clé suivante du même appareil la
 /// retente, et passe. Ratée : coupée à la limite, que l'appareil soit inconnu ici ou connu
 /// sans sa signature, ou répondue sans l'appareil.
@@ -339,7 +361,7 @@ async fn une_relecture_ratee_se_retente_a_la_cle_suivante() {
 
         let data = given("@signe:localhost", &content);
         let since = std::time::Instant::now();
-        assert_eq!(inbox.admit(&data).await, Err(Discarded::Unsigned), "{case}");
+        assert_eq!(inbox.admit(&data).await, Err(Discarded::Unread), "{case}");
         assert!(since.elapsed() < Duration::from_secs(4), "{case}\u{a0}: {:?}", since.elapsed());
         assert_eq!(inbox.admit(&data).await, Ok(()), "{case}");
     }
@@ -369,7 +391,7 @@ async fn les_relectures_des_cles_en_attente_ne_s_ajoutent_pas() {
     let since = std::time::Instant::now();
     inbox.read_ahead(data.iter()).await;
     for key in &data {
-        assert_eq!(inbox.admit(key).await, Err(Discarded::Unsigned));
+        assert_eq!(inbox.admit(key).await, Err(Discarded::Unread));
     }
     assert!(since.elapsed() < READ * 2, "{:?}", since.elapsed());
 }
@@ -390,6 +412,17 @@ async fn un_appareil_relu_doit_avoir_la_cle_du_message() {
         encryption.algorithm_info = AlgorithmInfo::OlmV1Curve25519AesSha2 { curve25519_public_key_base64: key };
         let verdict = judge(&room, "@signe:localhost", content("SIGNE", ROOM), Some(encryption)).await;
         assert_eq!(verdict, expected);
+    }
+}
+
+/// Une clé ne vient que d'un membre du salon, même d'un appareil déjà connu.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_cle_ne_vient_que_d_un_membre_du_salon() {
+    let (_server, _bench, room) = call_room().await;
+    for state in [SIGNED, VerificationState::Verified] {
+        let encryption = from("@dehors:localhost", "DEHORS", state);
+        let verdict = judge(&room, "@dehors:localhost", content("DEHORS", ROOM), Some(encryption)).await;
+        assert_eq!(verdict, Err(Discarded::Stranger));
     }
 }
 
@@ -430,7 +463,7 @@ async fn une_identite_changee_ne_recoit_pas_la_cle() {
         .mount(server.server())
         .await;
     let bench = banc::signed_session(&server).await;
-    sync(&bench, &server, banc::room(vec![])).await;
+    sync(&bench, &server, room_with(&["@signe:localhost"])).await;
     let other = peer(&server, "@signe:localhost", "SIGNE", true).await;
     let alpaga = bench.service.client().await.unwrap();
     let room = alpaga.get_room(room_id!("!salon:localhost")).unwrap();

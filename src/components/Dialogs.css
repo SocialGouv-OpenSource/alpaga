@@ -94,6 +94,39 @@
   padding-bottom: 20px;
 }
 
+/* « Me prévenir seulement à ces heures » (#1813), sous sa case. */
+.notify-hours {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 40px;
+}
+.notify-hours fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.notify-hours fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.notify-hours .field-hint {
+  margin: 0;
+}
+.notify-hours-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.notify-hours-range .field {
+  width: auto;
+}
+
 /* Diagnostic des notifications push (#681) : replié, sous la mise à jour. */
 .about-pushers {
   align-self: stretch;
@@ -323,6 +356,38 @@ html:not(.mobile) .switch-dest > .switch-team {
   max-height: 400px;
   overflow-y: auto;
   border-top: 1px solid var(--line-soft);
+}
+/* Le nom du canal et ses boutons restent à l’écran sous la liste (#1777). */
+.browse-list.short {
+  max-height: 200px;
+}
+.group-form {
+  padding-top: 14px;
+}
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.picked li {
+  max-width: 100%;
+}
+.picked button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--chip);
+  color: var(--text);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 .browse-row {
   display: flex;

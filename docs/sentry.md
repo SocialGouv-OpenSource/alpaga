@@ -62,6 +62,25 @@ Une liste fermée : le type de l'erreur, sa place dans notre code, la version d'
 
 Tout le reste est une anomalie, même s'il paraît anodin : un message d'erreur libre, un nom de fichier ou un dossier du poste, une adresse web, un identifiant. Voir « Une donnée personnelle est arrivée ».
 
+## Au téléphone
+
+Le moteur est le même que sur ordinateur : une panique écrit son rapport dans le dossier de données de l'app, et il part au lancement suivant. Une app endormie que le système ferme n'est pas un plantage : rien n'est relevé.
+
+| Ce qui s'arrête | iPhone | Android |
+| --- | --- | --- |
+| Le moteur (panique) | relevé | relevé |
+| La page | iOS ne dit pas pourquoi : la page se recharge, rien n'est relevé | relevée si elle a planté (`webviewCrash`), pas si la mémoire manquait |
+| Le code natif (Swift, Kotlin) | non relevé | non relevé |
+
+**Pour le code natif, aucune bibliothèque n'est ajoutée.** Le système en dit déjà une partie :
+
+- **iPhone** : Apple donne à l'équipe les plantages des testeurs de TestFlight, et de ceux qui acceptent de les partager avec les développeurs. `MetricKit`, fourni par iOS, les rendrait aussi à l'app au lancement suivant.
+- **Android** : à partir d'Android 11, `ApplicationExitInfo` dit à l'app pourquoi elle s'est arrêtée la fois d'avant : plantage, app figée ou manque de mémoire. L'APK ne vient pas du Play Store : sa console ne montre rien.
+
+Il manquerait donc, sur les deux, de lire cette raison au lancement et d'en faire un code, sans la pile. Notre code natif est court : à faire si des agents voient l'app se fermer sans qu'aucun rapport n'arrive.
+
+**Avant d'allumer l'envoi sur iPhone** : l'app n'a pas encore de déclaration de confidentialité (`PrivacyInfo.xcprivacy`). Il en faudra une, qui déclare des données de plantage, non liées à la personne et sans suivi, et la même réponse dans App Store Connect.
+
 ## Réglages du serveur
 
 Le tri se fait dans le moteur, avant l'envoi. Le serveur n'est qu'un second filet. Les quatre projets ont les mêmes réglages :
@@ -89,6 +108,8 @@ La durée est d'un jour, pas d'une heure : un rapport porte l'heure de l'erreur,
 Pour une même erreur, un message toutes les trois heures au plus. Les trois cas ont été éprouvés le 30/12/2026 dans `alpaga-essai`.
 
 **Une erreur, c'est un type, un fichier et une ligne.** Le moteur le demande au serveur (`fingerprint`) : deux plantages d'un même fichier à deux lignes différentes font deux erreurs, et le second déclenche l'alerte « nouvelle ». En retour, un plantage déjà connu dont la ligne a bougé d'une version à l'autre arrive comme une erreur nouvelle : avant de créer un ticket, chercher le même type et le même fichier. De même pour une erreur de la page, dont le nom de fichier change à chaque construction.
+
+**Une erreur de la page** (`page.render.…`, `page.error.…`, `page.rejection.…`) se distingue aussi par sa colonne, car le code livré tient sur quelques lignes. Un refus attendu (pas de réseau, droit manquant, micro refusé) n'en est pas une : il ne part pas.
 
 ## Retrouver une erreur de la page dans le code
 

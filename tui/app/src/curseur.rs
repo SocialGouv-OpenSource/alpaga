@@ -1,6 +1,6 @@
 //! La saisie d'un message et son curseur (#1763). Les déplacements et les
 //! corrections vont par signe entier : une lettre accentuée, un emoji composé ou
-//! un drapeau comptent pour un. Alt+Entrée et Ctrl+J passent à la ligne (#1766).
+//! un drapeau comptent pour un. Ctrl+J et Alt+Entrée passent à la ligne (#1766).
 
 use std::ops::Range;
 
@@ -26,13 +26,22 @@ fn signes(texte: &str) -> Vec<Range<usize>> {
     places
 }
 
-/// Un signe du texte : sa place en octets, et ses colonnes. Un retour à la ligne
-/// n'en prend pas.
+/// Une tabulation à l'écran. Le texte, lui, la garde.
+const TABULATION: &str = "    ";
+
+/// Un signe du texte : sa place en octets, ce que l'écran en montre, et ses
+/// colonnes.
 type Signe<'a> = (usize, &'a str, usize);
 
 fn mesurer(texte: &str) -> Vec<Signe<'_>> {
     let mesure = |place: Range<usize>| {
-        let signe = &texte[place.clone()];
+        // ratatui n'affiche aucun caractère de contrôle, mais lui compte une colonne (#1836).
+        let signe = match &texte[place.clone()] {
+            "\t" => TABULATION,
+            "\n" => return (place.start, "\n", 0),
+            controle if controle.chars().all(char::is_control) => "",
+            signe => signe,
+        };
         (place.start, signe, Span::raw(signe).width())
     };
     signes(texte).into_iter().map(mesure).collect()
@@ -55,7 +64,7 @@ fn couper(signes: &[Signe], largeur: usize) -> Vec<Range<usize>> {
             (debut, colonne) = (coupe, signes[coupe..i].iter().map(|(.., l)| l).sum());
         }
         colonne += large;
-        if *signe == " " {
+        if signe.ends_with(' ') {
             espace = Some(i + 1);
         }
     }
@@ -120,7 +129,8 @@ impl Appli {
         self.placer_le_curseur(debut);
     }
 
-    /// Alt+Entrée et Ctrl+J, et Maj+Entrée dans les rares terminaux qui la
+    /// Ctrl+J, partout. Alt+Entrée, sauf dans le Terminal du Mac sans réglage, où
+    /// elle vaut Entrée (#1835) ; Maj+Entrée dans les rares terminaux qui la
     /// distinguent d'Entrée.
     pub(crate) fn touche_a_la_ligne(&mut self, cle: KeyEvent, ctrl: bool) -> bool {
         let oui = match cle.code {
@@ -453,5 +463,29 @@ mod tests {
             touche(&mut appli, KeyCode::Up);
         }
         assert_eq!(lignes(&appli), ["01", "02", "03", "04", "05", "06", "07"]);
+    }
+
+    /// Du code collé garde son retrait à l'écran, avec le curseur à sa place ; un
+    /// caractère de contrôle ne décale rien. Le texte envoyé n'y change rien (#1836).
+    #[test]
+    fn tabulation_collee() {
+        let mut appli = ouverte();
+        let code = "si vrai\n\t\tfin\u{7}";
+        appli.coller(code);
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| crate::vue::dessiner(frame, &appli)).unwrap();
+        let curseur = terminal.get_cursor_position().unwrap();
+        let ecran = terminal.backend().buffer();
+        let avant: String = (curseur.x - 12..=curseur.x).map(|x| ecran[(x, curseur.y)].symbol()).collect();
+        assert_eq!(avant, "│        fin ", "huit colonnes de retrait, et le curseur juste après « fin »");
+
+        // ← passe la cloche, le mot, puis une tabulation à la fois.
+        for _ in 0..5 {
+            appli.touche(KeyCode::Left.into());
+        }
+        assert_eq!(saisie(code, appli.curseur(), 40, 5).colonne, 4);
+        let Some(Action::Envoyer { texte, .. }) = appli.touche(KeyCode::Enter.into()) else { panic!("envoi attendu") };
+        assert_eq!(texte, code);
     }
 }

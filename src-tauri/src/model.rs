@@ -118,10 +118,20 @@ pub struct NewChannel {
     pub team_id: Option<String>,
     pub name: String,
     pub topic: String,
-    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation.
+    /// `team` : ouvert aux membres de l'équipe ; `invite` : sur invitation ; `forum` : ouvert à
+    /// tous les agents, non chiffré (#1750).
     pub access: String,
     /// Ouvert aux externes (règle Tchap `unrestricted`, définitive).
     pub external: bool,
+}
+
+/// Le canal qui vient d'être créé.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CreatedChannel {
+    pub id: String,
+    /// Faux : il existe, mais son équipe a refusé de le ranger (#1750). Ce n'est pas une erreur :
+    /// recommencer en créerait un second.
+    pub filed: bool,
 }
 
 /// Notifications d'un canal, au choix de la personne : les mêmes que dans
@@ -310,6 +320,11 @@ pub struct Message {
     /// Position partagée (`m.location`, #782) : absente sinon.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location: Option<Location>,
+    /// L'appareil qui a chiffré le message est à signaler (#1730) : `unsignedDevice` (son
+    /// propriétaire ne l'a pas vérifié), `unknownDevice` (inconnu ou supprimé) ou
+    /// `mismatchedSender` (il est à un autre compte que l'auteur). Absent sinon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_warning: Option<&'static str>,
 }
 
 /// Position partagée depuis Tchap ou Element (#782), lue dans son adresse

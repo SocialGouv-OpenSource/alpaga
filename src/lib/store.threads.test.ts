@@ -4,13 +4,18 @@
 // où la racine du fil peut manquer. Ici, un faux moteur envoie ces fenêtres au store.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Backend, BackendEvents, Channel, Message } from "./types";
+import type { Backend, BackendEvents, Channel, Message, ThreadFollow } from "./types";
 
 const ROOM = "!canal:exemple.org";
 
 /** Ce que le store a branché sur le faux moteur. */
 let events: BackendEvents | null = null;
 let channels: Channel[] = [];
+/** Salons demandés pour « Tous les fils ». */
+const demandes: string[][] = [];
+let panne = false;
+/** Choix de suivre un fil, tels que le moteur les garde (#1773). */
+let suivis: ThreadFollow[] = [];
 
 vi.mock("./demo", () => ({
   // Un moteur qui ne répond rien de lui-même : l'essai envoie ses événements à la main.
@@ -25,14 +30,42 @@ vi.mock("./demo", () => ({
         sessionState: async () => ({ kind: "ready", userId: "@moi:exemple.org", displayName: "Moi", avatar: null, verified: true }),
         roomsSnapshot: async () => ({ teams: [], channels, sections: [], sectionOrder: [] }),
         threadsParticipated: async () => ({ items: [], loading: false }),
+        threadsAll: async (roomIds: string[]) => {
+          demandes.push(roomIds);
+          if (panne) throw new Error("moteur absent");
+          return { items: [], loading: true, missing: [] };
+        },
+        threadFollows: async () => suivis,
+        threadFollow: async (roomId: string, rootId: string, followed: boolean) => {
+          if (panne) throw new Error("serveur absent");
+          suivis = [{ roomId, rootId, followed }, ...suivis.filter((f) => f.rootId !== rootId)];
+          return suivis;
+        },
         savedMessages: async () => [],
       } as Record<string, unknown>,
       { get: (target, name: string) => (name in target ? target[name] : async () => undefined) },
     ) as unknown as Backend,
 }));
 
-const { enterDemo, getState, hasOtherReplies, knownThreads, markCurrentRead, openChannel, setChannelUnread, setState, unreadIn, unreadThreadCount } =
-  await import("./store");
+const {
+  enterDemo,
+  followsThread,
+  followThread,
+  getState,
+  goToMessage,
+  hasOtherReplies,
+  knownThreads,
+  markCurrentRead,
+  openChannel,
+  searchAllThreads,
+  selectTeam,
+  setChannelUnread,
+  setState,
+  teamsWithUnreadThreads,
+  threadRoomsMissing,
+  unreadIn,
+  unreadThreadCount,
+} = await import("./store");
 
 const channel = (over: Partial<Channel> = {}): Channel => ({
   id: ROOM,
@@ -139,6 +172,80 @@ describe("fils connus par les canaux ouverts (#517)", () => {
     expect(shown("all")).toEqual([]);
   });
 
+  describe("un fil d'une autre équipe (#1643)", () => {
+    const [A, B] = ["!equipe-a:exemple.org", "!equipe-b:exemple.org"];
+    const LOIN = "!loin:exemple.org";
+    const team = (id: string, name: string) => ({ id, name, avatar: null, memberCount: 2, canAddChannels: true });
+    const root = message("$loin", 500, { own: true, thread: thread(1, 7_000) });
+
+    // L'équipe A est ouverte ; un fil lancé par soi a une réponse non lue dans l'équipe B.
+    beforeEach(async () => {
+      events!.rooms({
+        teams: [team(A, "A"), team(B, "B")],
+        channels: [channel({ teamIds: [A] }), channel({ id: LOIN, name: "loin", teamIds: [B], unreadThreads: ["$loin"] })],
+        sections: [],
+        sectionOrder: [],
+      });
+      events!.participatedThreads({ items: [{ roomId: LOIN, root, unread: true }], loading: false });
+      selectTeam(A);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ teamId: A, channelId: ROOM });
+      expect(shown("mine")).toEqual([]);
+      expect([...teamsWithUnreadThreads(getState())]).toEqual([B]);
+    });
+
+    it("la notification ouvre son canal et passe à son équipe : le fil y est, non lu", async () => {
+      events!.openRoom(LOIN);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ teamId: B, channelId: LOIN, view: "channel" });
+      expect(knownThreads(getState(), "mine")).toMatchObject([{ roomId: LOIN, fresh: true, root: { eventId: "$loin" } }]);
+      expect([...teamsWithUnreadThreads(getState())]).toEqual([]);
+    });
+
+    it("« Tous les fils » : ceux que le serveur donne pour l'équipe ouverte, sans ouvrir ses canaux (#1644)", async () => {
+      demandes.length = 0;
+      void searchAllThreads([ROOM]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(demandes).toEqual([[ROOM]]);
+      expect(getState().allThreadsLoading).toBe(true);
+
+      const items = [
+        { roomId: ROOM, root: others, unread: true },
+        { roomId: LOIN, root: message("$ailleurs", 600, { thread: thread(1, 8_000) }), unread: true },
+      ];
+      events!.allThreads({ items, loading: false, missing: [LOIN] });
+      expect(shown("all")).toEqual(["$racine-autre"]);
+      expect(shown("mine")).toEqual([]);
+      // Un fil où l'on n'a pas participé ne se dit pas non lu d'après cette liste.
+      expect(knownThreads(getState(), "all")[0]?.fresh).toBe(false);
+
+      // Ouvrir le canal n'ajoute rien.
+      loaded([others, ...recent]);
+      expect(shown("all")).toEqual(["$racine-autre"]);
+      // Le canal refusé n'est pas dans l'équipe ouverte : rien à en dire ici.
+      expect(threadRoomsMissing(getState(), "all")).toBe(0);
+      selectTeam(B);
+      expect(threadRoomsMissing(getState(), "all")).toBe(1);
+      expect(threadRoomsMissing(getState(), "mine")).toBe(0);
+    });
+
+    it("« Tous les fils » : la demande qui échoue dit que ses canaux manquent, pas qu'il n'y a aucun fil (#1644)", async () => {
+      panne = true;
+      void searchAllThreads([ROOM]);
+      expect(getState().allThreadsLoading).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      panne = false;
+      expect(getState().allThreadsLoading).toBe(false);
+      expect(threadRoomsMissing(getState(), "all")).toBe(1);
+    });
+
+    it("un résultat de recherche ouvre le fil lui-même, dans son équipe", async () => {
+      void goToMessage(LOIN, "$reponse", "$loin");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getState()).toMatchObject({ teamId: B, channelId: LOIN, rhs: { kind: "thread", roomId: LOIN, rootId: "$loin" } });
+    });
+  });
+
   // Le canal reste « lu » quand seul un fil attend (#502) : la pastille ne compte que « Mes fils »
   // (#515). Ce que la liste des canaux en dit : voir plus bas (#1740).
   it("une réponse dans un fil où l'on n'a pas participé n'entre pas dans la pastille de « Fils de discussion »", () => {
@@ -155,6 +262,29 @@ describe("fils connus par les canaux ouverts (#517)", () => {
 
     // Le même état pour un fil lancé par soi : la pastille compte.
     update(["$racine-autre", "$racine-moi"]);
+    expect(unreadThreadCount(getState())).toBe(1);
+  });
+
+  // L'heure d'une réponse est celle du serveur : sur un poste qui retarde, elle est à venir.
+  it("un fil lu l'est jusqu'à sa dernière réponse connue, même sur un poste qui retarde (#1928)", async () => {
+    const suite = Date.now() + 9 * 3_600_000;
+    const liste = (latestTs: number) =>
+      events?.participatedThreads({
+        items: [{ roomId: ROOM, root: { ...own, thread: thread(1, latestTs) }, unread: true }],
+        loading: false,
+        missing: [],
+      });
+    liste(suite);
+    expect(unreadThreadCount(getState())).toBe(1);
+
+    setState({ rhs: { kind: "thread", roomId: ROOM, rootId: "$racine-moi" } });
+    markCurrentRead();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(unreadThreadCount(getState())).toBe(0);
+
+    // Une réponse de plus : il est à lire de nouveau.
+    setState({ rhs: null });
+    liste(suite + 1);
     expect(unreadThreadCount(getState())).toBe(1);
   });
 });
@@ -180,6 +310,7 @@ describe("canal marqué pour les réponses d'un fil où l'on n'a pas participé 
 
   beforeEach(async () => {
     focus = true;
+    suivis = [];
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
     vi.stubGlobal("document", { hasFocus: () => focus });
@@ -224,6 +355,47 @@ describe("canal marqué pour les réponses d'un fil où l'on n'a pas participé 
     focus = true;
     markCurrentRead();
     expect(marque()).toBe(false);
+  });
+
+  it("fil suivi sans y écrire : dans « Mes fils » et sa pastille, sans marque ; plus suivi, il se tait (#1773)", async () => {
+    reponse(1_000);
+    expect(marque()).toBe(true);
+    expect(followsThread(getState(), AUTRE, FIL)).toBe(false);
+
+    await followThread(AUTRE, FIL, true);
+    expect(followsThread(getState(), AUTRE, FIL)).toBe(true);
+    expect(marque()).toBe(false);
+    // Le moteur trouve ensuite le fil, que le serveur ne rend pas avec ceux où l'on a participé.
+    const racine = message(FIL, 100, { thread: thread(2, 1_000) });
+    events?.participatedThreads({ items: [{ roomId: AUTRE, root: racine, unread: true }], loading: false });
+    expect(unreadThreadCount(getState())).toBe(1);
+
+    await followThread(AUTRE, FIL, false);
+    expect(unreadThreadCount(getState())).toBe(0);
+    expect(knownThreads(getState(), "mine")).toEqual([]);
+    reponse(2_000);
+    expect(marque()).toBe(false);
+
+    // Choisi de nouveau sur un autre appareil.
+    events?.threadFollows([{ roomId: AUTRE, rootId: FIL, followed: true }]);
+    expect(unreadThreadCount(getState())).toBe(1);
+  });
+
+  it("fil où l'on a écrit : suivi sans rien choisir ; le refus du serveur remet le choix d'avant (#1773)", async () => {
+    reponse(1_000);
+    const racine = message(FIL, 100, { own: true, thread: thread(2, 1_000) });
+    events?.participatedThreads({ items: [{ roomId: AUTRE, root: racine, unread: true }], loading: false });
+    expect(followsThread(getState(), AUTRE, FIL)).toBe(true);
+
+    expect(unreadThreadCount(getState())).toBe(1);
+    panne = true;
+    const choix = followThread(AUTRE, FIL, false);
+    expect(unreadThreadCount(getState())).toBe(0);
+    await choix;
+    await vi.advanceTimersByTimeAsync(0);
+    panne = false;
+    expect(getState().toast).toMatch(/^Votre choix n’a pas été enregistré/);
+    expect(unreadThreadCount(getState())).toBe(1);
   });
 
   it("« Marquer comme lu » l'efface, et « Tout marquer comme lu » compte le canal", async () => {

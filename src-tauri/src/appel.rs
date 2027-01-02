@@ -20,8 +20,9 @@
 //! Ce qui est propre à cette page est dans `appel/page.rs` et `matrix/appel/page.rs`.
 //! Le reste sert à tout écran qui parle l'« API des widgets » de Matrix.
 //!
-//! **Éteint** : l'onglet n'est pas au registre de la coque (`coque/registre.rs`),
-//! et aucune commande n'y mène. L'interface viendra avec sa propre PR.
+//! **Éteint par défaut** (ADR 0002) : sur Mac, l'onglet est au registre de la coque
+//! (`coque/registre.rs`), réservé. Sans sa clé dans le fichier du poste, ni case
+//! dans les réglages, ni onglet, et [`join`] refuse.
 
 #[cfg(test)]
 mod banc;
@@ -39,7 +40,7 @@ use matrix_sdk::{HttpError, Room, ruma, widget::WidgetDriverHandle};
 use page as ecran;
 use serde::Serialize;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{sync::mpsc, time::Instant};
 
 use crate::{
@@ -54,15 +55,30 @@ use crate::{
         MatrixService,
         appel::{
             CALL_MEMBER, CallNow, NO_CALL,
-            appareils::{Devices, Inbox},
+            appareils::{Devices, Discarded, Inbox},
             call_now, call_presence, own_member_key,
         },
     },
 };
 
-/// Rejoindre un appel n'existe que sur Mac : c'est le seul système où un appel a
-/// été essayé.
-pub const HERE: bool = cfg!(target_os = "macos");
+/// La première version de macOS où un appel a été vu en vrai. En dessous, comme hors du Mac, rien
+/// n'est proposé, et le bandeau mène à Tchap web. À abaisser quand une version plus ancienne aura
+/// été essayée.
+const MACOS_MIN: isize = 27;
+
+/// Un appel se rejoint-il sur ce système ? `macos` : sa version majeure, ou rien hors du Mac.
+fn opens_on(macos: Option<isize>) -> bool {
+    macos.is_some_and(|major| major >= MACOS_MIN)
+}
+
+/// Un appel se rejoint-il sur ce poste ?
+pub fn here() -> bool {
+    #[cfg(target_os = "macos")]
+    let macos = Some(objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion().majorVersion);
+    #[cfg(not(target_os = "macos"))]
+    let macos = None;
+    opens_on(macos)
+}
 
 /// Ce que l'onglet d'appel reçoit de la coque, et ce qu'il lui doit. On part de
 /// la déclaration vide, qui n'a droit à rien : chaque ligne ouvre une chose.
@@ -79,6 +95,7 @@ pub const CALL_TAB: Integration = {
     // réponses de la page ne recopient pas la demande (`pont.js`) : elle porterait tout l'état du salon.
     tab.longest_message = 256 * 1024;
     // Sans profil : la page ne garde rien d'un appel à l'autre.
+    tab.reserved = true;
     tab.title = "Appel";
     tab.icon = Icon::Video;
     tab.setting = Setting {
@@ -598,7 +615,9 @@ fn route(widget_id: &str, message: &Value) -> Route {
     match (message["api"].as_str(), message.get("response").is_some()) {
         (Some("toWidget"), true) if message["requestId"] == HANGUP_REQUEST => Route::HungUp,
         // La réponse à un message du moteur : le pilote n'a rien demandé.
-        (Some("toWidget"), true) if message["requestId"] == BACK_REQUEST => Route::Dropped,
+        (Some("toWidget"), true) if message["requestId"] == BACK_REQUEST || message["requestId"] == DISCARD_REQUEST => {
+            Route::Dropped
+        }
         (Some("toWidget"), true) => Route::Driver(Written::Other),
         (Some("fromWidget"), false) => {
             match ecran::app_action(message["action"].as_str().unwrap_or_default(), &message["data"]) {
@@ -646,6 +665,8 @@ const SEND_EVENT: &str = "send_event";
 const UPDATE_STATE: &str = "update_state";
 /// La demande par laquelle le moteur remet à la page sa présence, à la place du pilote.
 const BACK_REQUEST: &str = "alpaga-presence";
+/// Le numéro des messages du moteur sur les clés écartées.
+const DISCARD_REQUEST: &str = "alpaga-ecart";
 const SEND_TO_DEVICE: &str = "send_to_device";
 const UPDATE_DELAYED: &str = "org.matrix.msc4157.update_delayed_event";
 
@@ -746,6 +767,53 @@ pub enum Joining {
     AutreService { participants: usize },
     /// Rien n'est ouvert : un appel l'est déjà, dans un autre salon.
     DejaOuvert,
+    /// Rien n'est ouvert : le serveur du compte n'annonce aucun service d'appel
+    /// que Alpaga connaisse.
+    SansService,
+}
+
+/// Ce que le chat sait de l'appel ouvert : son salon, et si l'on y est entré.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Current {
+    pub room_id: String,
+    pub joined: bool,
+}
+
+/// L'événement qui le dit au chat : [`Current`], ou rien quand il n'y a plus d'appel.
+const EVENT: &str = "appel";
+
+fn current() -> Option<Current> {
+    CALL.lock()
+        .unwrap()
+        .as_ref()
+        .map(|call| Current { room_id: call.room.room_id().to_string(), joined: call.progress.stage == Stage::Joined })
+}
+
+fn publish(app: &AppHandle) {
+    let _ = app.emit(EVENT, current());
+}
+
+#[tauri::command]
+pub async fn call_join(
+    app: AppHandle,
+    service: tauri::State<'_, Arc<MatrixService>>,
+    room_id: String,
+    anyway: bool,
+) -> Result<Joining, String> {
+    join(app, service.inner().clone(), room_id, anyway).await
+}
+
+/// Quitte l'appel ouvert : avant d'en rejoindre un autre.
+#[tauri::command]
+pub async fn call_hang_up(app: AppHandle) {
+    hang_up(&app).await;
+}
+
+/// L'appel ouvert, pour une page du chat qui arrive après son événement.
+#[tauri::command]
+pub fn call_current() -> Option<Current> {
+    current()
 }
 
 /// Rejoint l'appel de ce salon, dans un onglet de la fenêtre. C'est le seul geste
@@ -761,8 +829,10 @@ pub async fn join(
         tracing::warn!("appel : non ouvert : {}", cause(&error));
         shown(&error)
     };
-    if !HERE {
-        return Err("Les appels de groupe ne se rejoignent que dans Alpaga pour Mac.".into());
+    if !here() {
+        return Err(format!(
+            "Les appels de groupe ne se rejoignent que dans Alpaga pour Mac, à partir de macOS {MACOS_MIN}."
+        ));
     }
     reglage::current(&app).require(CALL_TAB.key)?;
     if let Some(call) = CALL.lock().unwrap().as_ref() {
@@ -782,7 +852,10 @@ pub async fn join(
 
     // Le réseau de la page se lit avant de l'ouvrir. Sans lui, pas d'onglet : il
     // n'y a pas de page ouverte à tout le réseau en repli.
-    let service_url = service.call_token_service(&room_id).await.map_err(fail)?;
+    let Some(service_url) = service.call_token_service(&room_id).await.map_err(fail)? else {
+        tracing::warn!("appel : non ouvert : le serveur n'annonce aucun service d'appel");
+        return Ok(Joining::SansService);
+    };
     let service_host = token_service(&service_url)?;
     if !anyway {
         let participants = service.call_elsewhere(&room_id, &service_url).await.map_err(fail)?;
@@ -896,6 +969,7 @@ fn tell(app: &AppHandle) {
     if let Some(status) = status {
         coque::status(app, CALL_TAB.key, status);
     }
+    publish(app);
 }
 
 /// Envoie un message de l'API des widgets à la page. Faux si elle n'est plus là.
@@ -927,7 +1001,8 @@ const KEYS_WAITING: usize = 256;
 /// Passe à la page ce que dit le pilote, tant que `deliver` la trouve là. Une clé d'appel
 /// attend le verdict sur son appareil dans une file à part, dans l'ordre d'arrivée des
 /// clés ; tout le reste passe tout de suite. Le pilote a une réponse vide dès que la clé
-/// est dans la file ; écartée, elle ne va pas à la page.
+/// est dans la file ; écartée, elle ne va pas à la page, qui apprend seulement de qui elle
+/// venait et pourquoi ([`discard_notice`]).
 async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -> bool + Send) {
     let deliver = Mutex::new(deliver);
     let (queue, mut waiting) = mpsc::channel::<(String, Value)>(KEYS_WAITING);
@@ -958,13 +1033,38 @@ async fn relay(driver: impl Source, mut keys: Inbox, deliver: impl FnMut(&str) -
             }
             keys.read_ahead(batch.iter().map(|(_, data)| data)).await;
             for (raw, data) in batch {
-                if keys.admit(&data).await.is_ok() && !deliver.lock().unwrap()(&raw) {
+                let said = match keys.admit(&data).await {
+                    Ok(()) => Some(raw),
+                    Err(why) => discard_notice(&raw, &data, why),
+                };
+                if let Some(said) = said
+                    && !deliver.lock().unwrap()(&said)
+                {
                     return;
                 }
             }
         }
     };
     tokio::join!(others, judged);
+}
+
+/// Ce que la page apprend d'une clé écartée, pour que la vignette ne reste pas en attente :
+/// le compte, l'appareil que la clé annonce et un motif fermé. Rien de la clé elle-même.
+fn discard_notice(raw: &str, data: &Value, why: Discarded) -> Option<String> {
+    let motif = why.told()?;
+    let widget_id = serde_json::from_str::<Value>(raw).ok()?.get("widgetId")?.clone();
+    let notice = json!({
+        "api": "toWidget",
+        "widgetId": widget_id,
+        "requestId": DISCARD_REQUEST,
+        "action": ecran::DISCARDED,
+        "data": {
+            "user": data["sender"].as_str()?,
+            "device": data["content"]["member"]["claimed_device_id"].as_str()?,
+            "motif": motif,
+        },
+    });
+    Some(notice.to_string())
 }
 
 /// La demande du pilote qui porte à la page un message d'appareil : une clé d'appel,
@@ -1051,8 +1151,9 @@ async fn settled_state(
 /// Avant de conclure qu'il n'y a plus personne, le serveur est relu après cette attente : une
 /// présence retirée par son départ programmé se remet. matrix-js-sdk 45.4.0, quand il voit la
 /// sienne manquer, rentre aussitôt, en deux demandes (départ programmé, puis présence), et
-/// réessaie une demande perdue au bout de 3 s. Avec les deux lectures, la page reste sous les
-/// dix secondes qu'elle laisse à une réponse.
+/// réessaie une demande perdue au bout de 3 s. D'ordinaire les deux lectures tiennent sous les
+/// dix secondes que la page laisse à une réponse. Sur un serveur lent, chacune peut prendre
+/// [`CHECK_DELAY`] : la page redemande alors, et la file garde l'ordre.
 const AGAIN: Duration = Duration::from_secs(4);
 
 /// Les patiences de la file.
@@ -1376,6 +1477,7 @@ fn refusal(why: &str) -> Value {
 /// le moteur retire du salon les présences du compte qui y seraient encore.
 fn finish(app: &AppHandle, widget_id: &str) {
     let Some(call) = take(widget_id) else { return };
+    publish(app);
     tauri::async_runtime::spawn(close(app.clone(), call));
 }
 
@@ -1383,6 +1485,7 @@ fn finish(app: &AppHandle, widget_id: &str) {
 /// avant une déconnexion, qui ne laisserait plus de session pour le faire.
 pub async fn hang_up(app: &AppHandle) {
     let Some(call) = open_widget().and_then(|widget_id| take(&widget_id)) else { return };
+    publish(app);
     close(app.clone(), call).await;
 }
 
