@@ -27,9 +27,9 @@ import { commandOptions, commandQuery, commandText, type Command } from "../lib/
 import { emoticonBefore } from "../lib/emoticones";
 import { backToComposer, focusPanelComposer } from "../lib/focus";
 import { quotePreview } from "../lib/format";
-import { channelQuery, distinctLabel, mentionLabel, mentionQuery, type MentionRef } from "../lib/mentions";
+import { channelQuery, distinctLabel, distinctPerson, mentionQuery, mentionRanges, type MentionRef } from "../lib/mentions";
 import { toggleReaction } from "../lib/reactions";
-import { insertion, inFence, richPaste } from "../lib/richPaste";
+import { insertion, inFence, linkPaste, richPaste } from "../lib/richPaste";
 import {
   announce,
   askSendLater,
@@ -364,6 +364,19 @@ export function Composer({
     return true;
   };
 
+  /** Une adresse collée sur un texte choisi en fait un lien (#2005). Une annulation rend le texte. */
+  const pasteLink = (el: HTMLTextAreaElement, text: string) => {
+    const { selectionStart: from, selectionEnd: to, value: before } = el;
+    // Une mention choisie porte déjà son lien.
+    if (from === to || mentionRanges(before, mentionRefs).some(([start, end]) => start < to && from < end)) return false;
+    const link = linkPaste(text, before.slice(0, from), before.slice(from, to), before.slice(to));
+    if (!link) return false;
+    retype(el, from, to, link);
+    richPasted.current = null;
+    if (live && !editing) noteTyping(live, el.value);
+    return true;
+  };
+
   /** Une annulation vient d’enlever le collage mis en forme : son texte brut prend la place. */
   const undoRich = (el: HTMLTextAreaElement, previous: string) => {
     const pasted = richPasted.current;
@@ -536,6 +549,9 @@ export function Composer({
     retype(el, start, cursor + word, label + space, start + label.length + 1);
   };
 
+  /** Le texte sans le nom en cours de frappe depuis `start`, qui va être remplacé. */
+  const without = (start: number) => `${value.slice(0, start)} ${value.slice(cursor)}`;
+
   /**
    * La mention choisie remplace ce qui est tapé depuis « @ » (le mot entier), suivie d’une
    * espace. Comme un emoji choisi : par l’édition du navigateur, et le clavier reste ouvert.
@@ -543,8 +559,10 @@ export function Composer({
   const choose = (option: MentionOption) => {
     const el = ref.current;
     if (!token || !el) return;
-    const label = option.kind === "room" ? "@room" : mentionLabel(option.name);
-    if (option.kind === "person") addMention(draftKey, { label, userId: option.userId }, !!editing);
+    if (option.kind === "room") return complete(el, token.start, "@room");
+    const people = options.filter((o) => o.kind === "person");
+    const label = distinctPerson(option, without(token.start), mentionRefs, people);
+    addMention(draftKey, { label, userId: option.userId }, !!editing);
     complete(el, token.start, label);
   };
 
@@ -553,9 +571,7 @@ export function Composer({
     const el = ref.current;
     if (!channelToken || !el) return;
     const href = channelLink(channel);
-    // Sans le nom en cours de frappe, qui va être remplacé.
-    const rest = `${value.slice(0, channelToken.start)} ${value.slice(cursor)}`;
-    const inserted = distinctLabel(label, href, rest, mentionRefs);
+    const inserted = distinctLabel(label, href, without(channelToken.start), mentionRefs);
     addMention(draftKey, { label: inserted, href }, !!editing);
     complete(el, channelToken.start, inserted);
   };
@@ -953,7 +969,7 @@ export function Composer({
             const pasted = cells ? [] : [...data.files];
             if (!pasted.length) {
               // ⌘⇧V, Ctrl Maj V : le texte brut, que le navigateur colle lui-même.
-              if (html && !bare && pasteRich(e.currentTarget, html, text)) e.preventDefault();
+              if (!bare && (pasteLink(e.currentTarget, text) || (html && pasteRich(e.currentTarget, html, text)))) e.preventDefault();
               return;
             }
             if (!canAttach) return;

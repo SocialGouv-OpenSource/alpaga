@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import collages from "./collages.json";
 import { parseMarkdown, type RichNode } from "./markdown";
-import { inFence, insertion, richPaste } from "./richPaste";
+import { inFence, insertion, linkPaste, richPaste } from "./richPaste";
 
 const markdown = (html: string) => richPaste(html)?.markdown ?? null;
 const lines = (...all: string[]) => all.join("\n");
@@ -225,5 +225,42 @@ describe("ce qui vient de n'importe où", () => {
     const trap = "<b>*_~`[</b><i>x</i>".repeat(400);
     const md = markdown(`<p>${trap}<a href="https://exemple.fr/">fin</a></p>`)!;
     expect(text(parseMarkdown(md)) === `${"*_~`[x".repeat(400)}fin`).toBe(true);
+  });
+});
+
+describe("une adresse collée sur un texte choisi (#2005)", () => {
+  const URL = "https://exemple.fr/note";
+  /** Le texte choisi est entre « ‹ » et « › » ; rend la saisie après le collage, ou null si le navigateur s'en charge. */
+  const coller = (saisie: string, adresse = URL) => {
+    const [before, selected, after] = saisie.split(/[‹›]/);
+    const link = linkPaste(adresse, before, selected, after);
+    return link && before + link + after;
+  };
+
+  it("en fait un lien, sans les blancs ni la puce de la ligne", () => {
+    expect(coller("Voir ‹le compte rendu›.")).toBe(`Voir [le compte rendu](${URL}).`);
+    expect(coller("Voir ‹le **compte** rendu › ici", ` ${URL}\n`)).toBe(`Voir [le **compte** rendu](${URL})  ici`);
+    expect(coller("‹- le compte rendu›")).toBe(`- [le compte rendu](${URL})`);
+    expect(coller("‹> 1. le compte rendu›")).toBe(`> 1. [le compte rendu](${URL})`);
+    // Des parenthèses dans l'adresse, et un lien de Tchap.
+    for (const adresse of ["https://exemple.fr/a_(b)", "https://matrix.to/#/!salon:exemple.fr?via=exemple.fr"])
+      expect(coller("‹ici›", adresse)).toBe(`[ici](${adresse})`);
+    // À côté d'un lien vers la même adresse.
+    expect(coller(`[a](${URL}) et ‹b›`)).toBe(`[a](${URL}) et [b](${URL})`);
+  });
+
+  it("remplace une adresse, du code, ou l'adresse d'un lien", () => {
+    for (const saisie of [
+      "‹https://ancien.exemple.fr›", "‹www.exemple.org›", "‹`ls`›", "`‹ls› -l`", "```\n‹ls›\n```", "```\nls ‹-l›",
+      "[texte](‹url›)", "[texte](‹https://ancien.exemple.fr›)", "[‹texte›](https://ancien.exemple.fr)", "voir ‹[texte](https://ancien.exemple.fr)›", "‹écrire [ici](mailto:a@exemple.fr)›",
+    ])
+      expect(coller(saisie), saisie).toBeNull();
+  });
+
+  it("ne fait pas de lien qui tromperait, ni qui ne s'afficherait pas", () => {
+    for (const saisie of ["‹banque.exemple.org›", "‹**banque**.exemple.org›", "‹voir https://banque.exemple.org›", "‹un\ndeux›", "‹un\n\ndeux›", "‹- un\n- deux›", "‹a] b›", "‹   ›", "‹›"])
+      expect(coller(saisie), saisie).toBeNull();
+    for (const adresse of ["", "exemple.fr", "voir https://exemple.fr", "https://exemple.fr https://exemple.org", "https://exemple.fr/a)b", "javascript:alert(1)", "mailto:a@exemple.fr"])
+      expect(coller("‹ici›", adresse), adresse).toBeNull();
   });
 });

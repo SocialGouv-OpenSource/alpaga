@@ -524,6 +524,37 @@ export function richPaste(html: string): RichPaste | null {
 /** Le curseur est-il dans un bloc de code ouvert ? Le texte s’y colle tel quel. */
 export const inFence = (before: string) => before.split("\n").filter((line) => FENCE.test(line)).length % 2 === 1;
 
+/** Le début d’une sélection qui reste hors du lien : les blancs, et la puce, le numéro ou le « # » de la ligne. */
+const LEAD = /^\s*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+)*/;
+/** Une adresse, ou du code : collé dessus, le presse-papiers les remplace. */
+const REPLACED = /^(?:(?:https?:\/\/|www\.)\S+|`[\s\S]*`)$/i;
+
+/** Les adresses des liens de ce Markdown qui ont un texte à eux : une adresse nue s’affiche aussi en lien. */
+const hrefs = (nodes: RichNode[]): string[] =>
+  nodes.flatMap((n) => {
+    if (typeof n === "string") return [];
+    const href = n.attrs && "href" in n.attrs ? String(n.attrs.href) : null;
+    return [...(href !== null && read(n.children) !== href ? [href] : []), ...hrefs(n.children)];
+  });
+
+/**
+ * Une adresse web seule, collée sur un texte choisi : « [texte](adresse) » (#2005). Null si elle doit
+ * le remplacer, comme d’habitude : sur plusieurs lignes, ou si le résultat, relu, ne s’affiche pas en
+ * lien (dans du code, dans un autre lien). Un texte qui montre une autre adresse n’en devient pas
+ * l’étiquette.
+ */
+export function linkPaste(pasted: string, before: string, selected: string, after: string): string | null {
+  const address = pasted.trim();
+  const start = LEAD.exec(selected)![0];
+  const label = selected.slice(start.length).trimEnd();
+  if (!/^https?:\/\/[^\s<>"]+$/i.test(address) || !label || label.includes("\n") || REPLACED.test(label) || misleads(read(parseMarkdown(label)), address)) return null;
+  const link = `${start}[${label}](${address})${selected.slice(start.length + label.length)}`;
+  const now = hrefs(parseMarkdown(before + selected + after));
+  const then = hrefs(parseMarkdown(before + link + after));
+  const same = (all: string[]) => all.filter((href) => href === address).length;
+  return then.length === now.length + 1 && same(then) === same(now) + 1 ? link : null;
+}
+
 /** Ce qui s’insère entre le texte d’avant et celui d’après, avec les lignes vides qu’il faut. */
 export function insertion({ markdown, apart, table }: RichPaste, before: string, after: string): string {
   const missing = (breaks: string) => "\n".repeat(Math.max(0, 2 - breaks.length));

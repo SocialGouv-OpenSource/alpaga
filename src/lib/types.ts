@@ -799,6 +799,8 @@ export interface Reminder {
   body: string;
   ts: number;
   at: number;
+  /** Échu (#2004) : sa bannière a été montrée. Il reste dans la liste jusqu’à ce qu’on l’ouvre, le retire ou le reporte. */
+  due?: boolean;
 }
 
 /** Où en est un message programmé. `retrying` : sans réponse claire, un autre essai suit. `missed`, `refused` et `doubtful` attendent une décision de l’agent. */
@@ -1087,7 +1089,7 @@ export interface Backend {
     replyTo?: string | null,
   ): Promise<void>;
   /** « /me » (#742) : une action à la troisième personne (`m.emote`), en Markdown. */
-  sendEmote(roomId: string, threadRoot: string | null, body: string): Promise<void>;
+  sendEmote(roomId: string, threadRoot: string | null, body: string, mentions: OutgoingMentions | null): Promise<void>;
   /** Aperçu d’un lien écrit dans la zone de saisie (#16) : la page lue par le moteur. */
   linkPreview(url: string): Promise<PagePreview | null>;
   toggleReaction(roomId: string, threadRoot: string | null, eventId: string, key: string): Promise<void>;

@@ -18,7 +18,7 @@ import {
   inTeam,
   isDirect,
   isExternal,
-  logout,
+  askLogout,
   moveSection,
   moveTeam,
   placeTeam,
@@ -31,6 +31,7 @@ import {
   openMentions,
   openPanel,
   undecided,
+  dueCount,
   firstTeam,
   OTHER_TEAM,
   placeChannel,
@@ -406,7 +407,7 @@ function UserMenu() {
             className="menu-item"
             onClick={() => {
               setOpen(false);
-              void logout();
+              askLogout();
             }}
           >
             <IconLogout />
@@ -1403,6 +1404,8 @@ export function Sidebar() {
   const digestOn = useStore((st) => st.digest.enabled);
   const freshDigests = useStore((st) => unreadDigests(st.digest));
   const scheduled = useStore((st) => st.scheduled);
+  // Rappels échus (#2004), pas encore ouverts ni retirés.
+  const due = useStore((st) => dueCount(st.reminders));
   const quick = [
     ...(digestOn
       ? [
@@ -1463,8 +1466,8 @@ export function Sidebar() {
       key: "reminders",
       label: "Rappels",
       icon: <IconClock />,
-      count: 0,
-      unread: "",
+      count: due,
+      unread: plural(due, "rappel échu", "rappels échus"),
       active: s.rhs?.kind === "reminders",
       page: false,
       onClick: () => openPanel("reminders"),

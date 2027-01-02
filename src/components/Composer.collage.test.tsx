@@ -90,3 +90,23 @@ it("le message envoyé, annuler la frappe suivante ne ramène pas l’ancien col
   await frame();
   expect(field().value).toBe("");
 });
+
+it("une adresse collée sur un texte en fait un lien, mais pas sur une mention choisie (#2005)", async () => {
+  const choisir = async (texte: string, choix: string) => {
+    await draft(texte);
+    let pris = false;
+    await act(async () => {
+      field().focus();
+      field().setSelectionRange(texte.indexOf(choix), texte.indexOf(choix) + choix.length);
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.assign(event, { clipboardData: { getData: (type: string) => (type === "text/plain" ? "https://exemple.fr/note" : ""), files: [] } });
+      pris = !field().dispatchEvent(event);
+    });
+    return pris;
+  };
+  setState({ mentionRefs: { [KEY]: [{ label: "@Marie", userId: "@marie:exemple.test" }] } });
+  expect(await choisir("Voir avec @Marie ici", "avec @Marie")).toBe(false);
+  expect(await choisir("Voir avec @Marie ici", "ici")).toBe(true);
+  expect(field().value).toBe("Voir avec @Marie [ici](https://exemple.fr/note)");
+  setState({ mentionRefs: {} });
+});
