@@ -902,8 +902,8 @@ jobs:
 
   # Les essais de WebKit, sous macOS (#260) : les vrais moteurs de l'app Mac et de
   # l'iPhone (WKWebView), et les essais du réglage clavier du Mac, que Linux saute. Les captures
-  # de référence n'y sont plus comparées : elles le sont sous Linux (#418). macOS 26 sur un Mac
-  # Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
+  # de référence n'y sont plus comparées : elles le sont sous Linux (#418). Chez GitHub, macOS 15
+  # (#1942) sur un Mac Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
   # Pas sur les PR (les 5 places Mac). Dans la file de fusion, si l'entrée touche l'interface :
   # une régression propre au Mac y arrête la fusion, au lieu de rougir main en silence (#725).
   # Plus sur main : l'arbre y est celui que la file vient de valider. À la demande aussi.
