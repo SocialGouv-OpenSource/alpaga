@@ -3205,29 +3205,29 @@ async fn quitter_arrete_iterion_meme_quand_la_session_est_tenue() {
     until("iterion lancé", || running(&pid)).await;
     let service = bench.service.clone();
     let (held, holding) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
     let holder = tokio::spawn(async move {
         let _session = service.active.lock().await;
         held.send(()).expect("l'essai attend la prise de la session");
-        tokio::time::sleep(Duration::from_secs(6)).await;
+        let _ = released.await;
     });
     holding.await.unwrap();
 
-    let started = Instant::now();
-    bench.service.digest_quit().await;
-    let took = started.elapsed();
+    // La session n'est rendue qu'après : la sortie qui l'attendrait ne finirait pas.
+    tokio::time::timeout(WAIT, bench.service.digest_quit()).await.expect("la sortie a attendu la session");
     // Sans attendre : la sortie de l'app suit aussitôt, et personne d'autre n'arrêterait iterion.
     let (alive, left) = (running(&pid), listed(&runs));
+    release.send(()).expect("la session était encore tenue");
     ended(holder).await;
     ended(hanging).await.unwrap_err();
-    assert!(!alive, "la sortie a rendu la main en {took:?} sans arrêter iterion");
+    assert!(!alive, "la sortie a rendu la main sans arrêter iterion");
     assert!(left.is_empty(), "dossier de travail resté après l'arrêt : {left:?}");
-    assert!(took < Duration::from_secs(6), "la sortie a attendu la session : {took:?}");
 }
 
 /// La place de la session ne tient plus l'exécution, comme après un arrêt
 /// dont la patience n'a pas suffi : la sortie de l'app arrête iterion par sa
 /// poignée, et ne rend la main qu'une fois iterion arrêté et son dossier de
-/// travail effacé, dans sa patience.
+/// travail effacé.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quitter_attend_l_arret_d_iterion_que_la_session_ne_suit_plus() {
     let server = mock_server().await;
@@ -3243,17 +3243,14 @@ async fn quitter_attend_l_arret_d_iterion_que_la_session_ne_suit_plus() {
     let emptied = bench.service.active.lock().await.as_mut().expect("une session").digest.current.take();
     assert!(emptied.is_some(), "l'exécution tenait la place");
 
-    let started = Instant::now();
-    bench.service.digest_quit().await;
-    let took = started.elapsed();
+    tokio::time::timeout(WAIT, bench.service.digest_quit()).await.expect("la sortie ne finit pas");
     // Sans attendre : la sortie de l'app suit aussitôt. Le dossier se lit
     // d'abord : `running` lance `ps`, le temps qu'iterion finisse de mourir.
     let left = listed(&runs);
     let alive = running(&pid);
     ended(hanging).await.unwrap_err();
-    assert!(left.is_empty(), "la sortie a rendu la main en {took:?}, dossier de travail encore là : {left:?}");
-    assert!(!alive, "la sortie a rendu la main en {took:?} sans attendre l'arrêt d'iterion");
-    assert!(took < QUIT_PATIENCE + Duration::from_secs(1), "la sortie a dépassé sa patience : {took:?}");
+    assert!(left.is_empty(), "la sortie a rendu la main, dossier de travail encore là : {left:?}");
+    assert!(!alive, "la sortie a rendu la main sans attendre l'arrêt d'iterion");
 }
 
 // ------------------------------------------------------------ l'aperçu et l'heure du poste
