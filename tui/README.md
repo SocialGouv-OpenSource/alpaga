@@ -126,7 +126,7 @@ Sur chaque ligne, un mot dit si la personne est déjà membre, déjà invitée, 
 |---|---|
 | ↑ ↓ | choisir un fichier |
 | Entrée | aller au message qui le porte |
-| `f` | le télécharger, puis l'ouvrir dans l'application de votre ordinateur ; seulement un document, une image, un son ou une vidéo |
+| `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger le fichier dans Téléchargements ; un fichier du même nom n'est jamais remplacé, le nouveau s'appelle « rapport (1).pdf » |
 | `p` | chercher plus loin dans le passé |
 | Échap | fermer |
@@ -135,7 +135,7 @@ Alpaga cherche dans l'historique lu par votre appareil, car le serveur ne lit pa
 
 L'antivirus de Tchap passe avant tout téléchargement. Sous chaque fichier, une ligne dit s'il est bloqué, pas encore analysé, ou si l'analyse a échoué ; sans rien d'écrit, il est sain. Un fichier bloqué ne se télécharge pas.
 
-Un programme, un script, une archive, une page web ou un document à macros ne s'ouvre jamais avec `f` : il est seulement enregistré, et une phrase le dit. Un programme ou un script qui porte le nom d'un document est reconnu à son contenu, et ne s'ouvre pas non plus. Les anciens formats d'Office (`.doc`, `.xls`, `.ppt`) non plus, car leur nom ne dit pas s'ils contiennent des macros.
+`f` ouvre les images PNG, JPEG, GIF et WebP, et les PDF, si leur contenu est bien celui que leur nom annonce. Les autres fichiers sont seulement enregistrés, documents de bureautique, textes, sons et vidéos compris : une phrase dit pourquoi, et où est le fichier.
 
 ### Messages épinglés
 
@@ -188,7 +188,7 @@ Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de 
 | `p` | épingler le message au canal, ou le retirer des épinglés, si vous en avez le droit |
 | `v` | voter à un sondage |
 | `c` | clore son propre sondage, après confirmation |
-| `f` | la télécharger, puis l'ouvrir dans l'application de votre ordinateur ; seulement un document, une image, un son ou une vidéo |
+| `f` | télécharger une image ou un PDF, puis l'ouvrir dans l'application de votre ordinateur |
 | `s` | télécharger la pièce jointe dans Téléchargements |
 | `g` | enregistrer le message |
 | `r` | se le faire rappeler plus tard |

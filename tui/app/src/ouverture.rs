@@ -1,23 +1,46 @@
-//! « f » : ouvrir une pièce jointe dans l'application du système (#1890), une fois
-//! enregistrée dans Téléchargements. Seuls s'ouvrent les genres de fichiers listés
-//! ici : un programme, un script, une archive ou un document à macros est enregistré,
-//! rien de plus.
+//! « f » : ouvrir une image ou un PDF reçu dans l'application du système (#1890), une
+//! fois enregistré dans Téléchargements. Tout autre fichier est seulement enregistré,
+//! et l'écran dit où.
 
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
 use alpaga_moteur::MatrixService;
 use anyhow::{Context, Result};
 
-/// Ce qui se lit sans rien exécuter. Ni HTML ni SVG, qui peuvent porter un script.
-/// Ni les anciens formats d'Office (doc, xls, ppt) : leur nom ne dit pas s'ils ont des macros.
-const OUVRABLES: [&str; 35] = [
-    "pdf", "txt", "md", "log", "csv", "rtf", "docx", "xlsx", "pptx", "odt", "ods", "odp", // documents
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff", // images
-    "mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac", "mp4", "m4v", "mov", "webm", // sons et vidéos
-];
+#[derive(Clone, Copy, PartialEq)]
+enum Famille {
+    Image,
+    Pdf,
+}
 
-/// Les premiers octets d'un programme (Windows, Linux, Mac) ou d'un script.
-const PROGRAMMES: [&[u8]; 8] = [
+impl Famille {
+    /// D'après l'extension. Ni SVG ni texte : sous Linux, le navigateur peut les recevoir,
+    /// et exécuter leur script. Ni bureautique : rien ne dit qu'un document a des macros.
+    fn du_nom(chemin: &Path) -> Option<Self> {
+        match chemin.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "png" | "jpg" | "jpeg" | "gif" | "webp" => Some(Self::Image),
+            "pdf" => Some(Self::Pdf),
+            _ => None,
+        }
+    }
+
+    /// D'après les premiers octets, que `xdg-open` peut croire plus que l'extension.
+    fn du_contenu(debut: &[u8]) -> Option<Self> {
+        let images: [&[u8]; 4] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a"];
+        let webp = debut.starts_with(b"RIFF") && debut.get(8..12) == Some(b"WEBP");
+        if webp || images.iter().any(|signe| debut.starts_with(signe)) {
+            Some(Self::Image)
+        } else if debut.starts_with(b"%PDF-") {
+            Some(Self::Pdf)
+        } else {
+            None
+        }
+    }
+}
+
+/// Les premiers octets d'un programme (Windows, Linux, Mac) ou d'un script : la phrase
+/// le dit, au lieu de parler d'un contenu inattendu.
+const PROGRAMMES: [&[u8]; 11] = [
     b"#!",
     b"MZ",
     b"\x7fELF",
@@ -26,6 +49,9 @@ const PROGRAMMES: [&[u8]; 8] = [
     b"\xce\xfa\xed\xfe",
     b"\xcf\xfa\xed\xfe",
     b"\xca\xfe\xba\xbe",
+    b"\xca\xfe\xba\xbf",
+    b"\xbe\xba\xfe\xca",
+    b"\xbf\xba\xfe\xca",
 ];
 
 /// Ce que l'écran dit ensuite.
@@ -36,34 +62,40 @@ pub enum Suite {
     Garde(String),
 }
 
-fn ouvrable(chemin: &Path) -> bool {
-    let genre = chemin.extension().and_then(|genre| genre.to_str()).unwrap_or_default().to_ascii_lowercase();
-    OUVRABLES.contains(&genre.as_str())
+/// Le nom annonce une image ou un PDF.
+pub(crate) fn ouvrable(nom: &str) -> bool {
+    Famille::du_nom(Path::new(nom)).is_some()
 }
 
-/// Le contenu est celui d'un programme, quel que soit son nom.
-fn est_un_programme(chemin: &Path) -> Result<bool> {
+fn debut(chemin: &Path) -> Result<Vec<u8>> {
     let mut debut = Vec::new();
-    File::open(chemin).and_then(|fichier| fichier.take(4).read_to_end(&mut debut)).context("fichier illisible")?;
-    Ok(PROGRAMMES.iter().any(|signe| debut.starts_with(signe)))
+    File::open(chemin).and_then(|fichier| fichier.take(12).read_to_end(&mut debut)).context("fichier illisible")?;
+    Ok(debut)
 }
 
-/// Ouvre un fichier déjà enregistré, s'il ne peut rien exécuter.
+/// Ouvre un fichier déjà enregistré, si son nom et son contenu disent tous deux une
+/// image, ou tous deux un PDF.
 fn ouvrir(chemin: &Path, systeme: impl Fn(&str) -> Result<()>) -> Suite {
-    let nom = chemin.file_name().unwrap_or_default().to_string_lossy();
-    let garde = |pourquoi: &str| {
-        Suite::Garde(format!("Enregistré, mais pas ouvert : {pourquoi}. Dans Téléchargements : {nom}"))
+    let garde =
+        |pourquoi: &str| Suite::Garde(format!("Enregistré, mais pas ouvert : {pourquoi}. {}", chemin.display()));
+    let Some(famille) = Famille::du_nom(chemin) else {
+        return garde("d’ici, seuls s’ouvrent les images et les PDF");
     };
-    if !ouvrable(chemin) {
-        return garde("d’ici, seuls s’ouvrent les documents courants, les images, les sons et les vidéos");
-    }
-    let ouvert = match est_un_programme(chemin) {
-        Ok(true) => return garde("malgré son nom, c’est un programme ou un script"),
-        Ok(false) => chemin.to_str().context("chemin illisible").and_then(systeme),
+    let ouvert = match debut(chemin) {
+        Ok(debut) if PROGRAMMES.iter().any(|signe| debut.starts_with(signe)) => {
+            return garde("malgré son nom, c’est un programme ou un script");
+        }
+        Ok(debut) if Famille::du_contenu(&debut) != Some(famille) => {
+            return garde("son contenu n’est pas celui que son nom annonce");
+        }
+        Ok(_) => chemin.to_str().context("chemin illisible").and_then(systeme),
         Err(e) => Err(e),
     };
     match ouvert {
-        Ok(()) => Suite::Ouvert(format!("Enregistré dans Téléchargements, et ouvert : {nom}")),
+        Ok(()) => {
+            let nom = chemin.file_name().unwrap_or_default().to_string_lossy();
+            Suite::Ouvert(format!("Enregistré dans Téléchargements, et ouvert : {nom}"))
+        }
         Err(e) => garde(&e.to_string()),
     }
 }
@@ -102,38 +134,57 @@ mod tests {
         (suite, partis.into_inner())
     }
 
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n suite";
+    const PDF: &[u8] = b"%PDF-1.7 suite";
+
     #[test]
-    fn un_document_s_ouvre() {
-        for nom in ["note.pdf", "Photo.JPG", "rapport (1).docx", "vide.txt", "-a.pdf"] {
-            let contenu: &[u8] = if nom == "vide.txt" { b"" } else { b"%PDF-1.7" };
+    fn une_image_ou_un_pdf_s_ouvre() {
+        let fichiers: [(&str, &[u8]); 9] = [
+            ("note.pdf", PDF),
+            ("-a.PDF", PDF),
+            ("plan (1).png", PNG),
+            ("photo.jpg", b"\xff\xd8\xff\xe0 suite"),
+            ("Photo.JPEG", b"\xff\xd8\xff\xe1 suite"),
+            ("a.gif", b"GIF87a suite"),
+            ("b.gif", b"GIF89a suite"),
+            ("c.webp", b"RIFF\x10\0\0\0WEBPVP8 "),
+            // Mal nommée, mais bien une image.
+            ("capture.png", b"\xff\xd8\xff\xe0 suite"),
+        ];
+        for (nom, contenu) in fichiers {
             let (suite, partis) = essai(nom, contenu);
             assert_eq!(suite, Suite::Ouvert(format!("Enregistré dans Téléchargements, et ouvert : {nom}")));
             assert_eq!(partis.len(), 1, "{nom}");
         }
     }
 
-    /// Ni par son nom, ni par son contenu : rien ne part au système.
+    /// Même avec le contenu d'un PDF, un autre nom est seulement enregistré, et son chemin se lit.
     #[test]
-    fn un_programme_ne_s_ouvre_jamais() {
+    fn un_autre_fichier_est_seulement_enregistre() {
         let noms = [
             "outil.exe",
             "outil.sh",
             "outil.command",
-            "outil.app",
-            "outil.py",
             "outil.desktop",
-            "outil.jar",
-            "outil.js",
             "page.html",
             "dessin.svg",
             "lien.webloc",
-            "lien.url",
-            "disque.dmg",
-            "paquet.pkg",
-            "paquet.deb",
             "tout.zip",
+            "note.txt",
+            "notes.md",
+            "budget.csv",
+            "lettre.rtf",
+            "lettre.docx",
+            "budget.xlsx",
             "budget.xlsm",
-            "budget.xls",
+            "plan.pptx",
+            "lettre.odt",
+            "budget.ods",
+            "plan.odp",
+            "lettre.doc",
+            "son.mp3",
+            "film.mp4",
+            "photo.heic",
             "sans_extension",
             "note.pdf.exe",
             "note.pdf ",
@@ -141,11 +192,33 @@ mod tests {
             ".pdf",
         ];
         for nom in noms {
-            let (suite, partis) = essai(nom, b"x");
+            let (suite, partis) = essai(nom, PDF);
+            let fin = format!("/{nom}");
             assert!(
-                matches!(&suite, Suite::Garde(dit) if dit.contains("seuls s’ouvrent") && dit.ends_with(nom)),
+                matches!(&suite, Suite::Garde(dit) if dit.contains("seuls s’ouvrent les images") && dit.ends_with(&fin)),
                 "{suite:?}"
             );
+            assert_eq!(partis, [""; 0], "{nom}");
+        }
+    }
+
+    /// `xdg-open` confierait ces pages web au navigateur, d'après leur contenu.
+    #[test]
+    fn le_contenu_doit_suivre_le_nom() {
+        let trompeurs: [(&str, &[u8]); 9] = [
+            ("image.png", b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>"),
+            ("image.jpg", b"<?xml version=\"1.0\"?><svg/>"),
+            ("note.pdf", b"<!DOCTYPE html><script></script>"),
+            ("note.pdf", b"\xef\xbb\xbf <html>%PDF-1.7"),
+            ("note.pdf", PNG),
+            ("image.png", PDF),
+            ("image.webp", b"RIFF\x10\0\0\0WAVEfmt "),
+            ("image.webp", b"RIFF"),
+            ("vide.pdf", b""),
+        ];
+        for (nom, contenu) in trompeurs {
+            let (suite, partis) = essai(nom, contenu);
+            assert!(matches!(&suite, Suite::Garde(dit) if dit.contains("son contenu n’est pas")), "{suite:?}");
             assert_eq!(partis, [""; 0], "{nom}");
         }
         for contenu in PROGRAMMES {
@@ -159,8 +232,8 @@ mod tests {
     fn une_ouverture_ratee_se_dit() {
         let absent = ouvrir(Path::new("/absent/note.pdf"), |_| panic!("rien à ouvrir"));
         assert!(matches!(&absent, Suite::Garde(dit) if dit.contains("fichier illisible")), "{absent:?}");
-        let chemin = std::env::temp_dir().join(format!("alpaga-tui-{}.txt", random_hex(8).unwrap()));
-        std::fs::write(&chemin, b"x").unwrap();
+        let chemin = std::env::temp_dir().join(format!("alpaga-tui-{}.pdf", random_hex(8).unwrap()));
+        std::fs::write(&chemin, PDF).unwrap();
         let sans = ouvrir(&chemin, |_| Err(anyhow!("xdg-open introuvable")));
         std::fs::remove_file(&chemin).unwrap();
         assert!(matches!(&sans, Suite::Garde(dit) if dit.contains("pas ouvert : xdg-open introuvable")), "{sans:?}");

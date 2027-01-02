@@ -920,7 +920,10 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.push("c : clore");
     }
     if message.enregistrable() {
-        touches.extend(["f : ouvrir le fichier", "s : télécharger"]);
+        if message.attachment.as_ref().is_some_and(|a| crate::ouverture::ouvrable(&a.name)) {
+            touches.push("f : ouvrir le fichier");
+        }
+        touches.push("s : télécharger");
     }
     if message.modifiable() {
         touches.push("e : modifier");
