@@ -1085,9 +1085,20 @@ test.describe("réglages : l'essai, la fermeture, les canaux quittés", () => {
   });
 
   test("le moteur de synthèse à télécharger de nouveau : il part seul à l'ouverture, sans prendre le focus", async ({ page, depart }) => {
-    await ouvrirLesReglages(page, depart, "synthese-moteur-absent");
+    await ouvrirDemo(page, avec(depart, "synthese", "synthese-moteur-absent"));
+    await ligne(page).click();
+    // L'horloge arrêtée avant les réglages (#1999) : le téléchargement simulé (1,5 s), qui part à leur
+    // ouverture, n'avance qu'à `passer`. Sur une machine lente, il était fini avant d'être vu.
+    await page.clock.pauseAt(new Date(Date.now() + 2000));
+    await reglages(page).click();
+    await expect(titreReglages(page)).toBeVisible();
     await expect(fenetre(page).getByRole("button", { name: /^Télécharger/ })).toHaveCount(0);
     await expect(fenetre(page).getByText("Téléchargement du moteur de synthèse (iterion)…")).toBeVisible();
+    // À chaque pas du téléchargement, l'état du moteur ne prend pas le focus.
+    for (let reste = 2000; reste > 0; reste -= 100) {
+      await passer(page, 100);
+      await expect(etatDuMoteur(page)).not.toBeFocused();
+    }
     await expect(fenetre(page).getByText("Le moteur de synthèse (iterion) est téléchargé (version 0.0.0-demo).")).toBeVisible();
     await expect(etatDuMoteur(page)).not.toBeFocused();
   });
