@@ -3376,6 +3376,10 @@ export const otherServer = () => backend.otherServer().catch(() => null);
 export const loginPassword = (address: string, user: string, password: string): Promise<string | null> =>
   backend.loginPassword(address, user, password).then(() => null, errorText);
 
+/** La même, par le navigateur (#1856). Une fois la page ouverte, l’erreur passe aussi par l’état de session. */
+export const loginBrowser = (address: string): Promise<string | null> =>
+  backend.loginBrowser(address).then(() => null, errorText);
+
 /** La session est sur un serveur hors Tchap (#1179). */
 export const onOtherServer = ({ session }: State) =>
   (session.kind === "ready" || session.kind === "needsRecovery") && !!session.otherServer;

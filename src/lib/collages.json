@@ -70,6 +70,62 @@
       "markdown": "## Titre\n\n> cité\n\n```\na ** b\n<i>\n```",
       "texte": "Titre cité a ** b <i>",
       "liens": []
+    },
+    {
+      "cas": "Word : une liste copiée à partir de son deuxième niveau",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">o<span>&nbsp;&nbsp; </span></span>deux</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level3 lfo1\"><span style=\"mso-list:Ignore\">§<span>&nbsp;&nbsp; </span></span><b>trois</b></p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">o<span>&nbsp;&nbsp; </span></span>encore</p>",
+      "markdown": "- deux\n  - **trois**\n- encore",
+      "texte": "• deux • trois • encore",
+      "liens": []
+    },
+    {
+      "cas": "Word : une liste qui saute un niveau",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">1.<span>&nbsp;&nbsp; </span></span>un</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level3 lfo1\"><span style=\"mso-list:Ignore\">i.<span>&nbsp;&nbsp; </span></span>trois</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">a.<span>&nbsp;&nbsp; </span></span>deux</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">2.<span>&nbsp;&nbsp; </span></span><b>fin</b></p>",
+      "markdown": "1. un\n   1. trois\n   1. deux\n2. **fin**",
+      "texte": "1. un 1. trois 2. deux 2. fin",
+      "liens": []
+    },
+    {
+      "cas": "Word : un paragraphe coupe la liste",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">·<span>&nbsp;&nbsp; </span></span>un</p><p>Entre les <b>deux</b></p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level3 lfo1\"><span style=\"mso-list:Ignore\">§<span>&nbsp;&nbsp; </span></span>trois</p>",
+      "markdown": "- un\n\nEntre les **deux**\n\n- trois",
+      "texte": "• un Entre les deux • trois",
+      "liens": []
+    },
+    {
+      "cas": "une liste sans son premier niveau",
+      "html": "<ul><ul><ul><li>trois</li></ul></ul><li><b>un</b></li><ul><li>deux</li></ul></ul>",
+      "markdown": "- trois\n- **un**\n  - deux",
+      "texte": "• trois • un • deux",
+      "liens": []
+    },
+    {
+      "cas": "un titre qui finit par un dièse",
+      "html": "<h2>Le langage C #</h2><h3>##</h3><p><b>x</b></p>",
+      "markdown": "## Le langage C \\#\n\n### \\##\n\n**x**",
+      "texte": "Le langage C # ## x",
+      "liens": []
+    },
+    {
+      "cas": "une espace insécable dans une adresse",
+      "html": "<p><a href=\"https://exemple.fr/note&nbsp;1|(a)\">la note</a></p>",
+      "markdown": "[la note](https://exemple.fr/note%C2%A01%7C%28a%29)",
+      "texte": "la note",
+      "liens": ["https://exemple.fr/note%C2%A01%7C%28a%29"]
+    },
+    {
+      "cas": "Word : une liste numérotée « 2.1 »",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">2.<span>&nbsp;&nbsp; </span></span>deux</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">2.1<span>&nbsp;&nbsp; </span></span>un</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">2.2<span>&nbsp;&nbsp; </span></span><b>deux</b></p>",
+      "markdown": "2. deux\n   1. un\n   2. **deux**",
+      "texte": "2. deux 1. un 2. deux",
+      "liens": []
+    },
+    {
+      "cas": "une liste imbriquée qui ne commence pas à un",
+      "html": "<ol><li>un<ol start=\"3\"><li>trois</li><li><b>quatre</b></li></ol></li><li>deux</li></ol>",
+      "markdown": "1. un\n\n   3. trois\n   4. **quatre**\n2. deux",
+      "texte": "1. un 3. trois 4. quatre 2. deux",
+      "liens": []
     }
   ]
 }
