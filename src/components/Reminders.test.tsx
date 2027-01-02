@@ -6,16 +6,17 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { dueCount, enterDemo, getState, openPanel, openReminder, setState } from "../lib/store";
-import type { Reminder } from "../lib/types";
+import { dueCount, enterDemo, getState, openChannel, openPanel, openReminder, setState, tlKey } from "../lib/store";
+import type { BackendEvents, Reminder } from "../lib/types";
 import { Modals } from "./Dialogs";
+import { Main } from "./Main";
 import { Sidebar } from "./Navigation";
 import { RightPanel } from "./RightPanel";
 
 const faux = vi.hoisted(() => {
   // jsdom ne l’a pas ; le thème la lit dès son chargement.
   window.matchMedia = ((query: string) => ({ matches: false, media: query, addEventListener: () => {} })) as unknown as typeof window.matchMedia;
-  return { liste: [] as unknown[] };
+  return { liste: [] as unknown[], poignees: null as unknown };
 });
 
 // Le moteur garde la liste : un rappel ajouté est à venir, comme `reminder_add`.
@@ -25,6 +26,11 @@ vi.mock("../lib/demo", async (original) => {
     ...demo,
     createDemoBackend: () => {
       const backend = demo.createDemoBackend();
+      const { on } = backend;
+      backend.on = (handlers) => {
+        faux.poignees = handlers;
+        return on(handlers);
+      };
       const liste = () => [...faux.liste] as Reminder[];
       backend.remindersList = async () => liste();
       backend.reminderAdd = async (r) => {
@@ -69,11 +75,28 @@ const cliquer = async (b: HTMLElement) => {
   });
   await attendre();
 };
+/** Un vrai message du canal dans la démo, et son rappel, échu. */
+const echuVrai = () => {
+  const m = getState().timelines[tlKey(SALON, null)].items.find((x) => x.eventId)!;
+  return { ...rappel(m.eventId!, -30), body: m.body };
+};
+const moteur = () => faux.poignees as BackendEvents;
+/** L’heure vient : la bannière se montre, puis la liste change, comme dans le moteur. */
+const echoir = async (r: Reminder) => {
+  faux.liste = [r, rappel("$a-venir", 60)];
+  await act(async () => {
+    moteur().reminderDue(r);
+    moteur().reminders([...faux.liste] as Reminder[]);
+  });
+};
+const affiche = (key: string) => document.activeElement?.getAttribute("data-event-id") === key;
 const cles = () => getState().reminders.map((r) => r.key);
 
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   Element.prototype.scrollIntoView ??= () => {};
+  // Ni mise en page : le focus ne revient qu’à un élément affiché.
+  vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
   // jsdom n’a pas `CSS.escape`.
   vi.stubGlobal("CSS", { escape: (texte: string) => texte });
   vi.useFakeTimers({ now: MAINTENANT });
@@ -89,6 +112,7 @@ beforeEach(async () => {
     root.render(
       <>
         <Sidebar />
+        <Main />
         <RightPanel />
         <Modals />
       </>,
@@ -102,6 +126,7 @@ afterEach(async () => {
   container.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("le rappel échu est en tête, avec son heure, et la liste des canaux le dit", () => {
@@ -111,14 +136,77 @@ it("le rappel échu est en tête, avec son heure, et la liste des canaux le dit"
   expect(bouton(container.querySelector(".side")!, /^Rappels/).getAttribute("aria-label")).toBe("Rappels, 1 rappel échu");
 });
 
-it("ouvrir un rappel échu le retire ; un rappel à venir reste", async () => {
+it("ouvrir un rappel échu montre son message, puis le retire ; un rappel à venir reste", async () => {
+  await act(async () => openChannel(SALON));
+  await attendre();
+  const echu = echuVrai();
+  await echoir(echu);
   await cliquer(lignes()[1].querySelector<HTMLElement>(".result")!);
-  expect(cles()).toEqual(["$echu", "$a-venir"]);
+  await attendre(6_000);
+  expect(cles()).toEqual([echu.key, "$a-venir"]);
   await cliquer(lignes()[0].querySelector<HTMLElement>(".result")!);
-  expect(getState().channelId).toBe(SALON);
+  expect(affiche(echu.key)).toBe(true);
   expect(cles()).toEqual(["$a-venir"]);
   expect(dueCount(getState().reminders)).toBe(0);
   expect(bouton(container.querySelector(".side")!, /^Rappels/).getAttribute("aria-label")).toBeNull();
+});
+
+it("un message introuvable garde son rappel échu", async () => {
+  await cliquer(lignes()[0].querySelector<HTMLElement>(".result")!);
+  expect(getState().channelId).toBe(SALON);
+  await attendre(6_000);
+  expect(cles()).toEqual(["$echu", "$a-venir"]);
+});
+
+it("ouvert en vain depuis la liste, un rappel échu ne détourne pas non plus la bannière suivante", async () => {
+  await echoir(rappel("$echu", -30));
+  await cliquer(lignes()[0].querySelector<HTMLElement>(".result")!);
+  await attendre(6_000);
+  // Son message se charge plus tard : la bannière d’un autre message n’y mène pas.
+  const tardif = document.createElement("div");
+  tardif.className = "msg";
+  tardif.tabIndex = -1;
+  tardif.dataset.eventId = "$echu";
+  container.append(tardif);
+  await act(async () => moteur().openRoom(SALON));
+  await attendre(6_000);
+  expect(affiche("$echu")).toBe(false);
+  expect(cles()).toEqual(["$echu", "$a-venir"]);
+});
+
+// La bannière du rappel n’a pas été touchée ; la suivante, d’un message du même canal, l’est.
+it.each([
+  ["retiré", async () => cliquer(bouton(lignes()[0], /^Retirer le rappel échu/))],
+  [
+    "reporté",
+    async () => {
+      await cliquer(bouton(lignes()[0], /^Reporter…/));
+      await cliquer(bouton(document.querySelector('[role="dialog"]')!, /^Dans 2 heures$/));
+    },
+  ],
+  ["ouvert depuis la liste", async () => cliquer(lignes()[0].querySelector<HTMLElement>(".result")!)],
+] as const)("un rappel %s ne détourne pas la bannière suivante de son canal", async (_, geste) => {
+  await act(async () => openChannel(SALON));
+  await attendre();
+  const echu = echuVrai();
+  await echoir(echu);
+  await geste();
+  await act(async () => (document.activeElement as HTMLElement | null)?.blur());
+  await act(async () => moteur().openRoom(SALON));
+  await attendre(6_000);
+  expect(getState().channelId).toBe(SALON);
+  expect(affiche(echu.key)).toBe(false);
+});
+
+it("la bannière d’un rappel échu mène à son message, et le retire", async () => {
+  await act(async () => openChannel(SALON));
+  await attendre();
+  const echu = echuVrai();
+  await echoir(echu);
+  await act(async () => moteur().openRoom(SALON));
+  await attendre();
+  expect(affiche(echu.key)).toBe(true);
+  expect(cles()).toEqual(["$a-venir"]);
 });
 
 it("retirer un rappel échu, et le dire", async () => {
@@ -140,11 +228,15 @@ it("reporter un rappel échu : il repart à venir, à l’heure choisie, et le f
   expect(lignes()[1].contains(document.activeElement)).toBe(true);
 });
 
-it("la bannière d’un rappel reporté entre-temps ouvre son message sans le retirer", async () => {
-  const echu = rappel("$echu", -30);
+it("un rappel reporté entre-temps ouvre son message sans être retiré", async () => {
+  await act(async () => openChannel(SALON));
+  await attendre();
+  const echu = echuVrai();
+  await echoir(echu);
   await cliquer(bouton(lignes()[0], /^Reporter…/));
   await cliquer(bouton(document.querySelector('[role="dialog"]')!, /^Dans 1 heure$/));
   await act(async () => openReminder(echu));
   await attendre();
-  expect(cles()).toContain("$echu");
+  expect(affiche(echu.key)).toBe(true);
+  expect(cles()).toContain(echu.key);
 });

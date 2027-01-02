@@ -440,9 +440,10 @@ test("« Me le rappeler » : programmer un rappel, le voir, l'annuler (#661)", a
   const rappel = panneau.getByRole("listitem");
   await expect(rappel).toHaveCount(1);
   await expect(rappel).toContainText(/Rappel (demain )?à \d\d:\d\d/);
-  // « Reporter… » (#2004) rouvre la fenêtre des heures, et le focus revient au rappel.
-  await rappel.getByRole("button", { name: /^Reporter…/ }).click();
-  await fenetre.getByRole("button", { name: "Demain à 9 h" }).click();
+  // « Reporter… » (#2004) rouvre la fenêtre des heures, et le focus revient au rappel. Au clavier :
+  // dans WebKit, un clic ne donne pas le focus à un bouton.
+  await rappel.getByRole("button", { name: /^Reporter…/ }).press("Enter");
+  await fenetre.getByRole("button", { name: "Demain à 9 h" }).press("Enter");
   await expect(fenetre).toBeHidden();
   await expect(page.locator(".live-region")).toHaveText("Rappel reporté demain à 09:00.");
   await expect(rappel).toHaveCount(1);
