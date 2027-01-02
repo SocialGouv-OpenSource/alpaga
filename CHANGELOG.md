@@ -20,7 +20,7 @@ de description à la version publiée.
 - **Faire un lien d’un texte.** Sélectionnez un texte dans la zone de saisie et collez une adresse web : le texte devient un lien vers elle.
 - **Continuer une liste.** Dans la zone de saisie, au bout d’un élément, Maj + Entrée écrit la puce ou le numéro suivant, ou « > » dans une citation. Sur un élément vide, il l’efface et vous sortez de la liste. Si vous envoyez avec ⌘ ou Ctrl + Entrée, Entrée seule fait de même.
 - **Copier un tableau.** Un tableau reçu se copie avec « Copier », pour le coller dans un tableur. Le collage dans un vrai Excel, Calc ou Grist n’a pas encore été essayé.
-- **Description d’un canal.** Elle se lit en entier d’un clic, et ses adresses sont des liens.
+- **Description d’un canal.** Sur ordinateur, elle se lit en entier d’un clic, et ses adresses sont des liens.
 - **Se déconnecter.** S’il vous reste un message programmé, Alpaga vous demande d’abord confirmation.
 - **Mentions.** Un nom tapé sans le choisir dans la liste ne prévient plus personne, et « @room » écrit dans du code ou dans la réponse d’une notification ne prévient plus tout le canal. Les notifications reçues n’ont pas encore été vérifiées sur un vrai Tchap.
 - **Après un message refusé.** Un message écrit pendant l’envoi du précédent ne reste plus bloqué derrière un message refusé. Pas encore essayé sur un vrai serveur.
