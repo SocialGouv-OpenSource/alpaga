@@ -2,7 +2,8 @@
 // messages, visio et signets du canal (ses messages épinglés), et le menu des
 // services. Tout s’ouvre dans le navigateur, où la session ProConnect sert.
 
-import { useMemo, type ComponentType } from "react";
+import { useMemo, useRef, type ComponentType } from "react";
+import { neighbours, useFocusHandoff } from "../lib/focus";
 import { openExternal } from "../lib/links";
 import { pinnedLinks, type PinnedLink } from "../lib/pinned";
 import type { MessageLink } from "../lib/markdown";
@@ -184,11 +185,19 @@ export function Bookmarks({ c }: { c: Channel }) {
   );
 }
 
+/** Un signet retiré laisse le focus à son voisin ; le dernier, qui emporte la barre, au nom du canal. */
+const afterBookmark = (bookmark: HTMLElement) => [
+  ...neighbours(bookmark, ".bookmark").map((x) => x?.querySelector(".bookmark-open")),
+  bookmark.closest("main")?.querySelector(".head-name"),
+];
+
 function Bookmark({ roomId, link, canPin }: { roomId: string; link: PinnedLink; canPin: boolean }) {
   const service = link.suite?.service ?? null;
   const label = link.label ?? service?.item ?? siteOf(link.href);
+  const ref = useRef<HTMLSpanElement>(null);
+  useFocusHandoff(ref, afterBookmark);
   return (
-    <span className="bookmark">
+    <span className="bookmark" ref={ref}>
       <button
         type="button"
         className="bookmark-open"

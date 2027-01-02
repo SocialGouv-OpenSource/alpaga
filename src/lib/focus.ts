@@ -3,7 +3,7 @@
 // en se fermant, elle le rend à ce qui l'avait avant, comme le panneau de droite.
 
 import { IS_MOBILE } from "../mobile/platform";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { closeDrawer, drawerOpen, isNarrow, openDrawer } from "./drawer";
 
 const FOCUSABLE = [
@@ -60,6 +60,37 @@ export function nearestRow(el: HTMLElement): HTMLElement | null {
 export function focusIsLost() {
   const active = document.activeElement;
   return !active || active === document.body;
+}
+
+/**
+ * Quand l'élément de `ref` quitte la page avec le focus (#1959), celui-ci passe à la première
+ * des `places` encore là. Qu'on l'ait retiré soi-même ou qu'un autre l'ait fait, d'ailleurs ;
+ * rien ne bouge si le focus était ailleurs. `places` lit la page juste avant le retrait.
+ */
+export function useFocusHandoff(
+  ref: RefObject<HTMLElement | null>,
+  places: (el: HTMLElement) => (Element | null | undefined)[],
+) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (!el?.contains(document.activeElement)) return;
+      const next = places(el);
+      // La page finit de changer d'abord.
+      queueMicrotask(() => {
+        if (!focusIsLost()) return;
+        const place = next.find((x) => x?.isConnected);
+        if (place instanceof HTMLElement) place.focus({ preventScroll: true });
+      });
+    };
+  }, [ref, places]);
+}
+
+/** Les voisins de `el` parmi les `selector` de la même rangée : le suivant, puis le précédent. */
+export function neighbours(el: HTMLElement, selector: string): (Element | undefined)[] {
+  const all = [...(el.parentElement?.querySelectorAll(selector) ?? [])];
+  const at = all.indexOf(el);
+  return at < 0 ? [] : [all[at + 1], all[at - 1]];
 }
 
 // Derniers éléments qui ont eu le focus : hors des fenêtres ; hors des menus
