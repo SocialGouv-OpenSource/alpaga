@@ -76,10 +76,7 @@ use matrix_sdk::{
                 history_visibility::{HistoryVisibility, RoomHistoryVisibilityEventContent},
                 join_rules::JoinRule,
                 member::MembershipState,
-                message::{
-                    EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType, ReplyWithinThread,
-                    RoomMessageEventContent,
-                },
+                message::{FormattedBody, MessageFormat, MessageType, ReplyWithinThread, RoomMessageEventContent},
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
             },
@@ -3944,6 +3941,8 @@ impl MatrixService {
             ),
             None => RoomMessageEventContent::text_plain(url.as_str()),
         };
+        // `m.mentions` vide (#1843) : un titre qui contient « @room » ou un nom ne prévient personne.
+        let content = content.add_mentions(matrix_sdk::ruma::events::Mentions::new());
         let event_id = room.send(content).await.context("envoi du lien")?.response.event_id;
         update_pins(&room, |pinned| {
             pinned.retain(|id| Some(id) != replaced.as_ref());
@@ -4560,17 +4559,18 @@ impl MatrixService {
     }
 
     /// « /me » (#742) : une action à la troisième personne (`m.emote`), comme
-    /// dans Element et Mattermost. En Markdown, sans mention ni aperçu.
+    /// dans Element et Mattermost. En Markdown, avec ses mentions, sans aperçu.
     pub fn send_emote(
         self: Arc<Self>,
         room_id: String,
         thread_root: Option<String>,
         body: String,
+        mentions: Option<compose::OutgoingMentions>,
     ) -> impl Future<Output = Result<()>> + Send + use<> {
         let (this, to) = (self.clone(), room_id.clone());
         self.in_turn(&to, async move {
             let timeline = this.timeline(&room_id, thread_root.as_deref()).await?;
-            let content = RoomMessageEventContent::new(MessageType::Emote(EmoteMessageEventContent::markdown(body)));
+            let content = compose::emote_content(body, mentions)?.with_relation(None);
             sending::wake(timeline.room());
             timeline.send(content.into()).await.context("envoi du message")?;
             if let Some(root) = thread_root {
@@ -4582,8 +4582,8 @@ impl MatrixService {
 
     /// Transfère un message vers un autre salon (#616), comme Element : son
     /// contenu repart tel quel (texte, mise en forme, ou fichier sans nouvel
-    /// envoi, mêmes informations de fichier). Sans relation ni `m.mentions` :
-    /// ni fil, ni réponse, et personne n'est prévenu à nouveau. Un fichier
+    /// envoi, mêmes informations de fichier). Sans relation, et `m.mentions` vide :
+    /// ni fil, ni réponse, et personne n'est prévenu à nouveau (#1843). Un fichier
     /// chiffré porte sa clé : il ne part que vers un salon chiffré.
     pub fn forward_message(
         self: Arc<Self>,
@@ -4625,7 +4625,8 @@ impl MatrixService {
                 ));
             }
             sending::wake(&target);
-            target.send_queue().send(RoomMessageEventContent::new(msgtype).into()).await.context("transfert du message")?;
+            let content = RoomMessageEventContent::new(msgtype).add_mentions(matrix_sdk::ruma::events::Mentions::new());
+            target.send_queue().send(content.into()).await.context("transfert du message")?;
             Ok(())
         })
     }

@@ -4589,7 +4589,8 @@ async function runCommand(
     case "me":
       if (!arg) return "Écrivez l’action après /me, par exemple « /me arrive dans 5 minutes ».";
       try {
-        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, arg));
+        const { markdown, mentions } = withMentions(arg, refs);
+        await followed(roomId, threadRoot, backend.sendEmote(roomId, threadRoot, markdown, mentions));
         return null;
       } catch (e) {
         return `Message non envoyé : ${errorText(e)}`;

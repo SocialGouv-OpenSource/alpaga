@@ -211,7 +211,10 @@ impl MatrixService {
             }
         };
         let timeline = self.timeline(&upload.room_id, upload.thread_root.as_deref()).await?;
-        let config = AttachmentConfig { info: Some(info(mimetype, &upload, bytes.len())), ..Default::default() };
+        // `m.mentions` vide (#1843) : un nom de fichier ne prévient personne.
+        let mentions = Some(matrix_sdk::ruma::events::Mentions::new());
+        let info = Some(info(mimetype, &upload, bytes.len()));
+        let config = AttachmentConfig { info, mentions, ..Default::default() };
         sending::wake(timeline.room());
         let source = AttachmentSource::Data { bytes, filename: antivirus::visible_name(&upload.name) };
         // Le type est celui qu'attend le SDK : `mimetype` s'y lit, sinon fichier quelconque.
