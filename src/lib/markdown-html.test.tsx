@@ -232,6 +232,10 @@ describe("rendu", () => {
         expect(container.querySelector(".md-task-box"), body).toBeNull();
         expect(container.textContent, body).toContain("[x");
       }
+      // Dans un bloc de code reçu en HTML, une liste garde son texte tel quel.
+      await lire("", "<pre><ul><li>[x] a</li></ul></pre>");
+      expect(container.querySelector(".md-task-box")).toBeNull();
+      expect(container.textContent).toContain("[x] a");
       await lire("- [x](https://exemple.fr/) lien");
       expect(container.querySelector(".md-task-box")).toBeNull();
       expect(container.querySelector("a")?.textContent).toBe("x");
