@@ -34,7 +34,7 @@ test("« Nouvelle section… » du bouton « Créer » : le nom est obligatoire,
   await nom.fill("Projets");
   await creer.click();
   await expect(fenetre(page, "Nouvelle section")).toBeHidden();
-  await expect(annonce(page)).toHaveText("Section « Projets » créée.");
+  await expect(annonce(page)).toHaveText("Section « Projets » créée.");
 
   // Vide, elle se voit quand même, avec ses propres actions, juste avant « Canaux ».
   await expect(section(page, "Projets").locator(".srow")).toHaveCount(0);
@@ -57,7 +57,7 @@ test("« Nouvelle section… » du menu d'un canal : la fenêtre dit quel canal 
   // Entrée vaut « Créer ».
   await page.keyboard.press("Enter");
   await expect(fenetre(page, "Nouvelle section")).toBeHidden();
-  await expect(annonce(page)).toHaveText("Section « Détente » créée. café y est rangé.");
+  await expect(annonce(page)).toHaveText("Section « Détente » créée. café y est rangé.");
   await expect(section(page, "Détente").getByRole("button", { name: "café", exact: true })).toBeVisible();
   await expect(section(page, "Canaux").getByRole("button", { name: "café", exact: true })).toHaveCount(0);
 });
@@ -79,7 +79,7 @@ test("« Renommer… » : le nom actuel est proposé, rien à enregistrer tant q
   await nom.fill("Bascule vers Tchap");
   await enregistrer.click();
   await expect(fenetre(page, "Renommer la section")).toBeHidden();
-  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » renommée « Bascule vers Tchap ».");
+  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » renommée « Bascule vers Tchap ».");
 
   await expect(titres(page).filter({ hasText: "Migration Mattermost" })).toHaveCount(0);
   await expect(
@@ -117,7 +117,7 @@ test("« Supprimer la section… » : « Annuler » la garde ; supprimée, ses c
   await ouvrir();
   await fen.getByRole("button", { name: "Supprimer", exact: true }).click();
   await expect(fen).toBeHidden();
-  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » supprimée.");
+  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » supprimée.");
   await expect(titres(page)).toHaveText(["Non lus", "Canaux", "Messages directs"]);
   await expect(section(page, "Canaux").getByRole("button", { name: /^migration-tchap(,|$)/ })).toBeVisible();
   // Son canal non lu reste en tête, dans « Non lus », et rejoint « Canaux » une fois lu.
@@ -135,8 +135,8 @@ test("« Descendre » puis « Monter » : la section change de place, et c'est d
   };
   await choisir("Descendre");
   await expect(titres(page)).toHaveText(["Non lus", "Canaux", "Migration Mattermost", "Messages directs"]);
-  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » descendue d’un cran.");
+  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » descendue d’un cran.");
   await choisir("Monter");
   await expect(titres(page)).toHaveText(["Non lus", "Migration Mattermost", "Canaux", "Messages directs"]);
-  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » montée d’un cran.");
+  await expect(annonce(page)).toHaveText("Section « Migration Mattermost » montée d’un cran.");
 });

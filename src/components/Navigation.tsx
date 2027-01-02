@@ -1054,7 +1054,7 @@ function SectionMenu({ id, name, shown, custom }: { id: string; name: string; sh
               className="menu-item"
               onClick={pick(() => {
                 setSectionSort(id, choice.sort);
-                announce(`Section « ${name} » triée ${choice.label.toLowerCase()}.`);
+                announce(`Section « ${name} » triée ${choice.label.toLowerCase()}.`);
               })}
             >
               <span className="menu-check">{choice.sort === sort && <IconCheck />}</span>

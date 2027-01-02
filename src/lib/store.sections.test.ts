@@ -70,10 +70,10 @@ afterEach(async () => {
 });
 
 const gestures: [string, () => Promise<unknown>, string][] = [
-  ["créer", () => createSection(" Veille ", null), "Section « Veille » créée."],
-  ["renommer", () => renameSection(PROJETS, "Chantiers"), "Section « Projets » renommée « Chantiers »."],
-  ["descendre", () => moveSection(PROJETS, [PROJETS, "channels"], 1), "Section « Projets » descendue d’un cran."],
-  ["supprimer", () => deleteSection(PROJETS), "Section « Projets » supprimée."],
+  ["créer", () => createSection(" Veille ", null), "Section « Veille » créée."],
+  ["renommer", () => renameSection(PROJETS, "Chantiers"), "Section « Projets » renommée « Chantiers »."],
+  ["descendre", () => moveSection(PROJETS, [PROJETS, "channels"], 1), "Section « Projets » descendue d’un cran."],
+  ["supprimer", () => deleteSection(PROJETS), "Section « Projets » supprimée."],
 ];
 
 it.each(gestures)("%s : dit une fois, avec le nom", async (_, gesture, sentence) => {

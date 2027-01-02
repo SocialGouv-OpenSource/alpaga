@@ -6166,7 +6166,7 @@ export async function createSection(name: string, roomId: string | null): Promis
   try {
     await backend.createSection(name.trim(), teamId, roomId ? [roomId] : []);
     const filed = channelById(state, roomId);
-    announce(`Section « ${name.trim()} » créée.${filed ? ` ${filed.name} y est rangé.` : ""}`);
+    announce(`Section « ${name.trim()} » créée.${filed ? ` ${filed.name} y est rangé.` : ""}`);
     return null;
   } catch (e) {
     return errorText(e);
@@ -6178,7 +6178,7 @@ export async function renameSection(id: string, name: string): Promise<string | 
   const before = sectionName(id);
   const sections = state.sections.map((x) => (x.id === id ? { ...x, name: n } : x));
   const failure = await changeLayout(sections, state.sectionOrder, () => backend.renameSection(id, n));
-  if (!failure) announce(`Section « ${before} » renommée « ${n} ».`);
+  if (!failure) announce(`Section « ${before} » renommée « ${n} ».`);
   return failure;
 }
 
@@ -6187,7 +6187,7 @@ export async function deleteSection(id: string): Promise<string | null> {
   const sections = state.sections.filter((x) => x.id !== id);
   const order = state.sectionOrder.filter((x) => x !== id);
   const failure = await changeLayout(sections, order, () => backend.deleteSection(id));
-  if (!failure) announce(`Section « ${name} » supprimée.`);
+  if (!failure) announce(`Section « ${name} » supprimée.`);
   return failure;
 }
 
@@ -6201,7 +6201,7 @@ export async function moveSection(id: string, shown: string[], step: -1 | 1) {
   order.splice(step < 0 ? at : at + 1, 0, id);
   const failure = await changeLayout(state.sections, order, () => backend.setSectionOrder(order));
   if (failure) notify(`Déplacement impossible : ${failure}`);
-  else announce(`Section « ${name} » ${step < 0 ? "montée" : "descendue"} d’un cran.`);
+  else announce(`Section « ${name} » ${step < 0 ? "montée" : "descendue"} d’un cran.`);
 }
 
 // ------------------------------------------------- conversations directes

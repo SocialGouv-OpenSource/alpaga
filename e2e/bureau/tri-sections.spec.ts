@@ -16,7 +16,7 @@ test("le tri d'une section se choisit dans son menu, et reste après un recharge
   await expect(menu(page).getByRole("menuitemradio", { name: "Par nom" })).toHaveAttribute("aria-checked", "true");
   await menu(page).getByRole("menuitemradio", { name: "Par activité récente" }).click();
   await expect(menu(page)).toBeHidden();
-  await expect(page.locator(".live-region .sr-only")).toHaveText("Section « Canaux » triée par activité récente.");
+  await expect(page.locator(".live-region .sr-only")).toHaveText("Section « Canaux » triée par activité récente.");
 
   await page.reload();
   await expect(page.getByRole("log", { name: "Messages qui arrivent" })).toBeAttached();
