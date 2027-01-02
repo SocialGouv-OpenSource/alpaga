@@ -9,6 +9,9 @@ const saisie = (page: Page) => page.getByRole("textbox", { name: /^Message dans 
 const barre = (page: Page) => page.getByRole("toolbar", { name: "Mise en forme" });
 const dernierMessage = (page: Page) => page.getByRole("main").locator(".msg[data-id]").last().locator(".md");
 
+const canal = (page: Page, nom: string) =>
+  page.getByRole("navigation", { name: "Canaux" }).getByRole("button", { name: new RegExp(`^${nom}(,|$)`) }).first();
+
 /** Le texte de la zone de saisie et sa sélection : [texte, début, fin]. */
 const etat = (page: Page) =>
   saisie(page).evaluate((el) => {
@@ -216,32 +219,34 @@ for (const avecModificateur of [false, true]) {
       await expect(saisie(page), bouton).toHaveValue(attendu);
     }
 
-    // Une seule annulation défait la ligne et sa puce. Le début vient d'un bouton, pas de la
-    // frappe : sous le WebKit de Playwright, sur Mac, une annulation la défait toute.
-    await saisie(page).fill("un");
-    await saisie(page).press("End");
-    await appuyer(page, "Liste à puces");
-    await page.keyboard.press(touche);
-    await expect(saisie(page)).toHaveValue("- un\n- ");
-    await page.keyboard.press("ControlOrMeta+z");
-    await expect(saisie(page)).toHaveValue("- un");
-    // De même pour l'élément vide qui s'efface, même seul.
-    await saisie(page).fill("");
-    await appuyer(page, "Liste à puces");
-    await page.keyboard.press(touche);
-    await expect(saisie(page)).toHaveValue("");
-    await page.keyboard.press("ControlOrMeta+z");
-    await expect(saisie(page)).toHaveValue("- ");
+    // Une seule annulation défait la ligne et sa puce, ou rend l'élément effacé. Le texte vient
+    // d'un brouillon : sous WebKit, sur Mac, une annulation enlèverait aussi ce qui vient d'être écrit.
+    for (const [brouillon, suite] of [
+      ["- un", "- un\n- "],
+      ["- un\n- ", "- un\n\n"],
+      ["- ", ""],
+    ]) {
+      await saisie(page).fill(brouillon);
+      await canal(page, "migration-tchap").click();
+      await expect(saisie(page)).toHaveAccessibleName(/migration-tchap/);
+      await canal(page, "général").click();
+      await expect(saisie(page)).toHaveValue(brouillon);
+      await saisie(page).focus();
+      await saisie(page).evaluate((zone, fin) => (zone as HTMLTextAreaElement).setSelectionRange(fin, fin), brouillon.length);
+      await page.keyboard.press(touche);
+      await expect(saisie(page)).toHaveValue(suite);
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect(saisie(page), "après l'annulation").toHaveValue(brouillon);
+    }
 
     // Un raccourci au bout de l'élément devient son emoji, comme devant tout blanc.
-    await page.keyboard.press("End");
-    await page.keyboard.type("merci :)");
+    await saisie(page).fill("- merci");
+    await page.keyboard.type(" :)");
     await page.keyboard.press(touche);
     await expect(saisie(page)).toHaveValue("- merci 🙂\n- ");
 
     // Un bloc de code garde son retour à la ligne ordinaire.
     await saisie(page).fill("```\n- un");
-    await saisie(page).press("ControlOrMeta+End");
     await page.keyboard.press(touche);
     await expect(saisie(page)).toHaveValue("```\n- un\n");
   });
