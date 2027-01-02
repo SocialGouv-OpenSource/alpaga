@@ -32,6 +32,7 @@ pub mod page;
 pub mod panne;
 pub mod partages;
 pub mod rapports;
+pub mod reactions;
 pub mod remplacement;
 pub mod saisie;
 pub mod sas;

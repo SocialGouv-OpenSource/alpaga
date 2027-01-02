@@ -169,6 +169,8 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
         fenetre_verification(frame, etape);
     } else if let (Some(transfert), Session::Ready { .. }) = (&appli.transfert, &appli.session) {
         crate::transferer::dessiner(frame, appli, transfert);
+    } else if let (Some(choix), Session::Ready { .. }) = (&appli.reaction, &appli.session) {
+        crate::reactions::dessiner(frame, choix);
     } else if let (Some(aller), Session::Ready { .. }) = (&appli.aller, &appli.session) {
         fenetre_aller(frame, appli, aller);
     } else if let (Some(direct), Session::Ready { .. }) = (&appli.direct, &appli.session) {
@@ -933,6 +935,9 @@ fn aide_du_message(appli: &Appli) -> String {
         touches.extend(["g : enregistrer", "r : rappel", "l : copier le lien du message"]);
     }
     touches.push("1 👍  2 ❤️  3 😂  4 🎉  5 👀  6 ✅");
+    if message.gardable() {
+        touches.push("+ : autre réaction");
+    }
     touches.join("   ")
 }
 
