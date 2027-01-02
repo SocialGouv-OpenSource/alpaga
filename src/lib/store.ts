@@ -822,7 +822,7 @@ function placeToReopen(s: State): Place | null {
   const kept = load<Partial<Place> | null>(LAST_PLACE_KEY, null);
   if (typeof kept?.channelId !== "string" || typeof kept.teamId !== "string") return null;
   const id = s.replaced.find((c) => c.id === kept.channelId)?.replacedBy ?? kept.channelId;
-  const channel = s.channels.find((c) => c.id === id && !c.invited);
+  const channel = s.channels.find((c) => c.id === id && !c.invited && !c.hidden);
   if (!channel) return null;
   // Une conversation directe est dans toutes les équipes : la première, si la sienne a disparu.
   const teams = railTeams(s.teams, s.channels);
@@ -1030,7 +1030,7 @@ export function inTeam(c: Channel, teamId: string) {
 }
 
 function firstChannel(channels: Channel[], teamId: string): Channel | undefined {
-  const candidates = channels.filter((c) => inTeam(c, teamId) && !c.invited);
+  const candidates = channels.filter((c) => inTeam(c, teamId) && !c.invited && !c.hidden);
   return candidates.filter((c) => !isDirect(c)).sort(byName)[0] ?? candidates.sort(byRecency)[0];
 }
 
@@ -2121,7 +2121,7 @@ function onTimeline(update: TimelineUpdate) {
 function lastOpened(s: State, teamId: string): Channel | undefined {
   const last = s.lastChannel[teamId];
   const id = s.replaced.find((c) => c.id === last)?.replacedBy ?? last;
-  return s.channels.find((c) => c.id === id && inTeam(c, teamId));
+  return s.channels.find((c) => c.id === id && inTeam(c, teamId) && !c.hidden);
 }
 
 function ensureSelection() {
@@ -3581,6 +3581,9 @@ export async function openChannel(roomId: string, byUser = false, exact = false)
   }
   if (roomId in state.unreadFrom && roomId !== previous) unreadFromSeen.add(roomId);
   if (!channel || channel.invited) return;
+  // Ouverte par « Aller à… », « Nouveau message », une fiche ou une notification : elle revient
+  // dans la liste (#1825).
+  if (channel.hidden) void setConversationHidden(roomId, false);
   const key = tlKey(roomId, null);
   restoreDraft(roomId, null);
   visitTimeline(key);
@@ -5907,18 +5910,22 @@ function notified(c: Channel, mode: NotifyMode | null): Channel {
  */
 const pendingPlaces = new Map<string, { target: Placement; token: object }>();
 const pendingNotify = new Map<string, { mode: NotifyMode | null; token: object }>();
+const pendingHidden = new Map<string, { hidden: boolean; token: object }>();
 const pendingRoomMention = new Map<string, { ignored: boolean; token: object }>();
 let pendingLayout: { sections: Section[]; sectionOrder: string[]; token: object } | null = null;
 const SETTLE_MS = 1500;
 
 function withPending(update: RoomsUpdate): Partial<State> {
   const channels =
-    pendingPlaces.size || pendingNotify.size || pendingRoomMention.size
+    pendingPlaces.size || pendingNotify.size || pendingRoomMention.size || pendingHidden.size
       ? update.channels.map((c) => {
           const place = pendingPlaces.get(c.id);
           const chosen = pendingNotify.get(c.id);
           const room = pendingRoomMention.get(c.id);
-          const shown = place ? placed(c, place.target) : c;
+          const listed = pendingHidden.get(c.id);
+          // Un message arrivé pendant l’enregistrement la garde dans la liste.
+          const kept = listed ? { ...c, hidden: listed.hidden && canHide(c) } : c;
+          const shown = place ? placed(kept, place.target) : kept;
           const told = room ? { ...shown, ignoreRoomMention: room.ignored } : shown;
           return chosen ? notified(told, chosen.mode) : told;
         })
@@ -5956,6 +5963,42 @@ export async function placeChannel(roomId: string, target: Placement) {
   } catch (e) {
     release();
     notify(`Rangement impossible : ${errorText(e)}`);
+    await resyncRooms();
+  }
+}
+
+/**
+ * « Masquer de la liste » (#1825) se propose-t-il ? Pour une conversation privée seulement, et ni
+ * en favori ni non lue : ce que l’on a mis en avant, ou qui attend, ne se masque pas par erreur.
+ */
+export const canHide = (c: Channel) => isDirect(c) && !c.invited && !c.favourite && !c.unread && !c.mentions;
+
+/**
+ * Masque une conversation privée de la liste, ou l’y remet (#1825), sur tous les appareils. Le
+ * moteur la fait revenir au message suivant. Masquée alors qu’elle est ouverte, elle laisse la
+ * place à un autre canal, comme quand on la quitte.
+ */
+export async function setConversationHidden(roomId: string, hidden: boolean) {
+  const token = {};
+  pendingHidden.set(roomId, { hidden, token });
+  setState((s) => ({ channels: s.channels.map((c) => (c.id === roomId ? { ...c, hidden } : c)) }));
+  const release = () => {
+    if (pendingHidden.get(roomId)?.token === token) pendingHidden.delete(roomId);
+  };
+  if (hidden && state.channelId === roomId) {
+    closeChannel();
+    const next = autoOpen ? firstChannel(state.channels, state.teamId) : undefined;
+    if (next) void openChannel(next.id);
+  }
+  try {
+    await backend.setConversationHidden(roomId, hidden);
+    const name = channelById(state, roomId)?.name;
+    if (hidden && name) announce(`${name} : conversation masquée de la liste. Elle y reviendra au prochain message.`);
+    window.setTimeout(release, SETTLE_MS);
+  } catch (e) {
+    release();
+    // Rouverte mais pas encore remise dans la liste : la conversation s’affiche, rien à dire.
+    if (hidden) notify(`Conversation non masquée : ${errorText(e)}`);
     await resyncRooms();
   }
 }

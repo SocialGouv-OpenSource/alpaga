@@ -1915,6 +1915,7 @@ mod tests {
             invited: false,
             order: 0,
             section: None,
+            hidden: false,
             aliases: Vec::new(),
             replaced_by: None,
         }
