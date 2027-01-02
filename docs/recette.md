@@ -248,6 +248,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Tout marquer comme lu (#606) : avec plusieurs canaux non lus dans une équipe, « Tout marquer comme lu… » (menu de l’équipe ; au téléphone, options de l’équipe) donne leur nombre, puis les fait passer en lus, sur Tchap web aussi. Les fils non lus et les messages directs gardent leur pastille. Même chose depuis le menu d’une section personnelle. Sans canal non lu, la fenêtre le dit.
 - [ ] Téléphone, VoiceOver ou TalkBack (#997) : après « Tout marquer comme lu », le lecteur d’écran dit combien de canaux ont été marqués lus ; après « Me le rappeler… », il dit l’heure du rappel. Rien de plus ne s’affiche.
 - [ ] Bureau, canal suivant au clavier (#648) : ⌥ ↓ et ⌥ ↑ (Alt sous Windows et Linux) ouvrent le canal suivant et précédent de la liste, en bouclant ; avec Maj, le prochain non lu, en sautant les canaux lus. Dans la zone de saisie avec du texte, ⌥ ↑ déplace le curseur et ne change pas de canal.
+- [ ] Bureau, liste des canaux au clavier (#1920) : avec Tab, la liste ne compte qu’un arrêt, le canal ouvert, puis « Options de … » ; l’arrêt suivant est « Parcourir les canaux ». ↑ et ↓ passent d’une ligne à l’autre, titres de section compris, Début et Fin vont aux deux bouts, et Entrée ouvre le canal. Replier une section, ou ranger un canal ailleurs par ses options : le focus reste dans la liste. Sur Mac, avec la navigation au clavier de macOS activée.
 
 ### Notifications
 

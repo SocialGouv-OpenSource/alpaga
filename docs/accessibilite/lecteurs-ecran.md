@@ -63,6 +63,7 @@ Les mêmes étapes pour les quatre lecteurs d’écran. Leurs gestes sont dans l
      - l’activer ouvre la fenêtre « Équipes » : le curseur se pose sur l’équipe affichée, signalée comme choisie, et la liste annonce son nombre d’équipes. Chaque équipe est lue avec ses mentions ou ses non-lus ;
      - choisir une équipe ferme la fenêtre et rend le curseur au bouton. Noter si le geste Échap la ferme aussi. Le glissement vers la droite, qui ouvre le tiroir sans lecteur d’écran, n’est pas nécessaire.
    - Bureau : le dernier arrêt de Tab de la liste, après « Parcourir les canaux », est sa poignée, lue comme un séparateur « Largeur de la liste des canaux », avec sa largeur (« 264 pixels »). → l’élargit et ← la rétrécit (#1677). Dans « Apparence », « Rétrécir » et « Élargir » font de même, et la nouvelle largeur est dite.
+   - Bureau, au clavier (#1920) : les lignes de la liste sont un seul arrêt de Tab, le canal ouvert, suivi de ses options. ↑ et ↓ passent d’une ligne à l’autre, titres de section compris, et chacune est lue avec son état ; Début et Fin vont aux deux bouts. Sous NVDA, le faire en mode formulaire, et noter si les flèches y passent sans changer de mode. En mode navigation, chaque ligne et ses options restent lues.
 4. **Lire les messages.**
    - Pour chaque message : l’auteur, l’heure, puis le texte. Sur le bureau viennent ensuite ses actions : trois réactions rapides (« Réagir 👍 »…), « Réagir », « Répondre dans le fil », « Plus d’actions »…
    - Bureau, au clavier (#133) : la liste des messages est un seul arrêt de Tab.
