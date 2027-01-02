@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # version-seule.sh BASE TETE : réussit si TETE ne change, par rapport à BASE, que le numéro de
-# version de l'app, le numéro de build de l'iPhone et le CHANGELOG, comme une PR de version
-# (version.yml, #593). Lu par « Fichiers changés » (checks.yml) : une telle PR traverse la file
-# sans les essais lourds.
-# Chaque fichier changé, hors CHANGELOG.md, doit être de la liste ci-dessous, et redevenir
-# identique au nouveau une fois l'ancien numéro remplacé par le nouveau.
+# version de l'app, le numéro de build de l'iPhone, le CHANGELOG, et le guide et la recette où les
+# ajouts des PR se rangent (#1933), comme une PR de version (version.yml, #593). Lu par « Fichiers
+# changés » (checks.yml) : une telle PR traverse la file sans les essais lourds.
+# Chaque fichier changé doit être de la liste ci-dessous. Hors des textes, qu'aucun essai lourd ne
+# lit, il doit redevenir identique au nouveau une fois l'ancien numéro remplacé par le nouveau.
 set -euo pipefail
 
 base=$1
@@ -12,8 +12,9 @@ tete=$2
 
 fichiers=$(git diff --name-only "$base" "$tete")
 [ -n "$fichiers" ] || exit 1
-autorises='^(CHANGELOG\.md|package\.json|package-lock\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock|src-tauri/tauri\.conf\.json|src-tauri/tauri\.ios\.conf\.json|src-tauri/gen/apple/alpaga_iOS/Info\.plist)$'
-if grep -Evq "$autorises" <<< "$fichiers"; then exit 1; fi
+textes='^(CHANGELOG\.md|docs/(guide|recette)\.md|docs/ajouts/[0-9][0-9a-z-]*\.md)$'
+autorises='^(package\.json|package-lock\.json|src-tauri/Cargo\.toml|src-tauri/Cargo\.lock|src-tauri/tauri\.conf\.json|src-tauri/tauri\.ios\.conf\.json|src-tauri/gen/apple/alpaga_iOS/Info\.plist)$'
+if grep -Evq -e "$textes" -e "$autorises" <<< "$fichiers"; then exit 1; fi
 
 ancienne=$(git show "$base:src-tauri/tauri.conf.json" | jq -er .version)
 nouvelle=$(git show "$tete:src-tauri/tauri.conf.json" | jq -er .version)
@@ -47,7 +48,7 @@ normal() { # les fichiers JSON comparés triés ; les autres finis par un saut d
 }
 
 while IFS= read -r f; do
-  [ "$f" = CHANGELOG.md ] && continue
+  if [[ $f =~ $textes ]]; then continue; fi
   if ! diff -q <(git show "$base:$f" | corriger "$f") <(git show "$tete:$f" | normal "$f") >/dev/null; then
     echo "$f change autre chose que le numéro de version." >&2
     exit 1

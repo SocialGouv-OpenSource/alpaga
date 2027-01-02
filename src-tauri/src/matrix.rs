@@ -40,10 +40,7 @@ use matrix_sdk::{
     event_cache::EventCacheError,
     media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings},
     notification_settings::{NotificationSettings, RoomNotificationMode},
-    room::{
-        ListThreadsOptions,
-        reply::{EnforceThread, Reply},
-    },
+    room::{ListThreadsOptions, reply::EnforceThread},
     ruma::{
         DeviceId, EventEncryptionAlgorithm, EventId, Int, OwnedDeviceId, OwnedEventId, OwnedMxcUri, OwnedRoomId,
         OwnedServerName, OwnedTransactionId, OwnedUserId, RoomId, RoomOrAliasId, RoomVersionId, ServerName, UInt,
@@ -80,8 +77,8 @@ use matrix_sdk::{
                 join_rules::JoinRule,
                 member::MembershipState,
                 message::{
-                    AddMentions, EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType,
-                    ReplyWithinThread, RoomMessageEventContent,
+                    EmoteMessageEventContent, FormattedBody, MessageFormat, MessageType, ReplyWithinThread,
+                    RoomMessageEventContent,
                 },
                 pinned_events::RoomPinnedEventsEventContent,
                 power_levels::{RoomPowerLevels, SyncRoomPowerLevelsEvent, UserPowerLevel},
@@ -219,6 +216,9 @@ pub(crate) mod room_mentions;
 #[cfg(test)]
 mod rooms_tests;
 pub(crate) mod saved;
+pub(crate) mod scheduled;
+#[cfg(test)]
+mod scheduled_tests;
 pub(crate) mod search;
 #[cfg(all(test, desktop, not(sans_tauri)))]
 mod search_tests;
@@ -226,6 +226,9 @@ mod sending;
 mod session_tasks;
 #[cfg(test)]
 pub(crate) mod session_tests;
+mod shared_rooms;
+#[cfg(test)]
+mod shared_rooms_tests;
 mod sso;
 pub(crate) mod startup;
 #[cfg(test)]
@@ -246,6 +249,9 @@ pub(crate) mod unmarked;
 mod unread_tests;
 #[cfg(test)]
 mod unreadable_events_tests;
+pub(crate) mod unsent;
+#[cfg(test)]
+mod unsent_tests;
 pub(crate) mod uploads;
 #[cfg(test)]
 mod verification_tests;
@@ -346,10 +352,6 @@ impl TimelineHandle {
         }
     }
 }
-
-/// Au-delà, la réponse à un message que l'appareil n'a pas gardé est refusée (#1631) : le SDK
-/// insiste un quart d'heure, et les messages suivants attendent leur tour.
-const REPLY_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 15 });
 
 /// Canal ouvert sur un message (#614), avec la timeline centrée qui le montre :
 /// une timeline remplacée entre-temps n'en hérite pas.
@@ -506,6 +508,8 @@ pub struct MatrixService {
     section_writes: AsyncMutex<()>,
     /// Un choix « suivre ce fil » à la fois (#1773) : chacun part de la liste du serveur.
     follow_writes: AsyncMutex<()>,
+    /// Un changement à la fois parmi les envois refusés (#1940).
+    unsent_moves: AsyncMutex<()>,
     /// Fils (racine → salon) où l'utilisateur vient d'écrire : à suivre de nouveau
     /// s'il ne les suivait plus (#1773).
     written_threads: StdMutex<HashMap<String, String>>,
@@ -642,6 +646,7 @@ impl MatrixService {
             rule_changes: AsyncMutex::new(()),
             section_writes: AsyncMutex::new(()),
             follow_writes: AsyncMutex::new(()),
+            unsent_moves: AsyncMutex::new(()),
             written_threads: StdMutex::default(),
             saved_cipher: AsyncMutex::new(None),
             #[cfg(all(desktop, not(sans_tauri)))]
@@ -1200,6 +1205,10 @@ impl MatrixService {
                 }
             });
         }
+        // Avant qu'un canal s'ouvre : ses messages y ont alors leur état du moment (#1940).
+        let base =
+            saved::LocalBase { client: client.clone(), store_dir: store_dir.clone(), passphrase: passphrase.clone() };
+        let held = self.unblock_at_start(&base).await;
         // Relevées avant la synchronisation : celles que la base gardait (#1169).
         let invitations = client.invited_rooms();
         sync.start().await;
@@ -1231,7 +1240,7 @@ impl MatrixService {
             }),
             tauri::async_runtime::spawn(self.clone().threads_task(client.clone())),
             tauri::async_runtime::spawn(self.clone().digest_rooms_task(client.clone())),
-            tauri::async_runtime::spawn(self.clone().recovery_task(client.clone(), sync.clone())),
+            tauri::async_runtime::spawn(self.clone().recovery_task(base, sync.clone(), held)),
             tauri::async_runtime::spawn(self.clone().startup_task(sync.clone(), store_dir.clone())),
             tauri::async_runtime::spawn(self.clone().left_rooms_task(client.clone(), sync.clone(), invitations)),
         ];
@@ -1272,6 +1281,8 @@ impl MatrixService {
         active.tasks.push(tauri::async_runtime::spawn(self.clone().backfill_mentions()));
         // Rappels (#661) : la bannière à l'heure dite.
         active.tasks.push(tauri::async_runtime::spawn(self.clone().reminders_task()));
+        // Messages à envoyer plus tard (#1776).
+        active.tasks.push(tauri::async_runtime::spawn(self.clone().scheduled_task()));
         // Recherche (#672) : la remontée de l'historique pour l'index, au bureau.
         #[cfg(all(desktop, not(test)))]
         active.tasks.push(tauri::async_runtime::spawn(search::backfill(
@@ -4535,17 +4546,7 @@ impl MatrixService {
                         Some(_) => EnforceThread::Threaded(ReplyWithinThread::Yes),
                         None => EnforceThread::MaybeThreaded,
                     };
-                    let reply =
-                        Reply { event_id: EventId::parse(&event_id)?, enforce_thread, add_mentions: AddMentions::Yes };
-                    {
-                        let made = timeline.room().make_reply_event(content, reply);
-                        tokio::time::timeout(REPLY_PATIENCE, made)
-                            .await
-                            .map_err(|_| {
-                                anyhow!("le serveur n'a pas donné à temps le message cité. Réessayez dans un moment.")
-                            })?
-                            .context("réponse au message cité")?
-                    }
+                    compose::replying(timeline.room(), content, EventId::parse(&event_id)?, enforce_thread).await?
                 }
                 None => content.with_relation(None),
             };

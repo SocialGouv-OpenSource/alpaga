@@ -197,7 +197,14 @@ function ChannelHeader({ c }: { c: Channel }) {
     <header className="head">
       <div className="grow">
         <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-          {direct ? <h1 className="ellipsis">{channelTitle(c)}</h1> : <ChannelMenu c={c} />}
+          {direct ? (
+            // Sans menu, le titre prend lui-même le focus quand le dernier signet s’en va (#1959).
+            <h1 className="ellipsis" tabIndex={-1}>
+              {channelTitle(c)}
+            </h1>
+          ) : (
+            <ChannelMenu c={c} />
+          )}
           <span className={`chip${c.encrypted ? "" : " warn"}`} title={accessLabel(c, external)}>
             <IconLock size={12} />
             <span className="chip-text">{accessLabel(c, external)}</span>

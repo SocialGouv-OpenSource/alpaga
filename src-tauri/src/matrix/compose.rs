@@ -1,19 +1,28 @@
 //! Contenu des messages tapés dans Alpaga : du Markdown et, comme dans Element,
 //! des mentions qui notifient les personnes citées.
 
-use matrix_sdk::ruma::{
-    UserId,
-    events::{
-        Mentions,
-        room::message::{FormattedBody, RoomMessageEventContentWithoutRelation},
+use std::time::Duration;
+
+use anyhow::{Context, anyhow};
+use matrix_sdk::{
+    Room,
+    room::reply::{EnforceThread, Reply},
+    ruma::{
+        OwnedEventId, UserId,
+        events::{
+            Mentions,
+            room::message::{
+                AddMentions, FormattedBody, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+            },
+        },
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::Result;
 
 /// Mentions d'un message, choisies dans la liste de la zone de saisie.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OutgoingMentions {
     /// Texte brut du message, où chaque mention reste « @Prénom Nom ». Le
@@ -49,6 +58,24 @@ pub(crate) fn message_content(
     let mut cited = Mentions::with_user_ids(user_ids);
     cited.room = mentions.room;
     Ok(content.add_mentions(cited))
+}
+
+/// Au-delà, la réponse à un message que l'appareil n'a pas gardé est refusée (#1631) : le SDK
+/// insiste un quart d'heure, et les messages suivants attendent leur tour.
+const REPLY_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 15 });
+
+/// Ce contenu, en réponse à un message du salon.
+pub(super) async fn replying(
+    room: &Room,
+    content: RoomMessageEventContentWithoutRelation,
+    event_id: OwnedEventId,
+    enforce_thread: EnforceThread,
+) -> Result<RoomMessageEventContent> {
+    let reply = Reply { event_id, enforce_thread, add_mentions: AddMentions::Yes };
+    tokio::time::timeout(REPLY_PATIENCE, room.make_reply_event(content, reply))
+        .await
+        .map_err(|_| anyhow!("le serveur n'a pas donné à temps le message cité. Réessayez dans un moment."))?
+        .context("réponse au message cité")
 }
 
 #[cfg(test)]

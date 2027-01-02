@@ -21,6 +21,7 @@ import {
   useStore,
 } from "../lib/store";
 import { IconCheck, IconCopy, IconMessage } from "./icons";
+import { SharedChannels, useSharedChannels, type SharedChannelsState } from "./SharedChannels";
 import { Avatar } from "./ui";
 
 export interface PersonRef {
@@ -76,6 +77,7 @@ function PersonCard({
   onClose: () => void;
 }) {
   const email = usePersonEmail(person.userId);
+  const shared = useSharedChannels(person.userId);
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
@@ -90,7 +92,7 @@ function PersonCard({
     const top = below + height + EDGE <= window.innerHeight ? below : Math.max(EDGE, at.top - 6 - height);
     const left = Math.min(Math.max(EDGE, at.left), window.innerWidth - WIDTH - EDGE);
     setPlace({ left, top });
-  }, [anchor, email]);
+  }, [anchor, email, shared.found]);
 
   // Le focus entre dans la fiche une fois placée (cachée, elle ne le prendrait pas).
   const placed = place !== null;
@@ -133,7 +135,7 @@ function PersonCard({
       onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      <PersonDetails person={person} email={email} titleId={titleId} onWrite={onClose} />
+      <PersonDetails person={person} email={email} shared={shared} titleId={titleId} onWrite={onClose} />
     </div>,
     document.body,
   );
@@ -155,16 +157,19 @@ export function usePersonEmail(userId: string): string | null | undefined {
 
 /**
  * Contenu de la fiche, au bureau comme au téléphone (#531) : photo, nom (titre `titleId`),
- * adresse e-mail à copier et « Envoyer un message ». `onWrite` ferme la fiche avant.
+ * adresse e-mail à copier, « Envoyer un message » et canaux en commun (#1815). `onWrite` ferme
+ * la fiche avant.
  */
 export function PersonDetails({
   person,
   email,
+  shared,
   titleId,
   onWrite,
 }: {
   person: PersonRef;
   email: string | null | undefined;
+  shared: SharedChannelsState;
   titleId: string;
   onWrite: () => void;
 }) {
@@ -267,6 +272,7 @@ export function PersonDetails({
             Ignorer cette personne…
           </button>
         ))}
+      {person.userId !== me && <SharedChannels shared={shared} onOpen={onWrite} />}
     </>
   );
 }

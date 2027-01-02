@@ -22,7 +22,8 @@
 //! - à chaque envoi de l'utilisateur dans le salon.
 //!
 //! Un refus du serveur (droits retirés, message trop long…) ne se relance pas : le
-//! message reste dans le canal avec « Échec de l'envoi ». Le moteur le dit aussi dans un
+//! message reste dans le canal avec « Échec de l'envoi », et laisse passer les suivants
+//! (`unsent.rs`, #1940). Le moteur le dit aussi dans un
 //! bandeau, avec le nom du canal (#1919) : l'utilisateur a pu en ouvrir un autre, et un
 //! lecteur d'écran ne lit pas une ligne qui change dans le fil.
 //!
@@ -47,7 +48,7 @@ use futures_util::{StreamExt, pin_mut};
 use matrix_sdk::{
     Client, Room,
     event_cache::EventCacheError,
-    ruma::{OwnedRoomId, OwnedTransactionId},
+    ruma::{OwnedTransactionId, RoomId},
     send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueUpdate},
 };
 use matrix_sdk_ui::{
@@ -56,7 +57,7 @@ use matrix_sdk_ui::{
 };
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
-use super::{Arc, MatrixService, sync_loops::Synchro};
+use super::{Arc, MatrixService, saved::LocalBase, sync_loops::Synchro};
 use crate::notifications;
 
 /// Premier délai avant une relance.
@@ -129,6 +130,13 @@ pub(super) fn wake(room: &Room) {
     }
 }
 
+/// Le nom du salon dans un bandeau, comme dans la liste.
+pub(super) fn named(room: &Room) -> String {
+    let name = room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name());
+    let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
+    notifications::room_label(name.unwrap_or_else(|| room.room_id().to_string()), false, &direct)
+}
+
 impl MatrixService {
     /// La synchronisation marche (`true`) ou est en panne (#563).
     fn emit_sync_status(&self, online: bool) {
@@ -139,13 +147,15 @@ impl MatrixService {
     /// modification et une suppression ont leur propre suivi (`edits.rs`) ; une réaction
     /// n'est pas un message.
     async fn tell_refused(
-        self: Arc<Self>,
-        client: Client,
-        room_id: OwnedRoomId,
+        &self,
+        client: &Client,
+        room_id: &RoomId,
         refused: OwnedTransactionId,
         error: Arc<matrix_sdk::Error>,
     ) {
-        let Some(room) = client.get_room(&room_id) else { return };
+        // Un message en cours de déplacement (`unsent.rs`) manquerait à la file.
+        let _one = self.unsent_moves.lock().await;
+        let Some(room) = client.get_room(room_id) else { return };
         let Ok((waiting, _)) = room.send_queue().subscribe().await else { return };
         let Some(echo) = waiting.into_iter().find(|echo| echo.transaction_id == refused) else { return };
         let LocalEchoContent::Event { serialized_event, .. } = echo.content else { return };
@@ -153,14 +163,13 @@ impl MatrixService {
         if !new_message(kind, content.json().get()) {
             return;
         }
-        let name = room.cached_display_name().map(|n| n.to_string()).or_else(|| room.name());
-        let direct: Vec<String> = room.direct_targets().iter().map(|target| target.as_str().to_owned()).collect();
-        let name = notifications::room_label(name.unwrap_or_else(|| room_id.to_string()), false, &direct);
-        self.notice(&not_sent(&name, &error));
+        self.notice(&not_sent(&named(&room), &error));
     }
 
     /// Après une coupure : voir le haut du module.
-    pub(super) async fn recovery_task(self: Arc<Self>, client: Client, sync: Arc<Synchro>) {
+    /// `held` : ce qu'un refus retenait avant le lancement (#1940), à dire à l'agent.
+    pub(super) async fn recovery_task(self: Arc<Self>, base: LocalBase, sync: Arc<Synchro>, mut held: Option<String>) {
+        let client = base.client.clone();
         let mut errors = client.send_queue().subscribe_errors();
         let mut updates = client.send_queue().subscribe();
         let mut states = sync.state();
@@ -266,14 +275,34 @@ impl MatrixService {
                         room_id,
                         update: RoomSendQueueUpdate::SendError { transaction_id, error, is_recoverable: false },
                     }) => {
-                        let client = client.clone();
-                        self.spawn_in_session(self.clone().tell_refused(client, room_id, transaction_id, error));
+                        let (this, base) = (self.clone(), base.clone());
+                        self.spawn_in_session(async move {
+                            this.tell_refused(&base.client, &room_id, transaction_id, error).await;
+                            this.unblock(&base, &room_id).await;
+                        });
                     }
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    // Un nouvel envoi, ou un refusé de moins : un autre refusé peut rester devant (#1940).
+                    Ok(SendQueueUpdate {
+                        room_id,
+                        update:
+                            RoomSendQueueUpdate::NewLocalEvent(_)
+                            | RoomSendQueueUpdate::CancelledLocalEvent { .. }
+                            | RoomSendQueueUpdate::RetryEvent { .. },
+                    }) => {
+                        let (this, base) = (self.clone(), base.clone());
+                        self.spawn_in_session(async move { this.unblock(&base, &room_id).await });
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Lagged(_)) => {
+                        self.spawn_in_session(self.clone().unblock_all(base.clone()));
+                    }
                     Err(RecvError::Closed) => return,
                 },
                 () = wait_until(stable) => {
                     stable_at = None;
+                    if let Some(held) = held.take() {
+                        self.notice(&held);
+                    }
                     queue_delay = FIRST_RETRY;
                     queue_retry = None;
                     client.send_queue().set_enabled(true).await;
@@ -346,7 +375,7 @@ fn not_sent(name: &str, error: &matrix_sdk::Error) -> String {
 }
 
 /// Un message ou un sondage de plus dans le canal, et pas la modification d'un autre.
-fn new_message(kind: &str, content: &str) -> bool {
+pub(super) fn new_message(kind: &str, content: &str) -> bool {
     if !matches!(kind, "m.room.message" | "m.sticker" | "m.poll.start" | "org.matrix.msc3381.poll.start") {
         return false;
     }

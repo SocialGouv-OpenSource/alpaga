@@ -326,3 +326,59 @@ describe("un refus tardif du serveur se lit toujours (#1688)", () => {
     expect(getState().toast ?? "").toContain("rôle refusé");
   });
 });
+
+describe("le focus et ce qui est dit après un geste sur un membre (#1918)", () => {
+  beforeEach(async () => {
+    setState({ toast: null, spoken: null });
+    await roleChanges(ME, "admin");
+  });
+  const spoken = () => (getState().spoken ?? "").replace(/\u00a0/g, " ");
+
+  it("rôle changé : le focus revient à « ⋯ », et le rôle est dit", async () => {
+    await click("Gérer bob");
+    await click("Nommer modérateur");
+    expect(button("Nommer modérateur")).toBeUndefined();
+    expect(document.activeElement).toBe(button("Gérer bob"));
+    expect(spoken()).toBe("Nouveau rôle de bob : modérateur.");
+  });
+
+  it("membre retiré, sans voisin à gérer : le focus va au titre du panneau, et le retrait est dit", async () => {
+    await click("Gérer bob");
+    await click("Retirer du canal");
+    await click("Confirmer : retirer du canal");
+    expect(document.activeElement).toBe(title());
+    expect(spoken()).toBe("bob ne fait plus partie du canal.");
+  });
+
+  it("pendant la réponse, le bouton garde le focus et ne fait plus rien ; refusé, il l’a toujours", async () => {
+    let refuse: (reason: string) => void = () => {};
+    removal = new Promise((_, reject) => (refuse = reject));
+    await click("Gérer bob");
+    await click("Retirer du canal");
+    await click("Confirmer : retirer du canal");
+    const pressed = button("Confirmer : retirer du canal")!;
+    expect(pressed.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(pressed);
+    // Un autre bouton pressé entre-temps ne change pas ce qui est en cours.
+    await click("Nommer administrateur");
+    expect(button("Confirmer : nommer administrateur")).toBeUndefined();
+    await act(async () => pressed.focus());
+    await act(async () => refuse("retrait refusé"));
+    expect(document.activeElement).toBe(pressed);
+    expect(pressed.getAttribute("aria-disabled")).toBeNull();
+    expect(spoken()).toBe("");
+  });
+
+  it("focus parti ailleurs, ou nulle part, avant la réponse : il ne bouge pas", async () => {
+    for (const leave of [() => field().focus(), () => (document.activeElement as HTMLElement).blur()]) {
+      let accept: () => void = () => {};
+      roleChange = new Promise((resolve) => (accept = resolve));
+      await click("Gérer bob");
+      await click("Nommer modérateur");
+      await act(async () => leave());
+      const before = document.activeElement;
+      await act(async () => accept());
+      expect(document.activeElement).toBe(before);
+    }
+  });
+});

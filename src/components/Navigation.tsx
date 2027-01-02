@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { callCount, channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { unreadDigests } from "../lib/digest";
+import { onChannelListKey, useChannelList } from "../lib/channellist";
 import { closeOnRowChoice } from "../lib/drawer";
 import { focusAfter } from "../lib/focus";
 import { colorFor, initials, plural, quietText } from "../lib/format";
@@ -29,6 +30,7 @@ import {
   stopDoNotDisturb,
   openMentions,
   openPanel,
+  undecided,
   firstTeam,
   OTHER_TEAM,
   placeChannel,
@@ -82,6 +84,7 @@ import {
   IconMessage,
   IconMore,
   IconPen,
+  IconSend,
   IconPlus,
   IconSearch,
   IconSettings,
@@ -804,6 +807,7 @@ function ChannelRow({ c, active, menuOpen, onMenu, onDrag, dragging }: RowProps)
         // dans le menu « … » de la rangée.
         ref={main}
         data-row={c.id}
+        data-stop={`canal:${c.id}`}
         draggable={CAN_DRAG && !c.invited}
         onDragStart={(e) => {
           e.dataTransfer.setData(DRAG_TYPE, c.id);
@@ -1176,7 +1180,10 @@ function SectionMenu({ id, name, shown, custom }: { id: string; name: string; sh
               role="menuitemradio"
               aria-checked={choice.sort === sort}
               className="menu-item"
-              onClick={pick(() => setSectionSort(id, choice.sort))}
+              onClick={pick(() => {
+                setSectionSort(id, choice.sort);
+                announce(`Section « ${name} » triée ${choice.label.toLowerCase()}.`);
+              })}
             >
               <span className="menu-check">{choice.sort === sort && <IconCheck />}</span>
               {choice.label}
@@ -1300,6 +1307,7 @@ function TeamInviteRow({ invite }: { invite: TeamInvite }) {
       <button
         type="button"
         className="srow unread"
+        data-stop={`equipe:${invite.id}`}
         aria-label={`Équipe ${invite.name}, invitation à rejoindre`}
         title={invite.topic || invite.name}
         onClick={() => openModal("team-invite", invite.id)}
@@ -1351,6 +1359,7 @@ export function Sidebar() {
   // La zone Favoris s’ouvre au-dessus des autres sections : la liste défile d’autant, pour que la
   // section visée ne glisse pas sous le pointeur, puis revient.
   const scroller = useRef<HTMLDivElement>(null);
+  useChannelList(scroller);
   const zonesOpen = !!dragged && zones;
   useLayoutEffect(() => {
     const box = scroller.current;
@@ -1393,6 +1402,7 @@ export function Sidebar() {
   // La Synthèse (#1022) n’a sa ligne qu’une fois activée.
   const digestOn = useStore((st) => st.digest.enabled);
   const freshDigests = useStore((st) => unreadDigests(st.digest));
+  const scheduled = useStore((st) => st.scheduled);
   const quick = [
     ...(digestOn
       ? [
@@ -1459,6 +1469,21 @@ export function Sidebar() {
       page: false,
       onClick: () => openPanel("reminders"),
     },
+    // Messages à envoyer plus tard (#1776) : seulement s’il y en a.
+    ...(scheduled.length
+      ? [
+          {
+            key: "scheduled",
+            label: "Programmés",
+            icon: <IconSend />,
+            count: undecided(scheduled),
+            unread: plural(undecided(scheduled), "à décider", "à décider"),
+            active: s.rhs?.kind === "scheduled",
+            page: false,
+            onClick: () => openPanel("scheduled"),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -1494,12 +1519,18 @@ export function Sidebar() {
         </button>
       </div>
       {/* Pendant le geste, pas d’ancrage du défilement par le navigateur : il compterait double. */}
-      <div className="side-scroll" ref={scroller} style={zones ? { overflowAnchor: "none" } : undefined}>
+      <div
+        className="side-scroll"
+        ref={scroller}
+        onKeyDown={onChannelListKey}
+        style={zones ? { overflowAnchor: "none" } : undefined}
+      >
         <div role="list">
           {quick.map((q) => (
             <div key={q.key} role="listitem">
               <button
                 type="button"
+                data-stop={`vue:${q.key}`}
                 className={`srow${q.active ? " active" : ""}${q.count ? " unread" : ""}`}
                 aria-label={q.count > 0 ? `${q.label}, ${q.unread}` : undefined}
                 aria-current={q.page && q.active ? "page" : undefined}
@@ -1561,6 +1592,7 @@ export function Sidebar() {
                   <button
                     type="button"
                     className="section-toggle"
+                    data-stop={`section:${section.id}`}
                     aria-expanded={open}
                     onClick={() => toggleSection(section.id)}
                   >
