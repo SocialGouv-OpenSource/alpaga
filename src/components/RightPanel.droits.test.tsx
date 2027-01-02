@@ -60,7 +60,7 @@ function members(): Members {
   };
 }
 
-const channel = { id: ROOM, teamIds: [TEAM], name: "canal", kind: "team", mentions: 0, unreadThreads: [], aliases: [] };
+const channel = { id: ROOM, teamIds: [TEAM], name: "canal", kind: "team", topic: "", mentions: 0, unreadThreads: [], aliases: [] };
 
 vi.mock("../lib/demo", () => ({
   createDemoBackend: (): Backend =>
