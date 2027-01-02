@@ -19,9 +19,11 @@ PAUSE=${PAUSE:-20}
 # Un champ de la réponse ; rien si ce n'est pas du JSON.
 champ() { jq -r ".$1 // empty" <<<"$2" 2>/dev/null || true; }
 
-reponse=$(xcrun notarytool submit "$dmg" "${notaire[@]}") || true
+# Un numéro ne suffit pas : Apple le donne avant la fin de l'envoi du fichier.
+depose=oui
+reponse=$(xcrun notarytool submit "$dmg" "${notaire[@]}") || depose=non
 id=$(champ id "$reponse")
-if [ -z "$id" ]; then
+if [ "$depose" = non ] || [ -z "$id" ]; then
   echo "::error::La demande de notarisation du .dmg n'a pas pu être déposée chez Apple."
   exit 1
 fi
