@@ -13,6 +13,15 @@ de description à la version publiée.
 
 ## À venir
 
+## 0.4.38 — 2 janvier 2027
+
+- Dans la version terminal, Ctrl+S cherche dans le canal ouvert, et Tab étend la recherche à tous vos canaux. <!-- #1957 -->
+- Dans la version terminal, `f` ouvre une image ou un PDF reçu dans l'application de votre ordinateur, après l'analyse antivirus. <!-- #1966 -->
+- Sous Windows, vous pouvez répondre à un message depuis sa notification, sans ouvrir Alpaga. <!-- #1975 -->
+- Dans la version terminal, un message que le serveur refuse après son envoi est annoncé en bas de l'écran, avec le nom du canal. <!-- #1976 -->
+- Sur ordinateur, F6 vous fait passer d'une zone de la fenêtre à la suivante, et Maj F6 à la précédente. <!-- #1994 -->
+- Si vous modifiez un message programmé qui est peut-être déjà parti, la zone de saisie vous le rappelle. <!-- #1995 -->
+
 ## 0.4.37 — 2 janvier 2027
 
 - **Envoi.** Quand le serveur refuse un message après l’avoir accepté, Alpaga vous le dit, avec le nom du canal, même si vous en avez changé.
