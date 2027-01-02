@@ -53,13 +53,20 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
     // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
     let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
     let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
-    let [titre, corps, coupure, aide] = Layout::vertical([
+    // Un refus arrivé après coup aussi, sans prendre la place de l'aide (#1949).
+    let tardif = appli.tardifs.phrase().map(|phrase| Line::from(phrase.to_owned().red()));
+    let place_du_tardif = tardif.as_ref().map_or(0, |t| repliees(t, frame.area().width).min(3));
+    let [titre, corps, refus, coupure, aide] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(place_du_tardif),
         Constraint::Length(place),
         Constraint::Length(bas),
     ])
     .areas(frame.area());
+    if let Some(tardif) = tardif {
+        frame.render_widget(Paragraph::new(tardif).wrap(Wrap { trim: false }), refus);
+    }
     if let Some(panne) = panne {
         frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
     }

@@ -173,6 +173,10 @@ Dans un canal, « ↳ 2 réponses dans le fil » s'affiche sous le message qui a
 
 Au bout de quinze secondes sans synchronisation, une phrase s'affiche en bas de l'écran : les nouveaux messages n'arrivent plus. Elle dit si c'est votre appareil qui n'a pas de réseau, ou le serveur Tchap qui ne répond pas, et s'en va au retour. Alpaga réessaie de lui-même. Après une veille ou un changement de réseau, « mise à jour des messages… » s'affiche le temps de rattraper.
 
+### Si un message est refusé
+
+Le serveur peut refuser un message après son départ : droit d'écrire retiré, message trop long. « Échec de l'envoi » s'affiche alors sous le message, et une phrase en rouge, en bas de l'écran, nomme le canal, même si vous en avez ouvert un autre. Elle reste au moins cinq secondes, puis s'en va à la touche suivante. Une modification ou une suppression refusée se dit aussi, mais sans nommer le canal, et le message est rétabli.
+
 ### Message choisi avec ↑ ↓, saisie vide
 
 | Touche | Effet |
