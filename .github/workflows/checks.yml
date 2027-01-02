@@ -902,8 +902,8 @@ jobs:
 
   # Les essais de WebKit, sous macOS (#260) : les vrais moteurs de l'app Mac et de
   # l'iPhone (WKWebView), et les essais du réglage clavier du Mac, que Linux saute. Les captures
-  # de référence n'y sont plus comparées : elles le sont sous Linux (#418). macOS 26 sur un Mac
-  # Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
+  # de référence n'y sont plus comparées : elles le sont sous Linux (#418). Chez GitHub, macOS 15
+  # (#1942) sur un Mac Intel (#417) : l'après-midi, GitHub manque de Mac arm64.
   # Pas sur les PR (les 5 places Mac). Dans la file de fusion, si l'entrée touche l'interface :
   # une régression propre au Mac y arrête la fusion, au lieu de rougir main en silence (#725).
   # Plus sur main : l'arbre y est celui que la file vient de valider. À la demande aussi.
@@ -951,6 +951,11 @@ jobs:
   # En deux lots (#1924) : entière, la suite y prend de 19 à plus de 25 minutes, sa limite. Le
   # premier lot annule la copie restée sur le Mac de l'utilisateur ; le second a son propre groupe,
   # sinon les deux s'annuleraient.
+  # macos-15-intel et non macos-26-intel (#1942), dont une machine se fige parfois : le lot bloque alors
+  # la file 35 minutes. Ici, le risque est de ne pas avoir de machine : GitHub abandonne au bout de 15
+  # minutes, et la PR sort de la file. C'est arrivé à 14 travaux sur 125 les 28 et 29/12/2026, puis à
+  # aucun sur 181. Si cela revient, repasser à macos-26-intel. La construction d'une version prend ces
+  # mêmes machines : garder alors la file courte.
   navigateurs-mac:
     name: Navigateurs sur macOS (${{ matrix.lot }})
     needs: [changements, choix-mac, veille-mac]
@@ -965,7 +970,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-navigateurs-${{ github.run_id }}${{ matrix.lot != '1/2' && '-lot-2' || '' }}
       cancel-in-progress: true
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     env:
       LOT: ${{ matrix.lot }}
     permissions:

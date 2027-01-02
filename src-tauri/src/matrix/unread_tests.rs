@@ -19,7 +19,7 @@ use matrix_sdk::{
 };
 use serde_json::{Value, json};
 
-use super::session_tests::{Bench, open_for, user_id};
+use super::session_tests::{Bench, PATIENCE, open_for, user_id};
 
 pub(super) const OTHER: &str = "@autre:localhost";
 /// Accusé `m.fully_read` : la dernière position lue qui avance.
@@ -106,7 +106,7 @@ pub(super) fn room(messages: Vec<Value>, notifications: u64, receipts: Vec<Value
 
 /// La liste telle que l'interface la reçoit, dès que `ready` la juge à jour.
 pub(super) async fn rooms_when(bench: &Bench, what: &str, ready: impl Fn(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let rooms = serde_json::to_value(bench.service.rooms_snapshot()).unwrap();
         if ready(&rooms) {
@@ -142,16 +142,12 @@ pub(super) async fn timeline_with(
     thread: Option<&str>,
     count: usize,
 ) -> (Vec<(String, String)>, Value) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some((items, marker)) = timeline_of(bench, room, thread)
-            && items.len() >= count
-        {
-            return (items, marker);
-        }
-        assert!(Instant::now() < deadline, "timeline de {room} : {:?}", timeline_of(bench, room, thread));
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    bench
+        .until_emitted(|| match timeline_of(bench, room, thread) {
+            Some(shown) if shown.0.len() >= count => Ok(shown),
+            shown => Err(format!("timeline de {room} : {shown:?}")),
+        })
+        .await
 }
 
 /// Chemins des accusés `m.fully_read` reçus par le faux serveur.
@@ -319,24 +315,19 @@ async fn repere_de_lecture_a_l_ouverture_puis_avance_en_quittant() {
     accept_fully_read(&server).await;
 
     bench.service.clone().timeline_open(ROOM.to_owned(), None).await.unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let (items, marker) = loop {
-        if let Some((items, marker)) = timeline_of(&bench, ROOM, None)
-            && items.len() == 4
-            && !marker.is_null()
-        {
-            break (items, marker);
-        }
-        assert!(Instant::now() < deadline, "timeline : {:?}", timeline_of(&bench, ROOM, None));
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    let (items, marker) = bench
+        .until_emitted(|| match timeline_of(&bench, ROOM, None) {
+            Some((items, marker)) if items.len() == 4 && !marker.is_null() => Ok((items, marker)),
+            shown => Err(format!("timeline : {shown:?}")),
+        })
+        .await;
     // Le repère va avant le premier message arrivé d'un autre depuis la dernière lecture.
     let second = items.iter().find(|(_, event)| event == "$deuxieme").map(|(id, _)| id.clone());
     assert_eq!(marker.as_str(), second.as_deref());
 
     // En quittant le canal, la dernière position lue avance jusqu'au dernier message.
     bench.service.timeline_close(ROOM.to_owned(), None).await;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         if let Some(sent) = fully_read_sent(&server).await.first() {
             assert!(sent.ends_with("troisieme"), "position envoyée : {sent}");
@@ -446,7 +437,7 @@ async fn en_arriere_plan_la_position_lue_du_canal_ouvert_avance_pas_celle_de_ses
     bench.service.advance_read_markers().await;
 
     // Une seule position lue envoyée : celle du canal, jusqu'à son dernier message.
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         let sent = fully_read_sent(&server).await;
         if !sent.is_empty() {

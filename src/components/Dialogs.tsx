@@ -162,7 +162,7 @@ import { SideWidthSetting } from "./PanelResizer";
 import { Protection } from "./Protection";
 import { Marked, openHit } from "./Search";
 import { ServiceMark, useChannelLinks } from "./Suite";
-import { useListField } from "./useListField";
+import { followFocus, useListField } from "./useListField";
 import { usePeople } from "./usePeople";
 import { Avatar, AvatarImage, ChannelIcon, channelName, isolated, MessageTime, sentence } from "./ui";
 import icone from "../mobile/mascotte/icone.webp";
@@ -494,7 +494,7 @@ export function QuickSwitcher() {
             <IconClose />
           </button>
         </div>
-        <div className="switch-list" id="switch-list" role="listbox" aria-label="Résultats" ref={list}>
+        <div className="switch-list" id="switch-list" role="listbox" aria-label="Résultats" ref={list} onFocus={followFocus(setIndex)}>
           {items.map((item, i) => [
             // Intitulés avant la première équipe et la première personne de chaque groupe.
             i === rooms.length && item.kind === "team" && (
@@ -4461,7 +4461,7 @@ export function ChannelPicker({
           }}
         />
       </div>
-      <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list}>
+      <div className="switch-list" id={`${id}-list`} role="listbox" aria-label="Destinations" ref={list} onFocus={followFocus(setIndex)}>
         {options.length === 0 && <NoMatch className="forward-empty">Aucun canal ni conversation ne correspond.</NoMatch>}
         {options.map((c, i) => (
           <button
@@ -4568,6 +4568,7 @@ const SHORTCUTS: { title: string; items: [keys: string[], what: string][] }[] = 
       [[key("⌘ .", "Ctrl .")], "Fermer ou rouvrir le panneau de droite"],
       [[key("⌘ ⇧ L", "Ctrl Maj L")], "Revenir à la zone de saisie"],
       [["Tab"], "À la première pression : aller à la zone de saisie ou à la liste des canaux"],
+      [["↑", "↓"], "Dans la liste des canaux : passer d’une ligne à l’autre"],
       [["Échap"], "Fermer une fenêtre, un menu ou le panneau de droite"],
     ],
   },
