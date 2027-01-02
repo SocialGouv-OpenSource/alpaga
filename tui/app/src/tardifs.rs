@@ -1,6 +1,8 @@
 //! Les avis que le moteur donne après coup (#1949) : un message, une modification
 //! ou une suppression que le serveur finit par refuser, peut-être dans un canal
-//! qu'on a quitté. Le moteur écrit la phrase, le bureau la montre en bandeau.
+//! qu'on a quitté. Tous les autres avis du moteur s'affichent ici aussi, comme, au
+//! lancement, celui des messages restés en échec (`unsent.rs`). Le moteur écrit la
+//! phrase, le bureau la montre en bandeau.
 
 use std::{
     collections::VecDeque,
