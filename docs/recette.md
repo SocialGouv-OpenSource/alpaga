@@ -237,6 +237,7 @@ Plateformes : **Mac**, **Windows**, **Linux** (Ubuntu LTS avec GNOME : `Alpaga-L
 - [ ] Téléphone, VoiceOver ou TalkBack (#997) : après « Tout marquer comme lu », le lecteur d’écran dit combien de canaux ont été marqués lus ; après « Me le rappeler… », il dit l’heure du rappel. Rien de plus ne s’affiche.
 - [ ] Bureau, canal suivant au clavier (#648) : ⌥ ↓ et ⌥ ↑ (Alt sous Windows et Linux) ouvrent le canal suivant et précédent de la liste, en bouclant ; avec Maj, le prochain non lu, en sautant les canaux lus. Dans la zone de saisie avec du texte, ⌥ ↑ déplace le curseur et ne change pas de canal.
 - [ ] Bureau, liste des canaux au clavier (#1920) : avec Tab, la liste ne compte qu’un arrêt, le canal ouvert, puis « Options de … » ; l’arrêt suivant est « Parcourir les canaux ». ↑ et ↓ passent d’une ligne à l’autre, titres de section compris, Début et Fin vont aux deux bouts, et Entrée ouvre le canal. Replier une section, ou ranger un canal ailleurs par ses options : le focus reste dans la liste. Sur Mac, avec la navigation au clavier de macOS activée.
+- [ ] Bureau, F6 et Maj F6 (#1921) : ils font le tour des équipes, des canaux, des messages, de la zone de saisie et du panneau de droite s’il est ouvert, dans les deux sens. Chaque zone reprend là où l’on était. Fenêtre ou menu ouvert : F6 ne fait rien. Sur Mac, avec fn.
 
 ### Notifications
 
