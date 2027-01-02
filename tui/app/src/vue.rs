@@ -53,13 +53,20 @@ fn ecran(frame: &mut Frame, appli: &Appli) {
     // La synchronisation coupée se dit au-dessus, jusqu'au retour (#1764).
     let panne = appli.panne.phrase(&appli.session).map(|phrase| Line::from(phrase.yellow().bold()));
     let place = panne.as_ref().map_or(0, |p| repliees(p, frame.area().width).min(3));
-    let [titre, corps, coupure, aide] = Layout::vertical([
+    // Un refus arrivé après coup aussi, sans prendre la place de l'aide (#1949).
+    let tardif = appli.tardifs.phrase().map(|phrase| Line::from(phrase.to_owned().red()));
+    let place_du_tardif = tardif.as_ref().map_or(0, |t| repliees(t, frame.area().width).min(3));
+    let [titre, corps, refus, coupure, aide] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
+        Constraint::Length(place_du_tardif),
         Constraint::Length(place),
         Constraint::Length(bas),
     ])
     .areas(frame.area());
+    if let Some(tardif) = tardif {
+        frame.render_widget(Paragraph::new(tardif).wrap(Wrap { trim: false }), refus);
+    }
     if let Some(panne) = panne {
         frame.render_widget(Paragraph::new(panne).wrap(Wrap { trim: false }), coupure);
     }
@@ -1022,6 +1029,31 @@ mod tests {
         terminal.draw(|frame| dessiner(frame, appli)).unwrap();
         let cases: Vec<&str> = terminal.backend().buffer().content().iter().map(|case| case.symbol()).collect();
         cases.chunks(120).map(|l| l.concat()).collect::<Vec<_>>().join("\n").replace('\u{a0}', " ")
+    }
+
+    /// « f » n'est proposé que pour un fichier qui peut s'ouvrir (#1890).
+    #[test]
+    fn ouvrir_dans_l_aide() {
+        use crossterm::event::{KeyCode, KeyEvent};
+
+        for (nom, ouvrable) in [("note.pdf", true), ("photo.jpg", true), ("note.odt", false)] {
+            let mut appli = Appli::new();
+            appli.session = Session::Ready {
+                user_id: "@agent:serveur".into(),
+                display_name: "Agent".into(),
+                verified: true,
+                keys_missing: false,
+            };
+            appli.recevoir("rooms", r#"{"channels": [{"id": "!s", "name": "salon", "kind": "team"}]}"#);
+            appli.touche(KeyEvent::from(KeyCode::Enter));
+            let timeline = serde_json::json!({"roomId": "!s", "items": [{"id": "f", "eventId": "$f",
+                "kind": "file", "body": nom, "attachment": {"name": nom}}]});
+            appli.recevoir("timeline", &timeline.to_string());
+            appli.touche(KeyEvent::from(KeyCode::Up));
+            let vu = ecran(&appli);
+            assert!(vu.contains("s : télécharger"), "{nom} : {vu}");
+            assert_eq!(vu.contains("f : ouvrir le fichier"), ouvrable, "{nom} : {vu}");
+        }
     }
 
     /// Son message choisi (#932) : les touches, la saisie qui le modifie, la
