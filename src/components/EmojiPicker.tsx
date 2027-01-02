@@ -126,11 +126,6 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
   close.current = onClose;
   /** La grille est donnée aux lecteurs d’écran : voir `GRID_AFTER_MS`. */
   const [exposed, setExposed] = useState(!SAYS_CHOICE);
-  useEffect(() => {
-    if (exposed) return;
-    const timer = window.setTimeout(() => setExposed(true), GRID_AFTER_MS);
-    return () => window.clearTimeout(timer);
-  }, [exposed]);
 
   useEffect(() => {
     let live = true;
@@ -151,6 +146,13 @@ export function EmojiPicker({ onPick, onClose, label = "Emoji", focusOnOpen = tr
     if (IS_MOBILE) root.current?.focus({ preventScroll: true });
     else search.current?.focus();
   }, []);
+
+  // Après l’effet du focus : la seconde se compte à partir de lui.
+  useEffect(() => {
+    if (exposed) return;
+    const timer = window.setTimeout(() => setExposed(true), GRID_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [exposed]);
 
   // Un appui ailleurs ferme le sélecteur ; son bouton, dans la zone de saisie, le referme lui-même.
   useEffect(() => {
