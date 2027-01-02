@@ -3,7 +3,10 @@
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -28,6 +31,7 @@ use super::{
     saved::LocalBase,
     session_tests::{Bench, mock_server, open_for, user_id},
     unsent,
+    uploads::Upload,
 };
 
 /// Le serveur refuse les messages qui ont ces textes, et toute réaction.
@@ -196,6 +200,52 @@ async fn une_reaction_refusee_se_dit_et_ne_bloque_rien() {
     let (waiting, _) = room.send_queue().subscribe().await.unwrap();
     assert!(waiting.iter().all(|echo| !format!("{:?}", echo.content).contains("m.reaction")), "{waiting:?}");
     assert_eq!(bench.emitted("notice"), [json!("Réaction non envoyée dans «\u{a0}Autre Membre\u{a0}».")]);
+}
+
+/// Une pièce jointe part hors de la file (`uploads.rs`) : refusée, au téléversement ou à l'envoi de
+/// son message, l'erreur revient à la page et les messages écrits ensuite partent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn une_piece_jointe_refusee_ne_bloque_rien() {
+    let server = mock_server().await;
+    server.mock_authenticated_media_config().ok(10_000u32.into()).mount().await;
+    Refusing::mount(&server, &["rapport.pdf"]).await;
+    // Le premier fichier est refusé lui-même, le second est pris et son message est refusé.
+    let uploads = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path_regex(r"/media/v3/upload$"))
+        .respond_with(move |_: &Request| match uploads.fetch_add(1, Ordering::Relaxed) {
+            0 => ResponseTemplate::new(413).set_body_json(json!({ "errcode": "M_TOO_LARGE", "error": "trop lourd" })),
+            _ => ResponseTemplate::new(200).set_body_json(json!({ "content_uri": "mxc://example.org/rapport" })),
+        })
+        .mount(server.server())
+        .await;
+    let bench = session_with_room(&server).await;
+    let store = bench.service.client().await.unwrap();
+    let store = store.state_store();
+    let mut expected = Vec::new();
+    for refused in ["au téléversement", "à l'envoi du message"] {
+        let upload = Upload {
+            id: "envoi".into(),
+            room_id: ROOM.into(),
+            thread_root: None,
+            name: "rapport.pdf".into(),
+            mimetype: "application/pdf".into(),
+            width: None,
+            height: None,
+            send_uncleaned: false,
+            voice: None,
+        };
+        assert!(bench.service.clone().send_file(upload, b"%PDF-1.7".to_vec()).await.is_err(), "{refused}");
+        assert!(store.load_send_queue_requests(ROOM.try_into().unwrap()).await.unwrap().is_empty(), "{refused}");
+        if refused != "au téléversement" {
+            expected.push("rapport.pdf");
+        }
+        for body in ["un", "deux"] {
+            send(&bench, body).await;
+            expected.push(body);
+        }
+        until(refused, async || asked(&server).await == expected).await;
+    }
 }
 
 /// Bloqués par une ancienne version, ou l'app arrêtée au milieu d'un déplacement : au lancement,
