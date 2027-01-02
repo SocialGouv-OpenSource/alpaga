@@ -9,7 +9,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 - Alpaga est un client de Tchap. Les comptes, les salons et les messages sont sur les serveurs de Tchap, comme avec les applis officielles. Alpaga n’a aucun serveur qui les reçoive.
 - Sur l’appareil, la session est confiée au système et la base locale est chiffrée. Restent lisibles : les avatars en cache, quelques réglages, les notifications affichées et, sur ordinateur, le journal jusqu’à la déconnexion.
 - Pour le push sur iPhone, une passerelle d’Alpaga hébergée chez Cloudflare, puis Apple, voient des identifiants techniques et l’heure de chaque notification. Ils ne voient jamais le texte, l’auteur ni le nom du salon.
-- Il n’y a aucune statistique d’usage ni aucun rapport d’erreur.
+- Il n’y a aucune statistique d’usage ni aucun rapport d’erreur. Des rapports d’erreur sont préparés mais éteints : voir « Rapports d’erreur, éteints ».
 - Un seul service tiers peut recevoir des messages : le service de modèles que l’agent choisit lui-même pour la synthèse, sur ordinateur (#1021). Rien ne lui part sans une synthèse, un aperçu ou une demande de la liste des modèles, faite aussi quand l’agent confirme la clé (#1670). Le détail est dans « Synthèse : vers un service de modèles ».
 
 ## Qui voit quoi
@@ -65,7 +65,7 @@ Elle décrit le code du 2026-12-13 : la version 0.2.0, plus les notifications pu
 
 Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver une personne par son adresse e-mail, il parle aussi au serveur d’identité de Tchap. Il y envoie ce qu’envoie un client Tchap :
 
-- **Connexion** : avec Tchap, elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit jamais le mot de passe. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), ou présente d’office dans la version d’essai « Alpaga Essai », permet de se connecter à un autre serveur Matrix : dans ce cas seulement, le mot de passe est tapé dans l’app et envoyé à ce serveur, en HTTPS (sauf sur cet ordinateur). Alpaga ne le garde pas et ne l’écrit pas au journal. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (Linux) », « Alpaga (iOS) » ou « Alpaga (Android) ».
+- **Connexion** : avec Tchap, elle se fait dans le navigateur, sur la page du serveur. Alpaga ne voit jamais le mot de passe. Une option, absente par défaut et activée sur ordinateur par un fichier posé sur le poste (`autre-serveur.json`), ou présente d’office dans la version d’essai « Alpaga Essai », permet de se connecter à un autre serveur Matrix, en HTTPS (sauf sur cet ordinateur), de deux façons : par la page de ce serveur, dans le navigateur, comme avec Tchap (#1856) ; ou par mot de passe. Dans ce dernier cas seulement, le mot de passe est tapé dans l’app et envoyé à ce serveur. Alpaga ne le garde pas et ne l’écrit pas au journal. Dans la liste des appareils du compte, l’appareil créé s’appelle « Alpaga (Mac) », « Alpaga (Windows) », « Alpaga (Linux) », « Alpaga (iOS) » ou « Alpaga (Android) ».
 - **Messages** : ce que l’agent écrit ou fait dans un salon. Dans un salon chiffré, le serveur ne lit pas le contenu. Il voit qui écrit, où, quand, la taille, et à quel message se rattache une réaction, une modification ou une réponse dans un fil. Une photo envoyée part sans sa position GPS ni ses autres métadonnées, sauf l’orientation (JPEG, PNG, WebP, GIF ; #365, #370). Une photo HEIC part en fichier, sans sa position ni son XMP (#370). Une vidéo MOV ou MP4 part sans sa position, son appareil, son logiciel ni sa date de prise de vue (#400) ; un son M4A, sans ses étiquettes (titre, artiste). Une photo ou une vidéo qu’Alpaga n’a pas pu nettoyer de sa position ne part pas d’elle-même : fichier abîmé, photo brute (TIFF, DNG, CR3, RAF…), vidéo AVI ou WebM, piste de télémétrie d’une GoPro ou d’un drone. Alpaga demande d’abord à l’agent, et « Ne pas l’envoyer » est le choix par défaut (#450).
 - **Lecture** : les accusés de lecture sont publics. Les membres d’un salon voient jusqu’où l’agent a lu, comme dans Tchap. En quittant un canal, et quand Alpaga passe en arrière-plan, ferme sa fenêtre ou quitte avec un canal ouvert, Alpaga avance aussi la dernière position lue (`m.fully_read`) de ce canal (#390). Les autres membres ne la voient pas ; le serveur la garde dans les données du compte, et Tchap web et les autres appareils de l’agent la lisent (#366).
 - **Saisie** : pendant que l’agent écrit dans la zone de saisie d’un canal, Alpaga envoie l’indication « en train d’écrire » (`m.typing`), comme Tchap : les membres du salon voient qu’il écrit, pas ce qu’il écrit. Elle s’arrête à l’envoi, quand le texte est vidé, après 5 secondes sans frappe, ou en quittant le canal. Alpaga ne l’envoie pas depuis un fil, ni pendant la modification d’un message (#605). Elle est activée par défaut, comme dans Tchap ; l’agent la coupe avec « Signaler quand j’écris », dans « Apparence ». Coupée, Alpaga n’envoie plus rien, et montre toujours qui écrit chez les autres.
@@ -74,6 +74,7 @@ Alpaga parle au serveur Tchap du compte, choisi à la connexion. Pour retrouver 
   - la « liste rouge » de Tchap (`im.vector.hide_profile`), qui retire le compte de l’annuaire.
 - **Sections de la barre latérale** : leurs noms et les salons rangés, dans les données du compte, au format de Tchap web (`im.vector.web.settings` et étiquettes des salons).
 - **Messages enregistrés** (#26) : la liste, dans les données du compte (`fr.gouv.social.alpaga.saved_messages`), pour la retrouver sur tous les appareils. Pour chaque message, seulement les identifiants du salon, du message et de son fil : ni texte, ni auteur. Ces données ne sont pas chiffrées sur le serveur, qui voit donc quels messages l’agent a enregistrés. Elles restent après la déconnexion, jusqu’à leur retrait dans Alpaga. Un message enregistré sur un autre appareil est relu dans son salon, comme tout message chargé.
+- **Fils suivis** (#1773) : les choix « Suivre ce fil » et « Ne plus suivre ce fil », dans les données du compte (`fr.gouv.social.alpaga.followed_threads`), pour les retrouver sur tous les appareils. Pour chaque fil, seulement les identifiants du salon et du message qui l’a lancé, et le choix. Ces données ne sont pas chiffrées sur le serveur, qui voit donc quels fils l’agent suit. Elles restent après la déconnexion. « Ne plus suivre ce fil » n’efface pas l’entrée : il y écrit ce refus, qui doit l’emporter sur les réponses déjà envoyées. Pour qu’elle parte, l’agent quitte le salon : ses entrées s’effacent au choix suivant, quand Alpaga enregistre de nouveau la liste.
 - **Notifications d’un canal** : le réglage choisi (tous les messages, mentions et mots-clés, aucune), dans les règles de notification du compte, comme Tchap web les écrit : une règle par salon, qui porte son identifiant.
 - **Recherche d’une personne** : le texte tapé part vers l’annuaire du serveur. Une adresse e-mail part :
   - hachée (SHA-256, avec le sel donné par le serveur) vers le serveur d’identité, pour trouver le compte ;
@@ -157,6 +158,21 @@ La synthèse est désactivée par défaut. L’assistant (#1023) ne l’active q
 iterion n’est pas livré avec l’app. Le moteur le télécharge depuis les versions publiées d’iterion sur GitHub, par la commande `iterion_install` : dans l’assistant, une fois l’accord de l’étape 1 donné ; et à l’ouverture des réglages, si la synthèse est activée et que le programme manque. Une synthèse ne télécharge rien : sans iterion installé, elle échoue.
 
 GitHub voit alors l’adresse IP du poste, l’heure, un en-tête qui nomme Alpaga et sa version (`Alpaga/<version> (moteur de synthese; +https://github.com/SocialGouv-OpenSource/alpaga)`), et le fichier demandé, dont le nom dit le système et le processeur (par exemple `iterion-linux-amd64`). Rien du compte Tchap. Le téléchargement ne suit que des adresses de GitHub, en `https`.
+
+## Rapports d’erreur, éteints (#1690)
+
+Aucune version publiée n’en envoie : il faut l’adresse du serveur à la construction, et aucune ne la donne. Même avec elle, rien n’est relevé tant que l’agent n’a pas accepté.
+
+| Question | Réponse |
+| --- | --- |
+| Ce qui part | Le type de l’erreur, sa place dans le code livré, la version d’Alpaga, le système et sa version, l’architecture, l’heure sans les minutes, et un identifiant tiré au hasard pour chaque rapport. Aucun texte libre. Le serveur voit l’adresse IP et est réglé pour ne pas la garder |
+| Où | Au serveur Sentry de la Fabrique des ministères sociaux, en HTTPS, par le moteur seul |
+| Pour quoi | Savoir qu’Alpaga plante ou échoue, et le corriger |
+| Combien de temps | Sur le serveur : durée pas encore réglée, 30 jours voulus. Sur le poste : dans le dossier de données de l’app, `rapports/` (en attente, 30 jours au plus, et le dernier parti) et `rapports-choix.txt` (le choix). Ils restent après la déconnexion |
+| Qui le lit | L’équipe `alpaga` de Sentry et les propriétaires de l’organisation |
+| Comment le couper | « Rapports d’erreur », dans le menu du compte (onglet Compte au téléphone), visible seulement dans une version qui a l’adresse du serveur. Couper efface aussi les rapports, partis ou en attente ; seul un envoi déjà en route va au bout, 30 secondes au plus |
+
+Sous Linux, où les agents sont peu nombreux, ces champs réunis peuvent désigner un petit groupe. La décision d’allumer se prend avec [rapports-d-erreur.md](rapports-d-erreur.md).
 
 ## Ce qu’Alpaga ne fait pas
 

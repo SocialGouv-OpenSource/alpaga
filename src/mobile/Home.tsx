@@ -18,9 +18,11 @@ import {
   IconUsers,
 } from "../components/icons";
 import { Avatar, AvatarImage, isolated, RoomImage } from "../components/ui";
+import { useThreads } from "../components/useThreads";
 import { channelRowLabel, teamRowLabel } from "../lib/a11y";
 import { useDialogFocus } from "../lib/focus";
 import { colorFor, initials, plural } from "../lib/format";
+import { ErrorReportsNotice } from "../components/ErrorReports";
 import { buildSections, withTeamInvites } from "../components/Navigation";
 import { DOWN_BANNER } from "../lib/panne";
 import {
@@ -29,6 +31,7 @@ import {
   inTeam,
   isDirect,
   hasDraft,
+  hasOtherReplies,
   isExternal,
   openChannel,
   openModal,
@@ -37,6 +40,7 @@ import {
   sectionOrderOf,
   selectTeam,
   setState,
+  teamsWithUnreadThreads,
   toggleSection,
   useStore,
   type RailTeam,
@@ -79,12 +83,16 @@ function Row({ c }: { c: Channel }) {
   // Brouillon (#652) : un crayon, comme au bureau.
   const draft = useStore((s) => hasDraft(s, c.id));
   const { unread, count, mentions, dot } = rowState(c);
+  // Réponses dans un fil où l’on n’a pas participé (#1786), comme au bureau : un point plus petit,
+  // sans gras. Une pastille ou le point d’un non-lu passe avant.
+  const otherReplies = useStore((s) => hasOtherReplies(s, c));
+  const replies = otherReplies && !unread && mentions === 0 && count === 0;
   const classes = ["m-row", unread ? "unread" : "read", c.lowPriority && "muted"].filter(Boolean).join(" ");
   return (
     <button
       type="button"
       className={classes}
-      aria-label={channelRowLabel(spokenRow(c), external, draft)}
+      aria-label={channelRowLabel(spokenRow(c), external, draft, 0, replies)}
       data-sheet-room={c.id}
       onClick={() => void openChannel(c.id, true)}
     >
@@ -117,6 +125,8 @@ function Row({ c }: { c: Channel }) {
       ) : dot ? (
         // Le nom de la rangée dit déjà « non lu ».
         <span className="m-unread-dot" aria-hidden="true" />
+      ) : replies ? (
+        <span className="m-unread-dot replies" aria-hidden="true" />
       ) : null}
     </button>
   );
@@ -235,13 +245,15 @@ function useSwipe(onSwipe: (dx: number) => void) {
 function TeamsButton({ rail, current }: { rail: RailTeam[]; current: RailTeam }) {
   const channels = useStore((s) => s.channels);
   const open = useNav((n) => n.teams);
+  const waiting = useThreads(teamsWithUnreadThreads);
   let mentions = 0;
   let unread = false;
   for (const t of rail) {
     if (t.id === current.id) continue;
     const other = teamState(channels, t.id);
     mentions += other.mentions;
-    unread ||= other.unread;
+    // Ou un de « Mes fils », que l’onglet « Fils » ne montre pas d’ici (#1643).
+    unread ||= other.unread || waiting.has(t.id);
   }
   const label =
     mentions > 0
@@ -280,6 +292,7 @@ function DrawerFrame() {
   const teamId = useStore((s) => s.teamId);
   const rail = useMemo(() => railTeams(teams, channels), [teams, channels]);
   const current = (rail.find((t) => t.id === teamId) ?? rail[0])?.id ?? "";
+  const waiting = useThreads(teamsWithUnreadThreads);
   const frame = useRef<HTMLDivElement>(null);
   // Le focus va sur l’équipe affichée, puis revient au bouton de l’en-tête.
   useLayoutEffect(() => {
@@ -313,7 +326,8 @@ function DrawerFrame() {
         {/* Une liste (RGAA 9.3) : un lecteur d'écran annonce le nombre d'équipes. */}
         <div className="flex-list" role="list">
           {rail.map((t) => {
-            const { mentions, unread } = teamState(channels, t.id);
+            const { mentions, unread: messages } = teamState(channels, t.id);
+            const unread = messages || waiting.has(t.id);
             return (
               <div key={t.id} role="listitem">
                 <button
@@ -467,6 +481,7 @@ export function Home() {
           </button>
           <SessionBanner />
           <SyncBanner />
+          <ErrorReportsNotice />
           {sections.map((section) => {
             const open = !collapsed[section.id];
             const items = open ? section.items : section.items.filter((c) => c.unread || c.mentions || c.invited);

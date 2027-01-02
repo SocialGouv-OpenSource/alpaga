@@ -29,6 +29,9 @@
 //! dit (`update_mode`, #918). Le téléphone passe par TestFlight et l'APK. Une
 //! compilation de développement ne cherche rien : elle remplacerait l'app par
 //! une version publiée.
+//!
+//! Sur Mac et avec l'AppImage, l'app se relance elle-même (#1899), sans jamais
+//! retenir un fil du moteur : voir `relaunch`. Sous Windows, c'est l'installateur.
 
 // Téléphone : seules les deux commandes servent, et répondent qu'il n'y a rien.
 #![cfg_attr(mobile, allow(dead_code))]
@@ -220,12 +223,16 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
 }
 
 #[cfg(desktop)]
-pub use desktop::Pending;
+pub use desktop::{Pending, quitting, relaunch};
 
 #[cfg(desktop)]
 mod desktop {
     use std::{
-        sync::{Mutex, PoisonError},
+        sync::{
+            Mutex, PoisonError,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread,
         time::Duration,
     };
 
@@ -241,6 +248,15 @@ mod desktop {
 
     /// Délai pour télécharger l'archive, quelques dizaines de mégaoctets.
     const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+    /// Ce que l'app a pour se relancer d'elle-même, avant le secours. Plus long
+    /// que tout ce qu'attend une sortie normale (`RunEvent::Exit`, `lib.rs`) :
+    /// deux secondes pour un appel, six pour la synthèse, deux pour la position
+    /// lue. Le secours ne coupe donc pas une sortie qui avance.
+    const RELAUNCH_PATIENCE: Duration = Duration::from_secs(15);
+
+    /// Après quoi l'app se termine, même si la relance n'a pas rendu la main.
+    const LAST_PATIENCE: Duration = Duration::from_secs(5);
 
     /// La mise à jour trouvée, en attente du clic « Installer et redémarrer ».
     #[derive(Default)]
@@ -365,7 +381,105 @@ mod desktop {
         // `install` vérifie de nouveau la signature avant de toucher à l'app.
         update.install(archive).context("installation de la mise à jour")?;
         tracing::info!("version {} installée, redémarrage", update.version);
-        app.restart()
+        relaunch(app);
+        Ok(())
+    }
+
+    /// À qui revient la relance : au premier qui la prend, et à lui seul. Deux
+    /// Alpaga ouverts ensemble écriraient dans la même base.
+    struct Turn(AtomicBool);
+
+    impl Turn {
+        const fn new() -> Self {
+            Self(AtomicBool::new(false))
+        }
+
+        /// Vrai une seule fois.
+        fn take(&self) -> bool {
+            !self.0.swap(true, Ordering::SeqCst)
+        }
+    }
+
+    static TURN: Turn = Turn::new();
+
+    /// Fin de la sortie normale, sur le fil principal : la suite, dans Tauri,
+    /// relance l'app. Si le secours s'en charge déjà, ce fil s'arrête ici, et le
+    /// secours termine l'app.
+    pub fn quitting() {
+        if !TURN.take() {
+            loop {
+                thread::park();
+            }
+        }
+    }
+
+    /// Relance l'app, et rend la main tout de suite (#1899).
+    ///
+    /// Jamais `AppHandle::restart` ici : hors du fil principal, il endort pour
+    /// toujours le fil qui l'appelle. Or ce fil est un de ceux du moteur, et
+    /// peut être celui qui sert l'horloge et le réseau de tokio, qu'aucun autre
+    /// ne reprend alors. Les délais de la sortie ne finissaient plus, et l'app
+    /// restait figée. `clippy.toml` le refuse partout.
+    pub fn relaunch(app: &AppHandle) {
+        let handle = app.clone();
+        let rescue = move || {
+            tracing::warn!("l'app n'a pas quitté en {} s : relance de secours", RELAUNCH_PATIENCE.as_secs());
+            // Le verrou d'instance unique est rendu d'abord, comme à la sortie
+            // normale : la nouvelle app pourrait croire l'ancienne encore là.
+            tauri_plugin_single_instance::destroy(&handle);
+            tauri::process::restart(&handle.env());
+        };
+        hand_over(&TURN, RELAUNCH_PATIENCE, LAST_PATIENCE, rescue, || leave_now(), || app.request_restart());
+    }
+
+    /// Demande la relance (`request`), sous la garde d'un fil du système, qui ne
+    /// dépend ni de tokio, ni du fil principal. Après `patience`, il relance
+    /// l'app (`rescue`) si la sortie normale n'en est pas là ; puis, après
+    /// `last`, il la termine (`quit`) dans tous les cas. Une app qui se relance
+    /// bien a disparu avant, et ses fils avec elle.
+    fn hand_over(
+        turn: &'static Turn,
+        patience: Duration,
+        last: Duration,
+        rescue: impl FnOnce() + Send + 'static,
+        quit: impl FnOnce() + Send + 'static,
+        request: impl FnOnce(),
+    ) {
+        let guard = move || {
+            thread::sleep(patience);
+            let ours = turn.take();
+            // Avant `rescue`, qui peut ne pas rendre la main.
+            let ending = move || {
+                thread::sleep(last);
+                quit();
+            };
+            if let Err(e) = thread::Builder::new().name("fin-de-relance".into()).spawn(ending) {
+                tracing::warn!("relance : pas de fil pour terminer l'app : {e}");
+            }
+            if ours {
+                rescue();
+            }
+        };
+        if let Err(e) = thread::Builder::new().name("relance".into()).spawn(guard) {
+            tracing::warn!("relance sans secours : {e}");
+        }
+        request();
+    }
+
+    /// Termine l'app sans passer par les fonctions de fin des bibliothèques
+    /// (`atexit`), qui peuvent attendre le fil principal, déjà bloqué.
+    fn leave_now() -> ! {
+        #[cfg(unix)]
+        {
+            // Sans la crate `libc`, comme `open_files.rs`.
+            unsafe extern "C" {
+                fn _exit(status: std::ffi::c_int) -> !;
+            }
+            // SAFETY : `_exit` ne lit rien et ne rend jamais la main.
+            unsafe { _exit(0) }
+        }
+        #[cfg(not(unix))]
+        std::process::exit(0)
     }
 
     /// Recherche et téléchargement contre un serveur local (#912), dans une
@@ -398,6 +512,67 @@ mod desktop {
         /// archive, faite par minisign : elle ne porte pas de numéro de version.
         const PUBKEY_UNVERSIONED: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXkgRTc2MjBGMTg0MkI0RTgxRgpSV1FmNkxSQ0dBOWk1M21sWWVjTzRJelQ1MVRHUHB2V3VjTlNDaDFDQk0wUVRhTG43M1k3R0ZPMw==";
         const SIGNATURE_UNVERSIONED: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIG1pbmlzaWduIHNlY3JldCBrZXkKUlVRZjZMUkNHQTlpNTU5cjNnN1YxcU55SkRBcEdpcDhNZnFjYWRJZ1Q5Q3VoVjNFTWhIb04xbUdUa1VpZEYvejdTcmxRZ1hkeThvZmpiN2JOSkp5bERPb2NyQ284S0x6WndvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNjMzNzAwODM1CWZpbGU6dGVzdAlwcmVoYXNoZWQKd0xNRGp5OUZMQXV4WjNxNE5sRXZrZ3R5aHJyMGd0VHU2S0M0S0JKZElUYmJPZUFpMXpCSVlvMHY0aVRndDhqSnBJaWRSSm5wOTRBQlFrSkFnQW9vQlE9PQ==";
+
+        /// Le blocage du #1899. Une tâche réveillée par l'horloge demande la
+        /// relance ; la sortie, sur un autre fil, attend alors un délai de tokio.
+        /// Si la demande gardait son fil, comme `AppHandle::restart`, ce délai ne
+        /// finirait jamais.
+        #[test]
+        fn demander_la_relance_n_arrete_pas_l_horloge_de_la_sortie() {
+            static TURN: Turn = Turn::new();
+            let engine = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+            let (asked, exit) = std::sync::mpsc::channel();
+            engine.spawn(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let request = move || asked.send(()).unwrap();
+                hand_over(&TURN, Duration::from_secs(600), Duration::ZERO, || {}, || {}, request);
+            });
+            exit.recv_timeout(Duration::from_secs(10)).expect("la relance est demandée");
+            let (done, ended) = std::sync::mpsc::channel();
+            let handle = engine.handle().clone();
+            thread::spawn(move || {
+                let waiting =
+                    async { tokio::time::timeout(Duration::from_millis(200), std::future::pending::<()>()).await };
+                let _ = done.send(handle.block_on(waiting).is_err());
+            });
+            let ended = ended.recv_timeout(Duration::from_secs(10));
+            // Sans attendre les fils : en cas d'échec, l'un d'eux ne finit pas.
+            engine.shutdown_background();
+            assert_eq!(ended, Ok(true), "le délai de la sortie ne finit pas");
+        }
+
+        /// Ce que fait le secours, dans l'ordre, pour une app qui ne quitte pas.
+        fn rescued(turn: &'static Turn) -> Vec<&'static str> {
+            let (log, events) = std::sync::mpsc::channel();
+            let (rescue, quit) = (log.clone(), log.clone());
+            // Assez longs pour que l'ordre tienne sur une machine chargée.
+            hand_over(
+                turn,
+                Duration::from_secs(1),
+                Duration::from_secs(2),
+                move || rescue.send("relance").unwrap(),
+                move || quit.send("fin").unwrap(),
+                move || log.send("demande").unwrap(),
+            );
+            // Jusqu'à ce que les deux fils aient fini.
+            events.iter().collect()
+        }
+
+        #[test]
+        fn une_app_qui_ne_quitte_pas_est_relancee_puis_terminee() {
+            static TURN: Turn = Turn::new();
+            assert_eq!(rescued(&TURN), ["demande", "relance", "fin"]);
+            assert!(!TURN.take(), "la sortie normale ne relance plus");
+        }
+
+        /// La sortie normale a pris la relance, puis se bloque : l'app se termine,
+        /// sans seconde relance.
+        #[test]
+        fn la_relance_n_a_lieu_qu_une_fois() {
+            static TURN: Turn = Turn::new();
+            assert!(TURN.take());
+            assert_eq!(rescued(&TURN), ["demande", "fin"]);
+        }
 
         /// Le réglage du greffon dans l'app publiée.
         fn published() -> serde_json::Value {

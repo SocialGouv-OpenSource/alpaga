@@ -1,0 +1,131 @@
+{
+  "_": "Collages mis en forme (#1775) : le HTML collé, son Markdown, le texte montré (sur une ligne) et les adresses de ses liens dans le HTML envoyé. Exemples communs à la page, qui écrit le Markdown (src/lib/richPaste.ts), et au moteur, qui en fait le HTML envoyé (src-tauri/src/matrix/unmarked.rs).",
+  "exemples": [
+    {
+      "cas": "gras, italique, barré et code, avec leurs insécables",
+      "html": "<p><b>Objet</b>&nbsp;: un <i>mot</i>, <s>barré</s>, <code>ls -l</code></p>",
+      "markdown": "**Objet** : un _mot_, ~~barré~~, `ls -l`",
+      "texte": "Objet : un mot, barré, ls -l",
+      "liens": []
+    },
+    {
+      "cas": "ce que le Markdown lirait reste du texte",
+      "html": "<p><b>x</b> *a* _b_ ~~c~~ `d` [e](https://exemple.fr/e) &lt;b&gt; &amp;lt; \\* a_b</p>",
+      "markdown": "**x** \\*a\\* \\_b\\_ \\~\\~c\\~\\~ \\`d\\` \\[e\\](https://exemple.fr/e) \\<b> \\&lt; \\\\\\* a_b",
+      "texte": "x *a* _b_ ~~c~~ `d` [e](https://exemple.fr/e) <b> &lt; \\* a_b",
+      "liens": []
+    },
+    {
+      "cas": "débuts de ligne",
+      "html": "<div><b>x</b></div><div># a</div><div>- b</div><div>1. c</div><div>&gt; d</div><div>---</div><div>+ e</div>",
+      "markdown": "**x**\n\\# a\n\\- b\n1\\. c\n\\> d\n\\---\n\\+ e",
+      "texte": "x # a - b 1. c > d --- + e",
+      "liens": []
+    },
+    {
+      "cas": "un lien, ses parenthèses et ses crochets",
+      "html": "<p><a href=\"https://exemple.fr/a_(b)\">voir [ici]</a></p>",
+      "markdown": "[voir \\[ici\\]](https://exemple.fr/a_%28b%29)",
+      "texte": "voir [ici]",
+      "liens": ["https://exemple.fr/a_%28b%29"]
+    },
+    {
+      "cas": "un lien dont l’adresse veut se fermer plus tôt",
+      "html": "<a href=\"https://exemple.fr/a) [b](https://autre.exemple.fr\">x</a>",
+      "markdown": "[x](https://exemple.fr/a%29%20[b]%28https://autre.exemple.fr)",
+      "texte": "x",
+      "liens": ["https://exemple.fr/a%29%20%5Bb%5D%28https://autre.exemple.fr"]
+    },
+    {
+      "cas": "un lien dont le texte veut se fermer plus tôt",
+      "html": "<a href=\"https://exemple.fr/\">https://exemple.fr/x](https://autre.exemple.org)</a>",
+      "markdown": "[https://exemple.fr/x\\](https://autre.exemple.org)](https://exemple.fr/)",
+      "texte": "https://exemple.fr/x](https://autre.exemple.org)",
+      "liens": ["https://exemple.fr/"]
+    },
+    {
+      "cas": "un lien qui se lit comme une autre adresse",
+      "html": "<p><b>Vu</b> <a href=\"https://autre.exemple.org/x\">https://exemple.fr</a></p>",
+      "markdown": "**Vu** https://exemple.fr",
+      "texte": "Vu https://exemple.fr",
+      "liens": []
+    },
+    {
+      "cas": "un tableau, une barre et une cellule vide",
+      "html": "<table><tr><td>Site</td><td>Note</td></tr><tr><td>A | B</td><td></td></tr><tr><td>a\\|b</td><td>*.pdf</td></tr></table>",
+      "markdown": "| Site | Note |\n| --- | --- |\n| A \\| B |  |\n| a\\\\\\|b | \\*.pdf |",
+      "texte": "Site Note A | B a\\|b *.pdf",
+      "liens": []
+    },
+    {
+      "cas": "listes imbriquées",
+      "html": "<ol start=\"3\"><li>trois<ul><li>a</li></ul></li><li><b>quatre</b></li></ol>",
+      "markdown": "3. trois\n   - a\n4. **quatre**",
+      "texte": "3. trois • a 4. quatre",
+      "liens": []
+    },
+    {
+      "cas": "titre, citation et code",
+      "html": "<h2>Titre</h2><blockquote><p>cité</p></blockquote><pre>a ** b\n&lt;i&gt;</pre>",
+      "markdown": "## Titre\n\n> cité\n\n```\na ** b\n<i>\n```",
+      "texte": "Titre cité a ** b <i>",
+      "liens": []
+    },
+    {
+      "cas": "Word : une liste copiée à partir de son deuxième niveau",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">o<span>&nbsp;&nbsp; </span></span>deux</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level3 lfo1\"><span style=\"mso-list:Ignore\">§<span>&nbsp;&nbsp; </span></span><b>trois</b></p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">o<span>&nbsp;&nbsp; </span></span>encore</p>",
+      "markdown": "- deux\n  - **trois**\n- encore",
+      "texte": "• deux • trois • encore",
+      "liens": []
+    },
+    {
+      "cas": "Word : une liste qui saute un niveau",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">1.<span>&nbsp;&nbsp; </span></span>un</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level3 lfo1\"><span style=\"mso-list:Ignore\">i.<span>&nbsp;&nbsp; </span></span>trois</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">a.<span>&nbsp;&nbsp; </span></span>deux</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">2.<span>&nbsp;&nbsp; </span></span><b>fin</b></p>",
+      "markdown": "1. un\n   1. trois\n   1. deux\n2. **fin**",
+      "texte": "1. un 1. trois 2. deux 2. fin",
+      "liens": []
+    },
+    {
+      "cas": "Word : un paragraphe coupe la liste",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">·<span>&nbsp;&nbsp; </span></span>un</p><p>Entre les <b>deux</b></p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level3 lfo1\"><span style=\"mso-list:Ignore\">§<span>&nbsp;&nbsp; </span></span>trois</p>",
+      "markdown": "- un\n\nEntre les **deux**\n\n- trois",
+      "texte": "• un Entre les deux • trois",
+      "liens": []
+    },
+    {
+      "cas": "une liste sans son premier niveau",
+      "html": "<ul><ul><ul><li>trois</li></ul></ul><li><b>un</b></li><ul><li>deux</li></ul></ul>",
+      "markdown": "- trois\n- **un**\n  - deux",
+      "texte": "• trois • un • deux",
+      "liens": []
+    },
+    {
+      "cas": "un titre qui finit par un dièse",
+      "html": "<h2>Le langage C #</h2><h3>##</h3><p><b>x</b></p>",
+      "markdown": "## Le langage C \\#\n\n### \\##\n\n**x**",
+      "texte": "Le langage C # ## x",
+      "liens": []
+    },
+    {
+      "cas": "une espace insécable dans une adresse",
+      "html": "<p><a href=\"https://exemple.fr/note&nbsp;1|(a)\">la note</a></p>",
+      "markdown": "[la note](https://exemple.fr/note%C2%A01%7C%28a%29)",
+      "texte": "la note",
+      "liens": ["https://exemple.fr/note%C2%A01%7C%28a%29"]
+    },
+    {
+      "cas": "Word : une liste numérotée « 2.1 »",
+      "html": "<p class=\"MsoListParagraph\" style=\"mso-list:l0 level1 lfo1\"><span style=\"mso-list:Ignore\">2.<span>&nbsp;&nbsp; </span></span>deux</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">2.1<span>&nbsp;&nbsp; </span></span>un</p><p class=\"MsoListParagraph\" style=\"mso-list:l0 level2 lfo1\"><span style=\"mso-list:Ignore\">2.2<span>&nbsp;&nbsp; </span></span><b>deux</b></p>",
+      "markdown": "2. deux\n   1. un\n   2. **deux**",
+      "texte": "2. deux 1. un 2. deux",
+      "liens": []
+    },
+    {
+      "cas": "une liste imbriquée qui ne commence pas à un",
+      "html": "<ol><li>un<ol start=\"3\"><li>trois</li><li><b>quatre</b></li></ol></li><li>deux</li></ol>",
+      "markdown": "1. un\n\n   3. trois\n   4. **quatre**\n2. deux",
+      "texte": "1. un 3. trois 4. quatre 2. deux",
+      "liens": []
+    }
+  ]
+}

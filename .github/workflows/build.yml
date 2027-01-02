@@ -145,7 +145,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: outils/preparer-mise-a-jour.sh
 
-      - uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
@@ -181,76 +181,124 @@ jobs:
   # Le moteur du Mac, une architecture par job (#690) : en série, le build universel prenait 46 à
   # 50 minutes. « macos » assemble ensuite les deux binaires. Toujours sur une machine neuve de
   # GitHub, sans cache de Rust. Une version prend des Mac Intel, une heure environ (à froid, le
-  # 23/12 : 49 min pour aarch64, 55 pour x86_64) : les Mac arm64 manquent trop souvent, et GitHub a
-  # abandonné deux jobs ce jour-là après 17 min sans en trouver (#1200). Un build à la demande garde
-  # les Mac arm64 : les Mac Intel sont 5 pour toute l'organisation.
+  # 23/12 : 49 min pour aarch64, 55 pour x86_64) : les Mac arm64 manquent trop souvent (#1200). Un
+  # build à la demande garde les Mac arm64.
   # macos-15-intel, et non macos-26-intel, dont les machines se figent parfois en plein travail
   # (#1568). Xcode y est choisi, ici et dans « macos » : par défaut, cette image prend Xcode 16.4,
   # dont le kit garde à une app l'aspect d'avant macOS 26. Un build à la demande prend le même.
-  macos-binaire:
-    name: macos-binaire (${{ matrix.cibles }})
+  #
+  # Le secours (#1647). GitHub abandonne parfois un job sans lui trouver de machine, ou perd la
+  # machine en route, et ne laisse rien relancer avant la fin du lancement. Chaque architecture a
+  # donc un second job, sur macos-26-intel, où une machine s'est toujours trouvée. Il part seulement
+  # si le premier n'a pas pu finir :
+  # - « cancelled » : aucune machine, ou limite de temps dépassée ;
+  # - « failure » sans « echec » : la machine s'est perdue, aucune étape n'a pu le dire.
+  # Une étape ratée (compilation, installation) écrit « echec=oui » : pas de secours, la version
+  # s'arrête. « !cancelled() » reste vrai après un abandon, mais devient faux quand on annule le
+  # lancement : pas de secours non plus.
+  # La limite de 95 minutes : une machine lente a mis 77 minutes, à la 0.4.30, sans être figée. Plus
+  # courte, elle ferait tout recommencer à un binaire presque fini.
+  # Le secours a 120 minutes : le 01/01/2027, aarch64 y a pris 89 minutes, et rien ne passe après lui.
+  binaire-mac-aarch64:
+    name: macos-binaire (aarch64-apple-darwin)
     if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
-    strategy:
-      # Une machine de GitHub peut se perdre en pleine compilation (#1568) : l'autre binaire va au
-      # bout, et « Re-run failed jobs » ne refait que le travail perdu.
-      fail-fast: false
-      matrix:
-        cibles: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
     permissions:
       contents: read # la copie du dépôt
-    timeout-minutes: 110
+    timeout-minutes: 95
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    outputs:
+      echec: ${{ steps.echec.outputs.echec }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/binaire-mac
+        with:
+          cible: aarch64-apple-darwin
+          machine: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
+      - name: Un vrai échec, sans secours
+        if: failure()
+        id: echec
+        run: echo "echec=oui" >> "$GITHUB_OUTPUT"
+
+  binaire-mac-aarch64-secours:
+    name: macos-binaire, secours (aarch64-apple-darwin)
+    needs: binaire-mac-aarch64
+    if: ${{ !cancelled() && (needs.binaire-mac-aarch64.result == 'cancelled' || (needs.binaire-mac-aarch64.result == 'failure' && needs.binaire-mac-aarch64.outputs.echec != 'oui')) }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/binaire-mac
         with:
-          node-version-file: .node-version
+          cible: aarch64-apple-darwin
+          machine: macos-26-intel (secours)
 
-      - uses: ./.github/actions/rust
+  binaire-mac-x86-64:
+    name: macos-binaire (x86_64-apple-darwin)
+    if: ${{ !cancelled() && ((startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes') }}
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 95
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    outputs:
+      echec: ${{ steps.echec.outputs.echec }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-
-      - run: npm ci --ignore-scripts
-
-      - name: Construire les binaires
-        env:
-          CIBLES: ${{ matrix.cibles }}
-        run: outils/binaires-mac.sh $CIBLES
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: contains(matrix.cibles, 'aarch64-apple-darwin')
+          persist-credentials: false
+      - uses: ./.github/actions/binaire-mac
         with:
-          name: binaire-mac-aarch64-apple-darwin
-          if-no-files-found: error
-          retention-days: 1
-          path: binaires-mac/aarch64-apple-darwin/alpaga
+          cible: x86_64-apple-darwin
+          machine: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
+      - name: Un vrai échec, sans secours
+        if: failure()
+        id: echec
+        run: echo "echec=oui" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: contains(matrix.cibles, 'x86_64-apple-darwin')
+  binaire-mac-x86-64-secours:
+    name: macos-binaire, secours (x86_64-apple-darwin)
+    needs: binaire-mac-x86-64
+    if: ${{ !cancelled() && (needs.binaire-mac-x86-64.result == 'cancelled' || (needs.binaire-mac-x86-64.result == 'failure' && needs.binaire-mac-x86-64.outputs.echec != 'oui')) }}
+    runs-on: macos-26-intel
+    permissions:
+      contents: read # la copie du dépôt
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: binaire-mac-x86_64-apple-darwin
-          if-no-files-found: error
-          retention-days: 1
-          path: binaires-mac/x86_64-apple-darwin/alpaga
+          persist-credentials: false
+      - uses: ./.github/actions/binaire-mac
+        with:
+          cible: x86_64-apple-darwin
+          machine: macos-26-intel (secours)
 
   macos:
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') || inputs.plateforme == 'macos' || inputs.plateforme == 'toutes' }}
+    # Un binaire par architecture, du premier job ou du secours (#1647).
+    if: ${{ !cancelled() && (needs.binaire-mac-aarch64.result == 'success' || needs.binaire-mac-aarch64-secours.result == 'success') && (needs.binaire-mac-x86-64.result == 'success' || needs.binaire-mac-x86-64-secours.result == 'success') }}
     # Mac Intel (#775) : lipo, paquets et notarisation ne compilent rien, et ce réservoir sert sans
     # attendre l'après-midi (à la 0.4.11, ce job d'une minute a attendu 25 min un Mac arm64).
-    # La même image et le même Xcode que « macos-binaire » (#1568).
+    # La même image et le même Xcode que les binaires (#1568).
     runs-on: macos-15-intel
     permissions:
       contents: read # la copie du dépôt
     # Les secrets de signature ne servent qu'aux tags (README, « Publier une version »).
     environment: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && 'versions' || '' }}
-    # Le binaire universel (lipo des deux de « macos-binaire »), les paquets, puis la notarisation
+    # Le binaire universel (lipo des deux précédents), les paquets, puis la notarisation
     # de l'app et du .dmg par Apple.
-    needs: macos-binaire
+    needs: [binaire-mac-aarch64, binaire-mac-aarch64-secours, binaire-mac-x86-64, binaire-mac-x86-64-secours]
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -290,6 +338,16 @@ jobs:
         with:
           pattern: binaire-mac-*
           path: binaires
+
+      - name: Un seul binaire par architecture, et sa machine
+        run: |
+          for cible in aarch64-apple-darwin x86_64-apple-darwin; do
+            dossier=binaires/binaire-mac-$cible
+            [ -f "$dossier/alpaga" ] && [ -s "$dossier/machine.txt" ] || { echo "::error::Il manque le binaire $cible, ou le nom de sa machine."; exit 1; }
+            echo "Binaire $cible : construit par $(cat "$dossier/machine.txt")" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          nombre=$(find binaires -type f -name alpaga | wc -l | tr -d ' ')
+          [ "$nombre" = 2 ] || { echo "::error::Il faut deux binaires, un par architecture ; trouvé : $nombre."; exit 1; }
 
       # Le binaire universel, à la place où `tauri build --target universal-apple-darwin` le met.
       - name: Assembler le binaire universel

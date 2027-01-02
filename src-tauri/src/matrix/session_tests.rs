@@ -331,7 +331,7 @@ impl Bench {
     /// saturée, cela prend plus de 10 s. L'attente s'arrête donc sur l'un des
     /// deux seuls cas possibles : la page s'ouvre, ou la connexion se termine
     /// sans l'avoir ouverte, en échec.
-    async fn login_page(&self, login: &mut JoinHandle<Result<()>>) -> Url {
+    pub(super) async fn login_page(&self, login: &mut JoinHandle<Result<()>>) -> Url {
         let opened = async {
             loop {
                 if let Some(page) = self.seen.pages.lock().unwrap().last() {
@@ -344,6 +344,11 @@ impl Bench {
             page = opened => page,
             ended = login => panic!("connexion terminée sans ouvrir de page : {ended:?}"),
         }
+    }
+
+    /// Combien de pages l'app a ouvertes dans le navigateur.
+    pub(super) fn pages_opened(&self) -> usize {
+        self.seen.pages.lock().unwrap().len()
     }
 
     /// Bloque la pastille (`true`), comme un fil principal occupé, ou la libère.
@@ -450,6 +455,17 @@ impl Drop for Bench {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// Le lancement de l'app sur une base locale abîmée, dans ce dossier de données, et l'état où
+/// elle arrive : ce que les rapports d'erreur relèvent (`rapports/preuve_tests.rs`, #1699).
+pub(crate) async fn resume_unreadable_store(root: PathBuf, stored: StoredSession) -> SessionState {
+    let bench = Bench::sur(root);
+    bench.add_store(&stored.store_id);
+    fs::write(bench.stores_dir().join(&stored.store_id).join("matrix-sdk-state.sqlite3"), "pas une base").unwrap();
+    bench.set_stored(stored);
+    bench.service.clone().restore().await;
+    bench.service.session_state()
 }
 
 /// Utilisateur des sessions du faux serveur.
@@ -855,7 +871,7 @@ fn query(url: &Url, key: &str) -> Option<String> {
 }
 
 /// Le `state` que le serveur devra recopier dans le lien de retour.
-fn sso_state(page: &Url) -> String {
+pub(super) fn sso_state(page: &Url) -> String {
     let redirect = query(page, "redirectUrl").expect("lien de retour absent de la page de connexion");
     let redirect = link(&redirect);
     assert_eq!((redirect.scheme(), redirect.host_str()), (URL_SCHEME, Some("sso")), "{redirect}");

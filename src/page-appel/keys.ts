@@ -16,6 +16,10 @@ import { MatrixRTCSessionEvent, type MatrixRTCSession } from "matrix-js-sdk/lib/
 const KEYRING = 256;
 /** La taille d'une clé d'appel, telle que matrix-js-sdk la tire. */
 const KEY_BYTES = 32;
+/** Les écarts gardés, au plus : l'appareil qu'ils nomment est celui que le message annonce. */
+const DISCARDS = 256;
+/** La taille d'un identifiant Matrix, au plus. */
+const ID_LENGTH = 255;
 
 /** Le trousseau d'une entrée dans l'appel : celui que LiveKit lit. */
 export class Keyring extends BaseKeyProvider {
@@ -62,6 +66,9 @@ export class Keyring extends BaseKeyProvider {
   }
 }
 
+/** Les motifs que le moteur dit d'une clé écartée : la liste est fermée. */
+export type Discard = "non_verifie" | "ecartee";
+
 /**
  * Les clés de l'appel, un trousseau neuf par entrée : LiveKit ne sait pas en retirer une, et
  * redonne toutes celles d'un trousseau à chaque salle. D'une salle à la suivante après une
@@ -71,12 +78,24 @@ export class CallKeys {
   ring = new Keyring();
   /** Notre présence en cours, telle que la page l'a écrite. */
   private own?: object;
+  /** Les appareils dont le moteur a écarté une clé, et pourquoi. */
+  private readonly discards = new Map<string, Discard>();
+  /**
+   * Les clés déjà reçues : l'objet même, que la bibliothèque redonne quand elle redit une clé à
+   * une salle neuve (matrix-js-sdk 45.4.0). Rien de la clé n'est recopié.
+   */
+  private seen = new WeakSet<Uint8Array>();
 
   constructor(private readonly identity: string) {}
 
   /** Range chaque clé de l'appel, la nôtre comprise. À faire avant d'entrer. */
   follow(session: MatrixRTCSession): void {
     session.on(MatrixRTCSessionEvent.EncryptionKeyChanged, (key, index, member, identity) => {
+      // Une clé jamais vue de cet appareil clôt son écart ; une clé redite à une salle neuve, non.
+      if (!this.seen.has(key)) {
+        this.seen.add(key);
+        this.discards.delete(`${member.userId} ${member.deviceId}`);
+      }
       // Un envoi d'une présence quittée peut aboutir après coup : sa clé, que les autres
       // n'attendent plus, ne doit ni compter comme la nôtre ni servir à chiffrer.
       if (identity === this.identity && (member as object) !== this.own) return;
@@ -93,6 +112,19 @@ export class CallKeys {
     return this.ring.knows(identity);
   }
 
+  discard(user: string, device: string, why: unknown): void {
+    if (user.length > ID_LENGTH || device.length > ID_LENGTH) return;
+    const of = `${user} ${device}`;
+    // Reposé à la fin : les plus anciens partent d'abord.
+    this.discards.delete(of);
+    this.discards.set(of, why === "non_verifie" ? why : "ecartee");
+    if (this.discards.size > DISCARDS) this.discards.delete(this.discards.keys().next().value!);
+  }
+
+  discarded(user: string, device: string): Discard | undefined {
+    return this.discards.get(`${user} ${device}`);
+  }
+
   settled(): Promise<void> {
     return this.ring.settled();
   }
@@ -101,5 +133,7 @@ export class CallKeys {
   renew(): void {
     this.ring = new Keyring();
     this.own = undefined;
+    this.discards.clear();
+    this.seen = new WeakSet();
   }
 }

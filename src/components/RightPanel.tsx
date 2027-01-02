@@ -7,7 +7,7 @@ import { focusBeforeRemoval, focusIsLost, usePanelFocus } from "../lib/focus";
 import { formatSize, UNSCANNED } from "../lib/attachments";
 import { errorText, formatDay, formatRelative, formatTime, hasVisibleText, plural, quotePreview } from "../lib/format";
 import { filterPeople } from "../lib/mentions";
-import { countLabel, hasQuery, mentionsOnly, queryText, searchHits } from "../lib/search";
+import { countLabel, hasQuery, mentionsOnly, queryText, searchHits, shownText, stoppedLabel, stoppedShort } from "../lib/search";
 import {
   channelById,
   channelTitle,
@@ -22,6 +22,8 @@ import {
   removeMember,
   setMemberRole,
   setPinned,
+  followsThread,
+  followThread,
   openThread,
   removeReminder,
   removeSaved,
@@ -37,6 +39,7 @@ import {
   send,
   setSearch,
   teamLabel,
+  inTeam,
   tlKey,
   useStore,
   type SearchFilters,
@@ -47,9 +50,19 @@ import { KeepButtons } from "../mobile/keep";
 import { IS_MOBILE } from "../mobile/platform";
 import { Composer } from "./Composer";
 import { PanelResizer, PanelWidthButtons, usePanelWidth } from "./PanelResizer";
-import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, openHit, pickTypedDay } from "./Search";
+import { FilterSuggestions, IndexNote, Marked, SearchFilterBar, SearchKind, openHit, pickTypedDay } from "./Search";
 import { DropTarget } from "./Uploads";
-import { IconClose, IconDownload, IconExpand, IconFile, IconImage, IconMore, IconTrash, IconUserPlus } from "./icons";
+import {
+  IconAlert,
+  IconClose,
+  IconDownload,
+  IconExpand,
+  IconFile,
+  IconImage,
+  IconMore,
+  IconTrash,
+  IconUserPlus,
+} from "./icons";
 import { FollowScroller, MessageItem, MessageRows, NewBelow, scrollBehavior, useArrivedBelow } from "./Messages";
 import { Avatar, channelName, EmptyState, isolated, MessageTime, sentence } from "./ui";
 
@@ -78,10 +91,14 @@ interface PanelProps {
    * ne pas être lu deux fois.
    */
   status?: string;
+  /** Un bouton à la suite du titre, toujours en vue : « Suivre ce fil » (#1773). */
+  titleAction?: ReactNode;
+  /** Un bouton à la suite de `sub`, toujours en vue : « Voir dans le canal » (#1673). */
+  action?: ReactNode;
   children: ReactNode;
 }
 
-function Panel({ title, sub, status, children }: PanelProps) {
+function Panel({ title, sub, status, titleAction, action, children }: PanelProps) {
   // Sur le téléphone, le panneau est un écran à lui seul (onglet ou couche) :
   // son titre est le h1. Sur le bureau, il vient après le h1 du canal.
   const Title = IS_MOBILE ? "h1" : "h2";
@@ -103,11 +120,17 @@ function Panel({ title, sub, status, children }: PanelProps) {
       {!IS_MOBILE && <PanelResizer panel={ref} controls={id} width={size.width} max={size.max} onChange={size.change} />}
       <div className="rhs-head">
         <div className="grow">
-          <Title className="rhs-title" tabIndex={-1}>
-            {title}
-          </Title>
-          <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
-            {sub}
+          <div className="rhs-sub-line">
+            <Title className="rhs-title" tabIndex={-1}>
+              {title}
+            </Title>
+            {!IS_MOBILE && titleAction}
+          </div>
+          <div className="rhs-sub-line">
+            <div className="rhs-sub ellipsis" aria-hidden={status !== undefined || undefined}>
+              {sub}
+            </div>
+            {action}
           </div>
           {status !== undefined && (
             <div className="sr-only" role="status">
@@ -115,6 +138,8 @@ function Panel({ title, sub, status, children }: PanelProps) {
             </div>
           )}
         </div>
+        {/* Au téléphone, au bout de l’en-tête, à la hauteur du doigt (#1789). */}
+        {IS_MOBILE && titleAction}
         {!IS_MOBILE && <PanelWidthButtons controls={id} width={size.width} max={size.max} onChange={size.change} />}
         <button
           type="button"
@@ -233,6 +258,11 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   const thread = useStore((s) => s.timelines[tlKey(roomId, rootId)]);
   const fallbackRoot = useStore((s) => s.timelines[tlKey(roomId, null)]?.items.find((m) => m.eventId === rootId));
   const channel = useStore((s) => channelById(s, roomId));
+  const followed = useStore((s) => followsThread(s, roomId, rootId));
+  const follow = followed ? "Ne plus suivre ce fil" : "Suivre ce fil";
+  const toggleFollow = () => void followThread(roomId, rootId, !followed);
+  // Le fil d’une autre équipe que celle affichée (#1841) : deux équipes ont souvent un même nom de canal.
+  const team = useStore((s) => (channel && !inTeam(channel, s.teamId) ? teamLabel(s, channel) : null));
   const items = thread?.items ?? [];
   const rootInThread = items.find((m) => m.eventId === rootId);
   const root = rootInThread ?? fallbackRoot;
@@ -249,7 +279,48 @@ function ThreadPanel({ roomId, rootId }: { roomId: string; rootId: string }) {
   };
 
   return (
-    <Panel title={TITLES.thread} sub={channel ? sentence`dans ${channelName(channel)}` : ""}>
+    <Panel
+      title={TITLES.thread}
+      sub={channel ? (team ? sentence`dans ${channelName(channel)} · ${team}` : sentence`dans ${channelName(channel)}`) : ""}
+      // Le nom dit l’état : pas d’aria-pressed, comme pour les épinglés (#1462).
+      titleAction={
+        IS_MOBILE ? (
+          // Plus court à l’écran, le même nom pour VoiceOver et TalkBack (#1789).
+          <button type="button" className="m-rhs-action" aria-label={follow} onClick={toggleFollow}>
+            {followed ? "Ne plus suivre" : "Suivre"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn-link rhs-action"
+            title={
+              followed
+                ? "Retirer ce fil de « Mes fils » ; une mention vous préviendra toujours"
+                : "Voir ses réponses dans « Mes fils », sans y écrire"
+            }
+            onClick={toggleFollow}
+          >
+            {follow}
+          </button>
+        )
+      }
+      // Le message qui a lancé le fil, parmi ceux qui l'entourent ; le fil reste ouvert (#1673).
+      // Pas au téléphone : le fil y couvre le canal, qui ne sait pas encore s'ouvrir sur un
+      // message ancien.
+      action={
+        channel &&
+        !IS_MOBILE && (
+          <button
+            type="button"
+            className="btn-link rhs-action"
+            title="Aller, dans le canal, au message qui a lancé ce fil"
+            onClick={() => void goToMessage(roomId, rootId)}
+          >
+            Voir dans le canal
+          </button>
+        )
+      }
+    >
       <DropTarget draftKey={tlKey(roomId, rootId)} place="le fil">
         <FollowScroller dep={items.length} onBottom={below.onBottom} scrollerRef={scroller}>
           {root ? (
@@ -325,7 +396,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   );
   // L’index de l’appareil (#672) : ses résultats pour ces mots et ce canal, à la pause de la frappe.
   const indexText = queryText(filters.text);
-  useEffect(() => askIndex(indexText, filters.room), [indexText, filters.room]);
+  useEffect(() => askIndex(indexText, filters.room, filters.files), [indexText, filters.room, filters.files]);
   // Demandée d’ailleurs (« Aller à… », ⌘ Entrée) : le champ reprend le focus.
   useEffect(() => {
     if (asked) input.current?.focus();
@@ -333,7 +404,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
   const pure = mentionsOnly(filters);
   const unreadRooms = pure ? channels.filter((c) => c.mentions > 0) : [];
   const unreadId = useId();
-  const count = countLabel(filters, hits.length);
+  const partial = stoppedShort({ indexHits }, filters, hits.length);
+  const count = countLabel(filters, hits.length, partial);
   // Annoncé quand la frappe se pose, pas à chaque lettre : le lecteur d'écran ne
   // coupe pas la saisie, et ne dit que le dernier nombre (#174).
   const spoken = useSettled(count, JSON.stringify(filters), 1000);
@@ -345,7 +417,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
       status={spoken}
     >
       <div className="rhs-search">
-        <label htmlFor="search">Rechercher dans les messages</label>
+        <label htmlFor="search">{filters.files ? "Rechercher un fichier" : "Rechercher dans les messages"}</label>
         <input
           ref={input}
           id="search"
@@ -367,11 +439,13 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
           }}
         />
         <FilterSuggestions filters={filters} onChange={onChange} field={input} />
+        {/* « Mentions de moi » ne cherche que des messages. */}
+        {!filters.mentions && <SearchKind filters={filters} onChange={onChange} />}
         <SearchFilterBar filters={filters} onChange={onChange} />
         <IndexNote />
       </div>
       <div className="rhs-list">
-        {before}
+        {!filters.files && before}
         {unreadRooms.length > 0 && (
           <div className="rhs-group">
             <div className="result-where" id={unreadId}>
@@ -396,8 +470,14 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
             </div>
           </div>
         )}
+        {partial && (
+          <div className="note" style={{ margin: "12px 16px" }}>
+            <IconAlert size={16} />
+            <span>{stoppedLabel(filters)}</span>
+          </div>
+        )}
         {hits.length > 0 && (
-          <div role="list" aria-label="Messages trouvés">
+          <div role="list" aria-label={filters.files ? "Fichiers trouvés" : "Messages trouvés"}>
             {hits.map((h) => (
               <Result
                 key={h.m.eventId ?? h.m.id}
@@ -407,7 +487,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
                 senderName={h.m.senderName}
                 senderAvatar={h.m.senderAvatar}
                 ts={h.m.ts}
-                body={h.m.body}
+                body={shownText(h.m)}
                 query={queryText(filters.text)}
                 onOpen={() => openHit(h)}
               />
@@ -416,6 +496,8 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
         )}
         {hasQuery(filters) &&
           hits.length === 0 &&
+          // La note le dit déjà, et « ne correspond » serait faux.
+          !partial &&
           unreadRooms.length === 0 &&
           (pure ? (
             <EmptyState pose="lunettes">
@@ -423,7 +505,7 @@ export function SearchPanel({ filters, onChange, before }: SearchPanelProps) {
               tous vos canaux.
             </EmptyState>
           ) : (
-            <EmptyState pose="perplexe">Aucun message ne correspond.</EmptyState>
+            <EmptyState pose="perplexe">{filters.files ? "Aucun fichier ne correspond." : "Aucun message ne correspond."}</EmptyState>
           ))}
       </div>
     </Panel>
@@ -500,12 +582,13 @@ function DraftsPanel() {
           <div role="list">
             {list.map((d) => {
               const channel = channelById(getState(), d.roomId);
-              const name = channel ? channelTitle(channel) : "Canal";
+              const name = d.person ? d.person.name : channel ? channelTitle(channel) : "Canal";
               return (
                 <div key={d.key} role="listitem" style={{ position: "relative" }}>
                   <button type="button" className="result" onClick={() => openDraft(d)}>
                     <span className="result-where">
-                      {channel ? channelName(channel) : name}
+                      {channel ? channelName(channel) : isolated(name)}
+                      {d.person ? " · nouvelle conversation" : ""}
                       {d.threadRoot ? " · dans un fil" : ""}
                       {d.at ? ` · ${formatRelative(d.at)}` : ""}
                     </span>
@@ -860,7 +943,7 @@ function MembersPanel({ scope }: { scope: "channel" | "team" }) {
 }
 
 /** Change avec le contenu du panneau : le focus y entre à chaque fois. */
-function panelKey(rhs: State["rhs"]): string | null {
+export function panelKey(rhs: State["rhs"]): string | null {
   if (!rhs) return null;
   if (rhs.kind === "thread") return `thread:${rhs.rootId}`;
   if (rhs.kind === "members") return `members:${rhs.scope}`;

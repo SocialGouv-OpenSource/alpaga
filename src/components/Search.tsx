@@ -232,6 +232,30 @@ interface FilterBarProps {
   onChange: (patch: Partial<SearchFilters>) => void;
 }
 
+const KINDS = [
+  { files: false, label: "Messages" },
+  { files: true, label: "Fichiers" },
+];
+
+/** Ce que l’on cherche : des messages ou des fichiers (#1829). Les filtres valent pour les deux. */
+export function SearchKind({ filters, onChange }: FilterBarProps) {
+  return (
+    <div className="search-filters" role="group" aria-label="Chercher">
+      {KINDS.map(({ files, label }) => (
+        <button
+          key={label}
+          type="button"
+          className={`filter-chip${filters.files === files ? " on" : ""}`}
+          aria-pressed={filters.files === files}
+          onClick={() => onChange({ files })}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Filtres de la recherche : Mentions de moi, Dans, De, Date. */
 export function SearchFilterBar({ filters, onChange }: FilterBarProps) {
   const channels = useStore((s) => s.channels);
@@ -250,7 +274,7 @@ export function SearchFilterBar({ filters, onChange }: FilterBarProps) {
         type="button"
         className={`filter-chip${filters.mentions ? " on" : ""}`}
         aria-pressed={filters.mentions}
-        onClick={() => onChange({ mentions: !filters.mentions })}
+        onClick={() => onChange({ mentions: !filters.mentions, files: false })}
       >
         <IconAt size={13} />
         Mentions de moi

@@ -24,7 +24,7 @@
 }
 @media (max-width: 960px) {
   .side {
-    width: 232px;
+    width: var(--side-width, 232px);
   }
   .head-members {
     display: none;
@@ -95,6 +95,9 @@
     display: flex;
     box-shadow: 12px 0 32px rgba(15, 22, 36, 0.24);
     animation: side-in 0.18s ease-out;
+  }
+  .side-resize {
+    display: none;
   }
   html:not(.mobile) .main {
     position: relative;

@@ -329,6 +329,24 @@ impl SavedStore<'_> {
         }
     }
 
+    /// Comme `read_value`, mais une valeur qui ne se déchiffre ou ne se relit plus compte pour
+    /// absente : l'écriture suivante la remplace. Une base qui ne répond pas reste une erreur :
+    /// ce qu'elle garde n'est pas perdu.
+    pub(super) async fn read_value_or_restart<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        key: &[u8],
+    ) -> Result<T> {
+        #[cfg(test)]
+        failure::check_read(self.service, key)?;
+        let Some(data) = self.client.state_store().get_custom_value(key).await.context("lecture de la base")? else {
+            return Ok(T::default());
+        };
+        Ok(self.cipher.decrypt_value(&data).unwrap_or_else(|e| {
+            tracing::warn!("{} illisible, repart de rien : {e}", String::from_utf8_lossy(key));
+            T::default()
+        }))
+    }
+
     pub(super) async fn write_value<T: Serialize>(&self, key: &[u8], value: &T) -> Result<()> {
         #[cfg(test)]
         failure::check(self.service, key)?;
@@ -510,32 +528,56 @@ pub(super) mod failure {
 
     use super::MatrixService;
 
-    /// Les pannes posées : le moteur (son adresse) et la valeur.
-    static FAILING: Mutex<Vec<(usize, &'static [u8])>> = Mutex::new(Vec::new());
+    /// Des pannes posées : le moteur (son adresse) et la valeur.
+    type Failing = Mutex<Vec<(usize, &'static [u8])>>;
+
+    /// Les pannes d'écriture et d'effacement.
+    static FAILING: Failing = Mutex::new(Vec::new());
+    /// Les pannes de lecture.
+    static FAILING_READS: Failing = Mutex::new(Vec::new());
     /// Les effacements tentés, dans l'ordre, par moteur.
     static REMOVED: Mutex<Vec<(usize, Vec<u8>)>> = Mutex::new(Vec::new());
 
-    /// Tant qu'elle vit, écrire ou effacer sa valeur dans la base de son moteur échoue.
+    /// Tant qu'elle vit, écrire ou effacer sa valeur dans la base de son moteur échoue ;
+    /// ou la lire, si elle vient d'`on_read`.
     pub(in crate::matrix) struct Failure {
+        list: &'static Failing,
         at: usize,
         key: &'static [u8],
     }
 
     pub(in crate::matrix) fn on(service: &MatrixService, key: &'static [u8]) -> Failure {
+        pose(&FAILING, service, key)
+    }
+
+    /// Une lecture qui échoue (`read_value_or_restart`), alors que l'écriture marcherait.
+    pub(in crate::matrix) fn on_read(service: &MatrixService, key: &'static [u8]) -> Failure {
+        pose(&FAILING_READS, service, key)
+    }
+
+    fn pose(list: &'static Failing, service: &MatrixService, key: &'static [u8]) -> Failure {
         let at = std::ptr::from_ref(service) as usize;
-        FAILING.lock().unwrap().push((at, key));
-        Failure { at, key }
+        list.lock().unwrap().push((at, key));
+        Failure { list, at, key }
     }
 
     impl Drop for Failure {
         fn drop(&mut self) {
-            FAILING.lock().unwrap().retain(|&(at, key)| (at, key) != (self.at, self.key));
+            self.list.lock().unwrap().retain(|&(at, key)| (at, key) != (self.at, self.key));
         }
     }
 
     pub(super) fn check(service: &MatrixService, key: &[u8]) -> anyhow::Result<()> {
+        injected(&FAILING, service, key)
+    }
+
+    pub(super) fn check_read(service: &MatrixService, key: &[u8]) -> anyhow::Result<()> {
+        injected(&FAILING_READS, service, key)
+    }
+
+    fn injected(list: &Failing, service: &MatrixService, key: &[u8]) -> anyhow::Result<()> {
         let at = std::ptr::from_ref(service) as usize;
-        if FAILING.lock().unwrap().iter().any(|&(failing_at, failing)| failing_at == at && failing == key) {
+        if list.lock().unwrap().iter().any(|&(failing_at, failing)| failing_at == at && failing == key) {
             anyhow::bail!("panne injectée sur {}", String::from_utf8_lossy(key));
         }
         Ok(())

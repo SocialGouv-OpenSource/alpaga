@@ -24,6 +24,7 @@ import { errorText, formatDay, formatTime } from "../lib/format";
 import {
   acceptAttachment,
   closeModal,
+  foldImage,
   getState,
   mediaImage,
   mediaPlay,
@@ -48,6 +49,7 @@ import {
   IconAlert,
   IconArrowLeft,
   IconArrowRight,
+  IconChevron,
   IconClose,
   IconCopy,
   IconDownload,
@@ -247,7 +249,11 @@ function MessageImage({
 }) {
   const box = imageBox(attachment);
   const name = attachmentName(attachment.name);
-  const src = scan === "clean" || scan === "accepted" ? mediaSrc(eventId) : undefined;
+  const fold = useRef<HTMLButtonElement>(null);
+  // Repliée (#1774) : par son bouton, sinon selon le réglage. Une image demandée par « Afficher »
+  // s’affiche toujours.
+  const folded = useStore((s) => !IS_MOBILE && (s.imageFolds[eventId] ?? (s.foldImages && !focused)));
+  const src = !folded && (scan === "clean" || scan === "accepted") ? mediaSrc(eventId) : undefined;
   const download = useDownload(eventId);
   // La place de l’image est gardée pendant l’analyse : rien ne saute à son arrivée.
   const size = { width: box.width, aspectRatio: `${box.width} / ${box.height}` };
@@ -269,21 +275,40 @@ function MessageImage({
           <img src={src} alt={name} width={box.width} height={box.height} onError={onBroken} />
         </button>
       ) : (
-        <div className="msg-image-frame" style={size} />
+        !folded && <div className="msg-image-frame" style={size} />
       )}
-      <span className="msg-image-meta">
-        {scan === "scanning" ? (
-          <Scanning />
-        ) : scan === "error" ? (
-          <Failed retry={retry} />
-        ) : download.busy ? (
-          <Downloading />
-        ) : download.name ? (
-          <Downloaded eventId={eventId} />
-        ) : (
-          imageMeta(attachment)
+      <div className="msg-image-foot">
+        {!IS_MOBILE && (
+          <button
+            ref={fold}
+            type="button"
+            className="msg-image-fold"
+            aria-label={`Image ${name}`}
+            aria-expanded={!folded}
+            title="Afficher ou replier l’image"
+            onClick={() => {
+              foldImage(eventId, !folded);
+              // L’image est au-dessus : sans cela, le bouton pourrait sortir de la conversation.
+              requestAnimationFrame(() => fold.current?.scrollIntoView({ block: "nearest" }));
+            }}
+          >
+            <IconChevron />
+          </button>
         )}
-      </span>
+        <span className="msg-image-meta">
+          {scan === "scanning" ? (
+            <Scanning />
+          ) : scan === "error" ? (
+            <Failed retry={retry} />
+          ) : download.busy ? (
+            <Downloading />
+          ) : download.name ? (
+            <Downloaded eventId={eventId} />
+          ) : (
+            imageMeta(attachment)
+          )}
+        </span>
+      </div>
       {scan === "accepted" && <span className="msg-image-meta">{UNSCANNED}</span>}
       {src && (
         <div className="attach-acts">

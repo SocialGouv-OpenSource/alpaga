@@ -6,10 +6,7 @@ mod app_group;
 mod app_menu;
 #[cfg(target_os = "ios")]
 mod appearance;
-// Rejoindre un appel de groupe (#1161). Éteint : absent du registre de la coque et des
-// commandes. À retirer avec l'interface.
 #[cfg(desktop)]
-#[allow(dead_code)]
 mod appel;
 mod autofill;
 mod autostart;
@@ -22,6 +19,10 @@ mod capture;
 mod coque;
 mod digest_confirm;
 mod essai_demarrage;
+#[cfg(desktop)]
+mod essai_relance;
+mod heure_locale;
+mod heures;
 #[cfg(desktop)]
 mod icons;
 mod identite;
@@ -60,7 +61,10 @@ use std::{sync::Arc, time::Duration};
 
 use launches::Launches;
 use matrix::{MatrixService, compose::OutgoingMentions};
-use model::{Account, BrowseItem, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate, SessionState};
+use model::{
+    Account, BrowseItem, CreatedChannel, Members, NewChannel, NotifyMode, Person, RoomSettings, RoomsUpdate,
+    SessionState,
+};
 use notifications::{Alerts, NotificationPrefs};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -105,6 +109,13 @@ async fn login_password(
 ) -> Result<(), String> {
     autre_serveur::require(autre_serveur::current(&app))?;
     service.inner().clone().login_password(address, user, password).await.map_err(fail)
+}
+
+/// Connexion par le navigateur à un serveur hors Tchap (#1856).
+#[tauri::command]
+async fn login_browser(app: AppHandle, service: Service<'_>, address: String) -> Result<(), String> {
+    autre_serveur::require(autre_serveur::current(&app))?;
+    service.inner().clone().login_browser(address).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -187,6 +198,18 @@ fn report_page_error(app: AppHandle, error: rapports::PageError) -> bool {
         let path = format!("/assets/{name}");
         app.asset_resolver().iter().any(|(asset, _)| asset == path)
     })
+}
+
+/// Android : la page a planté (`MainActivity.onRenderProcessGone`, #1696). Le moteur, lui, n'a
+/// pas bougé : il relève un code, sans rien recevoir d'autre. Le nom est celui que JNI cherche.
+#[cfg(target_os = "android")]
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+extern "C" fn Java_fr_gouv_social_alpaga_MainActivity_pageCrashed(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+) {
+    rapports::record(rapports::Kind::WebviewCrash);
 }
 
 /// Écran de secours, « Ouvrir quand même » (#1186, `launches.rs`) : la session
@@ -545,13 +568,23 @@ async fn join(service: Service<'_>, room_id: String, via: Vec<String>) -> Result
 }
 
 #[tauri::command]
-async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<String, String> {
+async fn create_channel(service: Service<'_>, input: NewChannel) -> Result<CreatedChannel, String> {
     service.create_channel(input).await.map_err(fail)
 }
 
 #[tauri::command]
 async fn direct_room(service: Service<'_>, user_id: String) -> Result<Option<String>, String> {
     service.direct_room(user_id).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn group_room(service: Service<'_>, user_ids: Vec<String>) -> Result<Option<String>, String> {
+    service.group_room(user_ids).await.map_err(fail)
+}
+
+#[tauri::command]
+async fn mark_group(service: Service<'_>, room_id: String, user_ids: Vec<String>) -> Result<(), String> {
+    service.mark_group(room_id, user_ids).await.map_err(fail)
 }
 
 #[tauri::command]
@@ -812,10 +845,11 @@ fn test_notification(alerts: Notifications<'_>) {
     alerts.test();
 }
 
-/// Canal affiché à l'écran (aucun hors de la vue des canaux).
+/// Canal affiché à l'écran (aucun hors de la vue des canaux), et fil ouvert à côté.
 #[tauri::command]
-fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>) {
+fn set_active_room(alerts: Notifications<'_>, room_id: Option<String>, thread: Option<notifications::OpenThread>) {
     alerts.set_active_room(room_id);
+    alerts.set_active_thread(thread);
 }
 
 /// La fenêtre qui appelle suit le thème choisi dans Alpaga (`None` : celui
@@ -1214,6 +1248,9 @@ pub fn run() {
             } else {
                 open_session(app.handle(), service);
             }
+            // Essai de la relance (#1901) : rien, hors de la CI.
+            #[cfg(desktop)]
+            essai_relance::watch(app.handle());
             Ok(())
         })
         // Fermer la fenêtre ne quitte pas Alpaga : il continue de prévenir.
@@ -1259,12 +1296,19 @@ pub fn run() {
             coque::coque_fermer,
             coque::coque_epingler,
             coque::coque_agir,
+            #[cfg(desktop)]
+            appel::call_join,
+            #[cfg(desktop)]
+            appel::call_hang_up,
+            #[cfg(desktop)]
+            appel::call_current,
             session_state,
             session_open_anyway,
             rooms_snapshot,
             login,
             other_server,
             login_password,
+            login_browser,
             cancel_login,
             recover,
             skip_recovery,
@@ -1316,6 +1360,8 @@ pub fn run() {
             join,
             create_channel,
             direct_room,
+            group_room,
+            mark_group,
             start_direct,
             create_section,
             rename_section,
@@ -1366,10 +1412,15 @@ pub fn run() {
             iterion::iterion_install,
             autostart::autostart_enabled,
             autostart::set_autostart,
+            matrix::followed::thread_follows,
+            matrix::followed::thread_follow,
             matrix::threads::threads_participated,
+            matrix::threads::threads_all,
             matrix::threads::threads_refresh,
             matrix::drafts::draft_load,
             matrix::drafts::draft_save,
+            matrix::drafts::direct_drafts,
+            matrix::drafts::direct_draft_save,
             matrix::digest::digest_state,
             matrix::digest::digest_configure,
             matrix::digest::digest_request_key,
@@ -1384,6 +1435,7 @@ pub fn run() {
             matrix::edits::message_redact,
             matrix::edits::room_rights,
             matrix::history::message_versions,
+            matrix::linked::linked_message,
             matrix::search::search_messages,
             matrix::search::search_index_state,
             matrix::mentions::mentions_list,
@@ -1414,7 +1466,13 @@ pub fn run() {
                     #[cfg(desktop)]
                     service.digest_quit().await;
                     let _ = tokio::time::timeout(Duration::from_secs(2), service.advance_read_markers()).await;
+                    // Essai de la relance (#1901) : rien, hors de la CI.
+                    #[cfg(desktop)]
+                    essai_relance::silent_server().await;
                 });
+                // Après une mise à jour, une seule relance (#1899).
+                #[cfg(desktop)]
+                updates::quitting();
             }
             // Mac : un clic sur l'icône du Dock rouvre la fenêtre fermée.
             #[cfg(target_os = "macos")]
