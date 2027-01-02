@@ -37,6 +37,7 @@ import {
   draftList,
   openDraft,
   openReminder,
+  postponeReminder,
   reminderWhen,
   onOtherServer,
   openViewer,
@@ -173,7 +174,7 @@ interface ResultProps {
   query?: string;
   extra?: ReactNode;
   /** Précision après le canal : l’heure d’un rappel (#661). */
-  note?: string;
+  note?: ReactNode;
   /** Autre ouverture que le canal ou le fil (un résultat de recherche : jusqu’au message). */
   onOpen?: () => void;
   /** Taire la ligne du canal, dans une liste d’un seul canal (épinglés, #780). */
@@ -221,7 +222,7 @@ export function Result({
             "Canal quitté"
           )}
           {threadRoot ? " · dans un fil" : ""}
-          {note ? ` · ${note}` : ""}
+          {note && <> · {note}</>}
         </span>
       )}
       <span className="result-row">
@@ -628,14 +629,22 @@ function DraftsPanel() {
   );
 }
 
-/** Rappels à venir (#661) : leur heure, et de quoi les annuler. */
+/** Rappels (#661), échus d’abord (#2004) : leur heure, et de quoi les reporter ou les retirer. */
 function RemindersPanel() {
   const reminders = useStore((s) => s.reminders);
+  const list = useRef<HTMLDivElement>(null);
+  // Reporté, un rappel change de place, et son bouton perd le focus que la fenêtre venait de lui rendre.
+  const postponed = useRef<string | null>(null);
+  useEffect(() => {
+    const row = reminders.findIndex((r) => r.key === postponed.current);
+    postponed.current = null;
+    if (row >= 0 && focusIsLost()) list.current?.children[row]?.querySelector<HTMLElement>(".remind-actions button")?.focus();
+  }, [reminders]);
   return (
     <Panel title={TITLES.reminders} sub={IS_MOBILE ? "Sur ce téléphone" : "Sur cet ordinateur"}>
       <div className="rhs-list">
         {reminders.length > 0 && (
-          <div role="list">
+          <div role="list" ref={list}>
             {reminders.map((r) => (
               <Result
                 key={r.key}
@@ -646,22 +655,39 @@ function RemindersPanel() {
                 senderAvatar={r.senderAvatar}
                 ts={r.ts}
                 body={r.body}
-                note={`Rappel ${reminderWhen(r.at)}`}
+                note={
+                  r.due ? <span className="remind-due">Rappel échu {reminderWhen(r.at)}</span> : `Rappel ${reminderWhen(r.at)}`
+                }
                 onOpen={() => void openReminder(r)}
                 extra={
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ position: "absolute", top: 8, right: 8 }}
-                    aria-label={`Annuler le rappel ${reminderWhen(r.at)}`}
-                    title="Annuler le rappel"
-                    onClick={(e) => {
-                      focusBeforeRemoval(e.currentTarget);
-                      void removeReminder(r.key);
-                    }}
-                  >
-                    <IconClose size={14} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ position: "absolute", top: 8, right: 8 }}
+                      aria-label={`${r.due ? "Retirer le rappel échu" : "Annuler le rappel"} ${reminderWhen(r.at)}`}
+                      title={r.due ? "Retirer le rappel échu" : "Annuler le rappel"}
+                      onClick={(e) => {
+                        focusBeforeRemoval(e.currentTarget);
+                        void removeReminder(r.key);
+                      }}
+                    >
+                      <IconClose size={14} />
+                    </button>
+                    <div className="remind-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        aria-label={`Reporter… le rappel ${reminderWhen(r.at)}`}
+                        onClick={() => {
+                          postponed.current = r.key;
+                          postponeReminder(r);
+                        }}
+                      >
+                        Reporter…
+                      </button>
+                    </div>
+                  </>
                 }
               />
             ))}
@@ -696,6 +722,20 @@ function fateText(m: Scheduled): string {
   }
 }
 
+/**
+ * « le message pour #général, demain à 09:00 » : ce que dit le nom de ses boutons (#1983). Deux
+ * messages au même endroit et à la même heure se distinguent par le début de leur texte.
+ */
+function scheduledName(m: Scheduled, all: Scheduled[]): string {
+  const where = (s: Scheduled) => {
+    const channel = channelById(getState(), s.roomId);
+    return `le message pour ${channel ? channelTitle(channel) : s.roomName}${s.threadRoot ? ", dans un fil" : ""}, ${reminderWhen(s.at)}`;
+  };
+  const name = where(m);
+  const twin = all.some((other) => other.key !== m.key && where(other) === name);
+  return twin ? `${name} : ${[...quotePreview(m.text)].slice(0, 60).join("")}` : name;
+}
+
 /** Messages à envoyer plus tard (#1776) : leur heure, et de quoi les modifier, les envoyer ou les annuler. */
 function ScheduledPanel() {
   const scheduled = useStore((s) => s.scheduled);
@@ -713,6 +753,7 @@ function ScheduledPanel() {
             {scheduled.map((m) => {
               const channel = channelById(getState(), m.roomId);
               const late = m.fate !== "waiting" && !onItsWay(m);
+              const name = scheduledName(m, scheduled);
               return (
                 <div key={m.key} role="listitem" className="scheduled" tabIndex={-1}>
                   <div className="result-where">
@@ -747,6 +788,8 @@ function ScheduledPanel() {
                         key={label}
                         type="button"
                         className="btn btn-secondary btn-sm"
+                        // Le texte affiché reste en tête, pour la commande vocale.
+                        aria-label={`${label} ${name}`}
                         disabled={onItsWay(m)}
                         onClick={(e) => act(e.currentTarget)}
                       >

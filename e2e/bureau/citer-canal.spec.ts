@@ -2,7 +2,7 @@
 // d'abord, le choix au clavier, l'étiquette dans la zone de saisie et la pastille du message, qui
 // ouvre le canal. « # Titre » reste un titre.
 import type { Page } from "@playwright/test";
-import { expect, ouvrirDemo, test } from "../outils";
+import { coupe, expect, ouvrirDemo, test } from "../outils";
 
 const saisie = (page: Page) => page.getByRole("textbox", { name: /^Message dans / });
 const canaux = (page: Page) => page.getByRole("listbox", { name: "Canaux à citer" });
@@ -57,6 +57,54 @@ test("un canal privé le dit ; les conversations privées ne sont pas proposées
   await page.keyboard.type("#mar");
   await expect(saisie(page)).toHaveValue("#mar");
   await expect(canaux(page)).toBeHidden();
+});
+
+test("à 320 px, l'avertissement d'un canal privé se lit en entier (#1986)", async ({ page, depart }) => {
+  await ouvrirDemo(page, depart);
+  await saisie(page).focus();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.keyboard.type("#incid");
+  const option = canaux(page).getByRole("option");
+  const avertissement = option.getByText(/^Canal privé\s: son nom sera lu ici$/);
+  await expect(avertissement).toBeVisible();
+  expect(await coupe(avertissement)).toBe(false);
+  // Il tient dans sa ligne, sans passer sur la suivante.
+  const [ligne, texte] = [(await option.boundingBox())!, (await avertissement.boundingBox())!];
+  expect(texte.y + texte.height).toBeLessThanOrEqual(ligne.y + ligne.height);
+});
+
+test("à 320 px, deux canaux privés du même nom : l'avertissement et ce qui les distingue se lisent (#1910, #1986)", async ({
+  page,
+  depart,
+}) => {
+  await ouvrirDemo(page, depart);
+  await page.getByRole("button", { name: "Nouveau canal", exact: true }).click();
+  const fenetre = page.getByRole("dialog", { name: "Nouveau canal" });
+  await fenetre.getByRole("textbox", { name: "Nom", exact: true }).fill("incidents-prod");
+  await fenetre.getByRole("radio", { name: /^Sur invitation/ }).check();
+  await fenetre.getByRole("button", { name: "Créer le canal" }).click();
+  await expect(fenetre).toBeHidden();
+  await ouvrirEquipeProduit(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.keyboard.type("#incid");
+  const faits = canaux(page).getByRole("option").locator(".mention-id");
+  await expect(faits).toHaveCount(2);
+  // Le nombre de membres suit l'avertissement : visible, tout ce qui précède l'est aussi.
+  const visibles = await faits.evaluateAll((els) =>
+    els.map((el) => {
+      const noeuds = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = noeuds.nextNode(); n; n = noeuds.nextNode()) {
+        const fin = /membres?/.exec(n.textContent ?? "");
+        if (!fin) continue;
+        const portee = document.createRange();
+        portee.setStart(n, fin.index);
+        portee.setEnd(n, fin.index + fin[0].length);
+        return portee.getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom + 1;
+      }
+      return null;
+    }),
+  );
+  expect(visibles).toEqual([true, true]);
 });
 
 test("« # Titre » se tape comme avant ; Échap ferme la liste et garde le texte (#1812)", async ({ page, depart }) => {

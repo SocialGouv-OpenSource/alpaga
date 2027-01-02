@@ -38,8 +38,16 @@ use super::{
 #[derive(Clone, Default)]
 struct Refusing(Arc<Mutex<HashSet<String>>>);
 
+/// Le temps que met un serveur lent à prendre un message.
+const SLOW: Duration = Duration::from_millis(1500);
+
 impl Refusing {
     async fn mount(server: &MatrixMockServer, bodies: &[&str]) -> Self {
+        Self::mount_slow(server, bodies, Duration::ZERO).await
+    }
+
+    /// Ce qu'il accepte, il ne le dit qu'après ce délai.
+    async fn mount_slow(server: &MatrixMockServer, bodies: &[&str], delay: Duration) -> Self {
         let refusing = Self(Arc::new(Mutex::new(bodies.iter().map(|body| (*body).to_owned()).collect())));
         let bodies = refusing.0.clone();
         Mock::given(method("PUT"))
@@ -51,7 +59,7 @@ impl Refusing {
                         .set_body_json(json!({ "errcode": "M_FORBIDDEN", "error": "refusé" }));
                 }
                 let id = request.url.path().rsplit('/').next().unwrap().replace(|c: char| !c.is_alphanumeric(), "");
-                ResponseTemplate::new(200).set_body_json(json!({ "event_id": format!("${id}") }))
+                ResponseTemplate::new(200).set_body_json(json!({ "event_id": format!("${id}") })).set_delay(delay)
             })
             .mount(server.server())
             .await;
@@ -179,6 +187,25 @@ async fn apres_un_refus_les_suivants_partent() {
     until("« un » reste en échec", async || failed(&bench).await.is_empty()).await;
     assert_eq!(asked(&server).await[3], "un");
     assert!(bench.service.resend_message(ROOM, None, &id).await.is_err());
+}
+
+/// Écrits pendant que le précédent part encore : le refusé passe derrière eux aussi (#2038).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ecrits_pendant_un_envoi_ils_partent_aussi() {
+    let server = mock_server().await;
+    Refusing::mount_slow(&server, &["un"], SLOW).await;
+    let bench = session_with_room(&server).await;
+    send(&bench, "un").await;
+    until("« un » n'est pas en échec", async || failed_texts(&bench).await == ["un"]).await;
+    send(&bench, "deux").await;
+    until("« deux » ne part pas", async || asked(&server).await.len() == 2).await;
+    send(&bench, "trois").await;
+    send(&bench, "quatre").await;
+    until_asked(&server, &["un", "deux", "trois", "quatre"]).await;
+    quiet().await;
+    // Dans l'ordre, une fois chacun, et « un » reste à l'agent.
+    assert_eq!(asked(&server).await, ["un", "deux", "trois", "quatre"]);
+    assert_eq!(failed_texts(&bench).await, ["un"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

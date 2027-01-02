@@ -145,12 +145,23 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: outils/preparer-mise-a-jour.sh
 
+      # Éteints tant que ce secret n'existe pas (#1698, docs/sentry.md). Hors d'un tag, jamais d'adresse.
+      - name: Adresse des rapports d'erreur
+        shell: bash
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+        run: outils/adresse-rapports.sh poser
+
       - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         with:
           args: ${{ steps.maj.outputs.args }}
+
+      - name: L'adresse des rapports est dans l'app
+        shell: bash
+        run: outils/adresse-rapports.sh verifier src-tauri/target/release/alpaga.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -205,6 +216,8 @@ jobs:
     runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
     permissions:
       contents: read # la copie du dépôt
+    # Pour la seule adresse des rapports d'erreur (#1698).
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && 'versions' || '' }}
     timeout-minutes: 95
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -214,6 +227,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+        run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
           cible: aarch64-apple-darwin
@@ -230,6 +247,8 @@ jobs:
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
+    # Pour la seule adresse des rapports d'erreur (#1698).
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && 'versions' || '' }}
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -237,6 +256,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+        run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
           cible: aarch64-apple-darwin
@@ -248,6 +271,8 @@ jobs:
     runs-on: ${{ startsWith(github.ref, 'refs/tags/v') && 'macos-15-intel' || 'macos-latest' }}
     permissions:
       contents: read # la copie du dépôt
+    # Pour la seule adresse des rapports d'erreur (#1698).
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && 'versions' || '' }}
     timeout-minutes: 95
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -257,6 +282,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+        run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
           cible: x86_64-apple-darwin
@@ -273,6 +302,8 @@ jobs:
     runs-on: macos-26-intel
     permissions:
       contents: read # la copie du dépôt
+    # Pour la seule adresse des rapports d'erreur (#1698).
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && 'versions' || '' }}
     timeout-minutes: 120
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
@@ -280,6 +311,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+        run: outils/adresse-rapports.sh poser
       - uses: ./.github/actions/binaire-mac
         with:
           cible: x86_64-apple-darwin
@@ -537,6 +572,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: outils/preparer-mise-a-jour.sh
 
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_BUREAU || '' }}
+        run: outils/adresse-rapports.sh poser
+
       # bundle.targets vaut « all » : sans --bundles, Tauri ferait aussi un .rpm.
       - name: Construire le .deb et l'AppImage
         env:
@@ -544,6 +584,9 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           ARGS_MAJ: ${{ steps.maj.outputs.args }}
         run: npm run tauri build -- --bundles deb,appimage $ARGS_MAJ
+
+      - name: L'adresse des rapports est dans l'app
+        run: outils/adresse-rapports.sh verifier src-tauri/target/release/alpaga
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -698,6 +741,11 @@ jobs:
           key: ${{ steps.gradle.outputs.cle }}
           restore-keys: gradle-
 
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_TELEPHONE || '' }}
+        run: outils/adresse-rapports.sh poser
+
       # Avec ALPAGA_ANDROID_KEYSTORE et son mot de passe, Gradle signe l'APK
       # (src-tauri/gen/android/app/build.gradle.kts) ; sans eux, l'APK n'est pas signé.
       - name: Construire l'APK
@@ -717,6 +765,9 @@ jobs:
           fi
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then nom=Alpaga-Android.apk; else nom=Alpaga-Android-debug.apk; fi
           mv "${apks[0]}" "$sortie/$nom"
+
+      - name: L'adresse des rapports est dans l'app
+        run: outils/adresse-rapports.sh verifier src-tauri/gen/android/app/build/outputs/apk/universal/"$PROFIL"/Alpaga-Android*.apk
 
       # Sur demande, un build d'essai : gardé 7 jours.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -818,6 +869,11 @@ jobs:
 
       - run: npm ci --ignore-scripts
 
+      - name: Adresse des rapports d'erreur
+        env:
+          ADRESSE: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') && secrets.RAPPORTS_ADRESSE_TELEPHONE || '' }}
+        run: outils/adresse-rapports.sh poser
+
       # Tauri importe le certificat dans un trousseau temporaire et installe le profil : signature
       # manuelle, sans compte connecté dans Xcode.
       - name: Archive signée pour l'App Store
@@ -827,6 +883,10 @@ jobs:
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
           IOS_MOBILE_PROVISION: ${{ secrets.IOS_MOBILE_PROVISION }}
         run: npm run tauri ios build -- --export-method app-store-connect
+
+      - name: L'adresse des rapports est dans l'app
+        if: ${{ (startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') }}
+        run: outils/adresse-rapports.sh verifier src-tauri/gen/apple/build/arm64/*.ipa
 
       - name: Build pour le simulateur, sans signature
         if: ${{ !(startsWith(github.ref, 'refs/tags/v') && inputs.plateforme != 'essai-publication') }}

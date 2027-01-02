@@ -17,6 +17,7 @@ use alpaga_tui::{
     tardifs::TARDIF,
     vue,
 };
+use crossterm::event::KeyCode;
 use matrix_sdk::{
     ruma::push::RuleKind,
     test_utils::{
@@ -269,7 +270,7 @@ async fn ignorer_room_perdu_au_changement_de_niveau() {
 }
 
 /// #1949 : le serveur refuse un message après coup (403). L'écran le dit, avec le
-/// nom du canal, et la saisie en cours ne l'efface pas.
+/// nom du canal, et la saisie en cours ne l'efface pas. Il se renvoie, puis se retire (#1997).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn message_refuse_apres_coup() {
     const CANAL: &str = "!atelier:localhost";
@@ -279,7 +280,9 @@ async fn message_refuse_apres_coup() {
     serveur.mock_logout().ok().mount().await;
     serveur.mock_room_state_encryption().plain().mount().await;
     let refus = serde_json::json!({"errcode": "M_FORBIDDEN", "error": "Refusé."});
-    serveur.mock_room_send().respond_with(ResponseTemplate::new(403).set_body_json(refus)).mount().await;
+    // Le délai laisse voir « Envoi… » avant chaque refus.
+    let refus = ResponseTemplate::new(403).set_body_json(refus).set_delay(Duration::from_secs(1));
+    serveur.mock_room_send().respond_with(refus).mount().await;
     let mut banc = Banc::new();
     let connexion = tokio::spawn(banc.service.clone().login(serveur.uri()));
     banc.attendre("page de connexion", |s| matches!(s, Session::LoggingIn { url: Some(_), .. })).await;
@@ -313,10 +316,33 @@ async fn message_refuse_apres_coup() {
     let envoyer = Action::Envoyer { room_id: CANAL.into(), thread_root: None, texte: "Bonjour".into(), citees: vec![] };
     executer(&banc.service, &banc.retour, envoyer);
     banc.attendre_evenement("refus", |_, nom| nom == TARDIF).await;
-    banc.appli.touche(crossterm::event::KeyCode::Down.into());
+    banc.appli.touche(KeyCode::Down.into());
     let ecran = banc.ecran();
     let phrase = "Message non envoyé dans «\u{a0}Atelier\u{a0}»\u{a0}: le serveur l’a refusé.";
     assert!(ecran.contains(phrase), "{ecran}");
+
+    // #1997 : renvoyé, il est refusé de nouveau ; supprimé, il quitte l'écran.
+    let etat = |appli: &Appli| -> Option<String> {
+        let messages = &appli.canal_ouvert.as_ref()?.timeline.items;
+        messages.iter().find(|m| m.body == "Bonjour").map(|m| m.send_state.clone().unwrap_or_default())
+    };
+    let taper = |banc: &mut Banc, touche: KeyCode| {
+        if let Some(action) = banc.appli.touche(touche.into()) {
+            executer(&banc.service, &banc.retour, action);
+        }
+    };
+    banc.attendre("session ouverte", |s| matches!(s, Session::Ready { .. })).await;
+    taper(&mut banc, KeyCode::Enter);
+    assert!(banc.appli.canal_ouvert.is_some(), "{}", banc.ecran());
+    banc.attendre_evenement("échec affiché", |appli, _| etat(appli).as_deref() == Some("failed")).await;
+    taper(&mut banc, KeyCode::Up);
+    taper(&mut banc, KeyCode::Char('r'));
+    banc.attendre_evenement("reparti", |appli, _| etat(appli).as_deref() == Some("sending")).await;
+    banc.attendre_evenement("refusé de nouveau", |appli, _| etat(appli).as_deref() == Some("failed")).await;
+    taper(&mut banc, KeyCode::Delete);
+    taper(&mut banc, KeyCode::Char('o'));
+    banc.attendre_evenement("message retiré", |appli, _| etat(appli).is_none()).await;
+    assert_eq!(banc.appli.avis, None);
 
     executer(&banc.service, &banc.retour, Action::Deconnexion);
     banc.attendre("déconnexion", |s| matches!(s, Session::LoggedOut { .. })).await;

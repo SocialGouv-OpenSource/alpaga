@@ -29,7 +29,17 @@ const KEY = "!essai:exemple.test";
 let root: Root;
 const field = () => document.querySelector("textarea")!;
 const draft = (text: string) => act(async () => setState({ drafts: { [KEY]: text } }));
-const frame = () => act(async () => void (await new Promise((done) => requestAnimationFrame(done))));
+// Les images, tenues par l’essai (#1988) : l’app n’en obtient une qu’à l’appel de `frame()`. Elle
+// écrit le texte brut à l’image suivante (`undoRich`) ; laissée au navigateur, cette image pouvait
+// venir au milieu de l’essai, ses deux annulations à peine commencées, sur une machine chargée.
+let frames: FrameRequestCallback[] = [];
+window.requestAnimationFrame = (callback: FrameRequestCallback) => frames.push(callback);
+const frame = () =>
+  act(async () => {
+    const due = frames;
+    frames = [];
+    for (const callback of due) callback(0);
+  });
 
 /** Le navigateur vient de donner cette valeur au champ. */
 function write(value: string, inputType: string) {
@@ -49,6 +59,7 @@ const paste = () =>
   });
 
 beforeEach(async () => {
+  frames = [];
   document.body.innerHTML = "<div></div>";
   root = createRoot(document.body.firstElementChild!);
   await act(async () => root.render(<Composer draftKey={KEY} label="Message" placeholder="" onSend={vi.fn()} />));
